@@ -1,0 +1,419 @@
+"""The engine, checked where the right answer is known."""
+
+import json
+from dataclasses import replace
+from datetime import date, datetime, timedelta
+
+import numpy as np
+import pyarrow as pa
+import pytest
+from fakes import TOKEN, http_server
+from practice import PracticeSource
+
+from collector.config import CollectorError
+from collector.market import IST, at
+from collector.storage import TICK_SCHEMA, write_parquet
+from engine import cli, upstox_index
+from engine.costs import round_trip
+from engine.day import EXIT_BAR, MINUTES, Day, Past, empty_options
+from engine.evening import PAPER_DAYS, Engine, Registry, folds
+from engine.features import NAMES, features, itm_strike
+from engine.models import Model, Recipe, train
+from engine.outcomes import STOP, TARGET, TIME, outcomes
+from engine.pricing import CALL, PUT, implied_vol, price
+from engine.report import render, verdict
+from engine.risk import DayRisk
+from engine.samples import SampleStore
+from engine.settings import Settings
+from engine.sources import EstimatedSource, RealSource
+from engine.stats import deflated_sharpe, longest_losing_run
+
+QUICK = [Recipe("Weighted sum", "linear", {"shrink": 300.0})]
+TODAY = date(2026, 12, 28)
+
+
+# Costs and prices
+
+
+def test_charges_match_the_design_example():
+    # One lot at a premium of 900: the design document worked this out as about 111 rupees.
+    assert round_trip(900, 900, 30) == pytest.approx(111, abs=1)
+
+
+def test_implied_vol_finds_the_volatility_a_price_was_made_with():
+    for side in (CALL, PUT):
+        premium = price(side, 50_000.0, 50_300.0, 0.05, 0.17)
+        assert implied_vol(side, premium, 50_000.0, 50_300.0, 0.05) == pytest.approx(0.17, abs=1e-4)
+    assert np.isnan(implied_vol(CALL, 100.0, 50_000.0, 49_000.0, 0.05))  # below its exercise value
+
+
+def test_first_in_the_money_strike():
+    assert itm_strike(CALL, np.array([50_040.0, 50_000.0])).tolist() == [50_000, 49_900]
+    assert itm_strike(PUT, np.array([50_040.0, 50_000.0])).tolist() == [50_100, 50_100]
+
+
+# Trade results
+
+
+def flat_day(premium=500.0) -> Day:
+    spot = np.full((MINUTES, 4), 50_050.0)
+    options = empty_options(5)
+    for name in ("open", "high", "low", "close"):
+        options[name][:] = premium
+    day = date(2026, 3, 2)
+    strikes = np.arange(49_800.0, 50_300.0, 100.0)
+    return Day(day, date(2026, 3, 30), spot, np.full(MINUTES, 14.0), strikes, options)
+
+
+def set_bar(day: Day, bar: int, **values):
+    for name, value in values.items():
+        day.options[name][CALL, bar] = value
+
+
+def test_target_is_sold_after_the_delay_at_the_price_found_then():
+    day, settings = flat_day(), Settings()
+    # Signal on bar 20, bought at the open of bar 22 for 502 with slippage. Target is 547.
+    set_bar(day, 30, high=560.0)
+    set_bar(day, 32, open=540.0)
+    result = outcomes(day, settings)
+    assert result.reason[CALL, 20] == TARGET and result.won[CALL, 20]
+    assert result.exit_bar[CALL, 20] == 32
+    charges = round_trip(502, 538, 30) / 30
+    assert result.net[CALL, 20] == pytest.approx(538 - 502 - charges, abs=1e-3)
+
+
+def test_a_bar_that_touches_both_counts_as_a_loss():
+    day = flat_day()
+    set_bar(day, 30, high=560.0, low=460.0)
+    assert outcomes(day, Settings()).reason[CALL, 20] == STOP
+
+
+def test_prices_before_the_purchase_do_not_count():
+    day = flat_day()
+    set_bar(day, 21, high=900.0, low=1.0)
+    result = outcomes(day, Settings())
+    assert result.reason[CALL, 20] == TIME and result.exit_bar[CALL, 20] == EXIT_BAR
+
+
+def test_no_trade_when_the_option_did_not_trade_at_that_moment():
+    day = flat_day()
+    set_bar(day, 22, open=np.nan, high=np.nan, low=np.nan, close=np.nan)
+    result = outcomes(day, Settings())
+    assert np.isnan(result.net[CALL, 20]) and np.isfinite(result.net[CALL, 21])
+
+
+def test_lost_price_history_is_closed_at_the_last_price_and_flagged():
+    day = flat_day()
+    for bar in range(100, MINUTES):
+        set_bar(day, bar, open=np.nan, high=np.nan, low=np.nan, close=np.nan)
+    result = outcomes(day, Settings())
+    assert result.lost_sight[CALL, 20] and result.exit_bar[CALL, 20] == 99
+
+
+def test_recorded_spreads_can_only_raise_the_cost():
+    day = flat_day()
+    usual = outcomes(day, Settings()).net[CALL, 20]
+    day.half_spread = np.full((2, MINUTES, 5), 5.0)
+    assert outcomes(day, Settings()).net[CALL, 20] == pytest.approx(usual - 6, abs=0.05)
+    day.half_spread[:] = 0.1
+    assert outcomes(day, Settings()).net[CALL, 20] == pytest.approx(usual)
+
+
+# Features
+
+
+def test_features_never_use_the_future():
+    source = PracticeSource(3)
+    days = [source.load(item) for item in source.items()]
+    random = np.random.default_rng(0)
+    for day in days:  # the practice market has no volume or open interest
+        day.options["volume"][:] = random.integers(1, 1000, day.options["volume"].shape)
+        day.options["oi"][:] = random.integers(1000, 9000, day.options["oi"].shape)
+    past = Past().after(days[0]).after(days[1])
+    whole = features(days[2], past)
+    for bar in (3, 14, 40, 200):
+        cut = replace(days[2], spot=days[2].spot.copy(), vix=days[2].vix.copy())
+        cut.options = {name: values.copy() for name, values in days[2].options.items()}
+        cut.spot[bar + 1 :] = np.nan
+        cut.vix[bar + 1 :] = np.nan
+        for values in cut.options.values():
+            values[:, bar + 1 :] = np.nan
+        np.testing.assert_array_equal(features(cut, past)[:, bar], whole[:, bar])
+    assert np.isfinite(whole[:, 100, [NAMES.index("put_call_oi"), NAMES.index("skew")]]).all()
+
+
+# Daily risk rules
+
+
+def test_the_line_rises_with_losses_and_eases_after_wins():
+    risk = DayRisk(50_000, 4, 1_140)
+    assert risk.permission(0.4).line == pytest.approx(0.55)
+    for _ in range(3):
+        risk.record(500)
+    assert risk.permission(0.4).line == pytest.approx(0.52)
+    risk.record(-3_500)  # now 2,000 down, which is 4%
+    assert risk.permission(0.4).line == pytest.approx(0.63)
+    risk.record(-500)  # 5% down
+    assert (risk.permission(0.4).line, risk.permission(0.4).lots) == (pytest.approx(0.65), 2)
+    risk.record(-2_500)  # 10% down is 5,000, but one more stop would pass 12%
+    assert risk.permission(0.4) is None
+    assert DayRisk(50_000, 1, 1_140).permission(0.6).line == pytest.approx(0.62)
+
+
+def test_one_exception_after_ten_percent():
+    risk = DayRisk(500_000, 5, 1_140)
+    risk.record(-50_000)
+    assert (risk.permission(0.4).line, risk.permission(0.4).lots) == (0.85, 1)
+    risk.record(1_000)
+    risk.record(-1_000)
+    assert risk.permission(0.4) is None
+
+
+# Statistics
+
+
+def test_deflated_sharpe_falls_as_more_ideas_are_tried():
+    daily = np.random.default_rng(5).normal(0.12, 1, 500)
+    alone = deflated_sharpe(daily, [0.12])
+    many = deflated_sharpe(daily, [0.12] + [0.0] * 50)
+    assert alone > 0.95 > many
+
+
+def test_longest_losing_run():
+    won = np.array([[1, 0, 0, 0, 1, 0], [1, 1, 1, 1, 1, 1]], bool)
+    assert longest_losing_run(won).tolist() == [3, 0]
+
+
+def test_folds_never_train_on_the_days_they_test():
+    plan = folds(1_200)
+    assert plan[-1][1].stop == 1_200
+    assert all(past.stop + 2 == future.start for past, future in plan)
+
+
+# The whole engine
+
+
+@pytest.fixture(scope="module")
+def planted(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("planted")
+    source = PracticeSource(330, edge=0.15)
+    source.can_go_live = True
+    engine = Engine(source, folder, Settings(), date(2025, 4, 1), QUICK)
+    return engine, engine.run()
+
+
+def test_a_planted_pattern_is_found_and_goes_to_paper_trial(planted):
+    engine, evening = planted
+    assert evening.best.passed, evening.best.checks
+    assert evening.trial and not evening.live
+    assert "paper trial" in verdict(evening)
+    page = render(evening)
+    assert "Evening training report" in page and "Target reached" in page
+
+
+def test_the_trial_model_goes_live_only_after_new_days(planted, tmp_path):
+    engine, evening = planted
+    since = evening.days[-(PAPER_DAYS + 1)].date
+    trial = engine.registry.trial
+    registry = Registry(tmp_path)
+    registry.folder = engine.folder
+    judge = Engine(engine.source, tmp_path, engine.settings, TODAY, QUICK)
+    judge.registry = registry
+
+    registry.trial = trial | {"frozen": since.isoformat()}
+    assert "on paper trial: 19 of 20" in judge._review_trial(evening.days[:-1])[0]
+    assert registry.live is None
+    assert "now the live model" in judge._review_trial(evening.days)[0]
+    assert registry.live and registry.trial is None
+
+    registry.trial = trial | {"frozen": since.isoformat(), "expected_per_trade": 1e6}
+    assert "failed its paper trial" in judge._review_trial(evening.days)[0]
+    assert registry.trial is None and registry.live
+
+
+def test_nothing_is_found_in_random_prices(tmp_path):
+    engine = Engine(PracticeSource(330), tmp_path, Settings(), TODAY, QUICK)
+    evening = engine.run()
+    assert not evening.best.passed and evening.trial is None
+    assert sum(t.rupees for t in evening.simple["random trades"]) < 0  # costs always hurt
+    assert "stay neutral" in verdict(evening)
+    assert render(evening)
+    trained = {p: p.stat().st_mtime_ns for p in (tmp_path / "folds").iterdir()}
+    engine.run()
+    assert {p: p.stat().st_mtime_ns for p in (tmp_path / "folds").iterdir()} == trained
+
+
+@pytest.mark.parametrize("kind", ["trees", "linear"])
+def test_a_saved_model_gives_the_same_confidence(tmp_path, kind):
+    days = SampleStore(tmp_path / "s", Settings()).build(PracticeSource(40, edge=0.15))
+    settings = {"num_leaves": 4, "rounds": 10, "learning_rate": 0.1, "shrink": 10.0}
+    model = train(Recipe("Test", kind, settings), days, Settings().trade_key)
+    model.save(tmp_path / "m.json")
+    again = Model.load(tmp_path / "m.json")
+    np.testing.assert_array_equal(again.confidence(days[0].x), model.confidence(days[0].x))
+    assert again.break_even == model.break_even
+
+
+# Stored data
+
+
+def seconds(day: date, bar: int) -> int:
+    return int((at(day, 9, 15) + timedelta(minutes=bar)).timestamp())
+
+
+def write_index(history, name, day, values, folder="index"):
+    times = pa.array([seconds(day, n) for n in range(MINUTES)], pa.int64())
+    table = pa.table(
+        {"time": times.cast(pa.timestamp("s", tz="Asia/Kolkata"))}
+        | {c: pa.array(values[:, n]) for n, c in enumerate(("open", "high", "low", "close"))}
+    )
+    write_parquet(table, history / folder / name / f"{day:%Y-%m}.parquet")
+
+
+@pytest.fixture
+def practice_day():
+    source = PracticeSource(1)
+    return source.load(source.items()[0])
+
+
+def test_dhan_history_comes_back_as_the_same_day(tmp_path, practice_day):
+    day, history = practice_day, tmp_path / "history"
+    write_index(history, "BANKNIFTY", day.date, day.spot)
+    write_index(history, "INDIAVIX", day.date, np.repeat(day.vix[:, None], 4, 1))
+    side, bar, place = np.indices(day.options["open"].shape).reshape(3, -1)
+    stamps = pa.array([seconds(day.date, int(b)) for b in bar], pa.int64())
+    prices = {n: day.options[n].ravel().astype(float) for n in ("open", "high", "low", "close")}
+    table = pa.table(
+        {
+            "time": stamps.cast(pa.timestamp("s", tz="Asia/Kolkata")),
+            "side": ["PE" if s else "CE" for s in side],
+            "strike": day.strikes[place],
+            **prices,
+            "volume": np.full(len(bar), 60.0),
+            "oi": np.full(len(bar), 900.0),
+            "expiry_code": np.ones(len(bar), int),
+        }
+    )
+    write_parquet(table, history / "contracts" / f"{day.expiry}.parquet")
+    source = RealSource(tmp_path)
+    (item,) = source.items()
+    loaded = source.load(item)
+    assert (loaded.date, loaded.expiry) == (day.date, day.expiry)
+    np.testing.assert_allclose(loaded.spot, day.spot)
+    np.testing.assert_allclose(loaded.options["low"], day.options["low"], rtol=1e-6)
+    np.testing.assert_array_equal(loaded.strikes, day.strikes)
+
+
+def test_a_live_recording_becomes_one_minute_bars(tmp_path, practice_day):
+    day = practice_day
+    rows, contracts = [], []
+    keep = np.arange(len(day.strikes)) % 40 >= 2  # not every strike is recorded
+
+    def tick(key, symbol, kind, bar, second, value, **more):
+        ms = (seconds(day.date, bar) + second) * 1000
+        base = {"received_ms": ms + 40, "feed_ms": ms, "key": key, "symbol": symbol, "kind": kind}
+        rows.append(base | {"snapshot": False, "price": float(value)} | more)
+
+    for bar in range(MINUTES):
+        for second, name in enumerate(range(4)):
+            tick("I", "Nifty Bank", "INDEX", bar, second * 10, day.spot[bar, name])
+        tick("V", "India VIX", "INDEX", bar, 5, day.vix[bar])
+    for place in np.flatnonzero(keep):
+        for side, kind in enumerate(("CE", "PE")):
+            key = f"{kind}{place}"
+            contracts.append(
+                {"key": key, "kind": kind, "strike": day.strikes[place], "expiry": day.expiry}
+            )
+            for bar in range(MINUTES):
+                value = day.options["close"][side, bar, place]
+                quotes = {"bid_price_1": value - 1.5, "ask_price_1": value + 1.5}
+                tick(
+                    key,
+                    key,
+                    kind,
+                    bar,
+                    30,
+                    value,
+                    volume=(bar + 1) * 30,
+                    open_interest=5.0,
+                    **quotes,
+                )
+    name = f"{day.date}.parquet"
+    write_parquet(pa.Table.from_pylist(rows, schema=TICK_SCHEMA), tmp_path / "live/ticks" / name)
+    write_parquet(pa.Table.from_pylist(contracts), tmp_path / "live/contracts" / name)
+    source = RealSource(tmp_path)
+    (item,) = source.items()
+    loaded = source.load(item)
+    np.testing.assert_allclose(loaded.spot, day.spot)
+    np.testing.assert_allclose(loaded.vix, day.vix)
+    np.testing.assert_allclose(loaded.options["close"], day.options["close"][:, :, keep], rtol=1e-6)
+    assert np.nanmax(loaded.options["volume"]) == np.nanmin(loaded.options["volume"]) == 30
+    assert np.nanmedian(loaded.half_spread) == pytest.approx(1.5, abs=0.01)
+    assert loaded.expiry == day.expiry
+
+
+def test_estimated_prices_use_the_real_index(tmp_path, practice_day):
+    day, history = practice_day, tmp_path / "history"
+    write_index(history, "BANKNIFTY", day.date, day.spot, "upstox_index")
+    write_index(history, "INDIAVIX", day.date, np.repeat(day.vix[:, None], 4, 1), "upstox_index")
+    source = EstimatedSource(tmp_path)
+    (item,) = source.items()
+    loaded = source.load(item)
+    np.testing.assert_allclose(loaded.spot, day.spot)
+    assert np.isfinite(loaded.options["close"]).all()
+    assert not source.can_go_live
+
+
+# Free index history
+
+
+def test_index_download_resumes_and_never_repeats_a_month(tmp_path):
+    asked = []
+
+    def handle(method, path, headers, body):
+        assert headers["Authorization"] == f"Bearer {TOKEN}"
+        asked.append(path)
+        end, start = path.split("/")[-2:]
+        first = datetime.fromisoformat(start).replace(hour=9, minute=15, tzinfo=IST)
+        rows = [[(first + timedelta(minutes=n)).isoformat(), 1, 2, 0.5, 1.5, 0, 0] for n in (1, 0)]
+        return 200, {"status": "success", "data": {"candles": rows}}
+
+    with http_server(handle) as url:
+        for today in (date(2026, 3, 10), date(2026, 3, 10), date(2026, 3, 11)):
+            upstox_index.download(TOKEN, tmp_path, today, url, first=date(2026, 2, 1))
+    assert "NSE_INDEX%7CNifty%20Bank/minutes/1/2026-02-28/2026-02-01" in asked[0]
+    assert len(asked) == 6  # two months twice, nothing, then only the running month again
+    bars = EstimatedSource(tmp_path.parent / "none")._index
+    bars._folders = [tmp_path / "upstox_index"]
+    assert bars.days("BANKNIFTY")[date(2026, 2, 1)][:2, 3].tolist() == [1.5, 1.5]
+
+
+def test_a_refused_token_is_explained(tmp_path):
+    with http_server(lambda *_: (401, {})) as url:
+        with pytest.raises(CollectorError, match="refused the token"):
+            upstox_index.download("bad", tmp_path, TODAY, url)
+
+
+# Commands and settings
+
+
+def test_status_and_missing_data_are_explained(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("COLLECTOR_HOME", str(tmp_path))
+    assert cli.main(["status"]) == 0
+    assert "none, meters neutral" in capsys.readouterr().out
+    assert cli.main(["train"]) == 1
+    assert "0 usable days" in capsys.readouterr().err
+
+
+def test_a_wrong_setting_is_named(tmp_path, monkeypatch, capsys):
+    (tmp_path / "config.toml").write_text("[engine]\ncapitall = 5\n")
+    monkeypatch.setenv("COLLECTOR_HOME", str(tmp_path))
+    assert cli.main(["train"]) == 1
+    assert "capitall" in capsys.readouterr().err
+
+
+def test_registry_survives_a_restart(tmp_path):
+    registry = Registry(tmp_path)
+    registry.live = {"id": "a", "name": "A"}
+    registry.save()
+    assert Registry(tmp_path).live == json.loads(json.dumps(registry.live))

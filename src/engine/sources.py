@@ -1,0 +1,342 @@
+"""Turn stored market data into `Day` objects.
+
+real       Option prices downloaded from Dhan or recorded live. Only these results count.
+estimated  Real Bank Nifty index prices, with option prices worked out by formula.
+"""
+
+import hashlib
+import logging
+from bisect import bisect_left
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+import duckdb
+import numpy as np
+
+from collector.config import CollectorError
+from collector.market import monthly_expiries
+
+from .day import (
+    FIELDS,
+    FIRST_SIGNAL,
+    MINUTES,
+    OPEN_MINUTE,
+    STEP,
+    Day,
+    empty_options,
+    fill_forward,
+    strike_grid,
+)
+from .features import column, itm_strike, pick
+from .pricing import price
+
+log = logging.getLogger("engine")
+
+BANKNIFTY, VIX = "BANKNIFTY", "INDIAVIX"
+MIN_SPOT_MINUTES = 330  # fewer than this is a holiday session or a broken recording
+MIN_OPTION_SHARE = 0.8  # share of minutes with a price near the money
+# Bank Nifty options usually price in more movement than India VIX, which is about Nifty.
+# An assumption, used only for estimated prices.
+VOL_OVER_VIX = 1.2
+IST_SECONDS = 19_800
+
+
+@dataclass(frozen=True)
+class Item:
+    """A day that can be loaded, and what it depends on."""
+
+    date: date
+    stamp: str
+    kind: str
+
+
+def connect() -> duckdb.DuckDBPyConnection:
+    db = duckdb.connect()
+    db.execute("SET TimeZone = 'Asia/Kolkata'")
+    return db
+
+
+def stamp(*paths: Path) -> str:
+    parts = [f"{p.name}:{p.stat().st_size}:{p.stat().st_mtime_ns}" for p in paths if p.exists()]
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
+class IndexBars:
+    """One-minute Bank Nifty and India VIX. Dhan's file wins where both brokers have a month."""
+
+    def __init__(self, history: Path):
+        self._folders = [history / "index", history / "upstox_index"]
+        self._bars: dict[str, dict[date, np.ndarray]] = {}
+
+    def files(self, name: str) -> list[Path]:
+        return [p for folder in self._folders for p in sorted((folder / name).glob("*.parquet"))]
+
+    def days(self, name: str) -> dict[date, np.ndarray]:
+        if name not in self._bars:
+            found: dict[date, np.ndarray] = {}
+            for path in self.files(name):
+                for day, bars in _index_days(path).items():
+                    if day not in found or _count(bars) > _count(found[day]):
+                        found[day] = bars
+            self._bars[name] = found
+        return self._bars[name]
+
+    def stamp(self, day: date) -> str:
+        names = [
+            folder / name / f"{day:%Y-%m}.parquet"
+            for folder in self._folders
+            for name in (BANKNIFTY, VIX)
+        ]
+        return stamp(*names)
+
+
+def _count(bars: np.ndarray) -> int:
+    return int(np.isfinite(bars[:, 3]).sum())
+
+
+def _index_days(path: Path) -> dict[date, np.ndarray]:
+    with connect() as db:
+        rows = db.execute(
+            f"""SELECT time::DATE AS day, epoch(time)::BIGINT AS seconds, open, high, low, close
+                FROM read_parquet(?) WHERE close > 0 AND {_BAR} BETWEEN 0 AND {MINUTES - 1}
+                ORDER BY time""",
+            [str(path)],
+        ).fetchnumpy()
+    result = {}
+    bars = _bar_of(rows["seconds"])
+    days = rows["day"].astype("datetime64[D]")
+    for day in np.unique(days):
+        mask = days == day
+        table = np.full((MINUTES, 4), np.nan)
+        for place, name in enumerate(("open", "high", "low", "close")):
+            table[bars[mask], place] = np.ma.filled(rows[name][mask].astype(float), np.nan)
+        result[day.item()] = table
+    return result
+
+
+_BAR = f"((epoch(time)::BIGINT + {IST_SECONDS}) % 86400) // 60 - {OPEN_MINUTE}"
+
+
+def _bar_of(seconds: np.ndarray) -> np.ndarray:
+    return ((np.asarray(seconds, np.int64) + IST_SECONDS) % 86_400) // 60 - OPEN_MINUTE
+
+
+class RealSource:
+    name = "real"
+    can_go_live = True
+
+    def __init__(self, data: Path):
+        self._contracts = data / "history" / "contracts"
+        self._live = data / "live"
+        self._index = IndexBars(data / "history")
+        self._loaded: tuple[Path, dict] | None = None
+
+    def items(self) -> list[Item]:
+        found = {}
+        expiries = {}
+        for path in sorted(self._contracts.glob("????-??-??.parquet")):
+            expiries[path] = date.fromisoformat(path.stem)
+        previous = None
+        index_days = sorted(self._index.days(BANKNIFTY)) if expiries else []
+        for path, expiry in expiries.items():
+            mark = stamp(path)
+            for day in index_days:
+                if (previous is None or day > previous) and day <= expiry:
+                    found[day] = Item(day, f"{mark}{self._index.stamp(day)}", "dhan")
+            previous = expiry
+        for path in sorted((self._live / "ticks").glob("????-??-??.parquet")):
+            day = date.fromisoformat(path.stem)
+            older = found.get(day)
+            mark = stamp(path, self._live / "contracts" / path.name)
+            # Recorded days have real quotes, so they come first. Dhan fills in if one is broken.
+            found[day] = Item(day, mark + (older.stamp if older else ""), "live")
+        return [found[day] for day in sorted(found)]
+
+    def load(self, item: Item) -> Day | None:
+        day = self._load_live(item) if item.kind == "live" else None
+        return day or self._load_dhan(item)
+
+    def _load_dhan(self, item: Item) -> Day | None:
+        spot = self._index.days(BANKNIFTY).get(item.date)
+        path = next(
+            (
+                p
+                for p in sorted(self._contracts.glob("????-??-??.parquet"))
+                if date.fromisoformat(p.stem) >= item.date
+            ),
+            None,
+        )
+        if spot is None or path is None or _count(spot) < MIN_SPOT_MINUTES:
+            return None
+        if self._loaded is None or self._loaded[0] != path:
+            self._loaded = (path, self._read_expiry(path))
+        rows = self._loaded[1].get(item.date)
+        if rows is None:
+            return None
+        strikes = strike_grid(rows["strike"].min(), rows["strike"].max())
+        options = empty_options(len(strikes))
+        place = np.round((rows["strike"] - strikes[0]) / STEP).astype(int)
+        for name in FIELDS:
+            options[name][rows["side"], rows["bar"], place] = rows[name]
+        vix = self._index.days(VIX).get(item.date, np.full((MINUTES, 4), np.nan))[:, 3]
+        day = Day(
+            item.date, date.fromisoformat(path.stem), spot, vix, strikes, options, None, item.stamp
+        )
+        return day if _usable(day) else None
+
+    @staticmethod
+    def _read_expiry(path: Path) -> dict[date, dict[str, np.ndarray]]:
+        with connect() as db:
+            rows = db.execute(
+                f"""SELECT time::DATE AS day, epoch(time)::BIGINT AS seconds,
+                           (side = 'PE')::INT AS side, strike, {", ".join(FIELDS)}
+                    FROM read_parquet(?)
+                    WHERE expiry_code = 1 AND strike % {STEP} = 0
+                      AND {_BAR} BETWEEN 0 AND {MINUTES - 1}
+                    ORDER BY time""",
+                [str(path)],
+            ).fetchnumpy()
+        rows["bar"] = _bar_of(rows.pop("seconds"))
+        rows["side"] = np.asarray(rows["side"], int)
+        for name in FIELDS:
+            values = np.ma.filled(rows[name].astype(float), np.nan)
+            # A price of zero means the broker had none.
+            rows[name] = (
+                values if name in ("volume", "oi") else np.where(values > 0, values, np.nan)
+            )
+        days = rows.pop("day").astype("datetime64[D]")
+        edges = np.flatnonzero(np.diff(days.astype(int))) + 1
+        starts = [0, *edges.tolist()] if len(days) else []
+        ends = [*edges.tolist(), len(days)]
+        return {
+            days[a].item(): {name: np.asarray(v[a:b]) for name, v in rows.items()}
+            for a, b in zip(starts, ends, strict=False)
+        }
+
+    def _load_live(self, item: Item) -> Day | None:
+        ticks = self._live / "ticks" / f"{item.date}.parquet"
+        contracts = self._live / "contracts" / f"{item.date}.parquet"
+        if not contracts.exists():
+            return None
+        with connect() as db:
+            db.execute(
+                f"""CREATE TABLE bars AS
+                WITH ticks AS (
+                    SELECT *, coalesce(nullif(feed_ms, 0), received_ms) AS ms FROM read_parquet(?)
+                    WHERE NOT snapshot AND price > 0
+                )
+                SELECT key, kind, symbol, bar,
+                       arg_min(price, ms) AS open, max(price) AS high, min(price) AS low,
+                       arg_max(price, ms) AS close, arg_max(volume, ms) AS total_volume,
+                       arg_max(open_interest, ms) AS oi,
+                       median((ask_price_1 - bid_price_1) / 2)
+                           FILTER (ask_price_1 >= bid_price_1) AS half_spread
+                FROM (SELECT *, ((ms // 1000 + {IST_SECONDS}) % 86400) // 60 - {OPEN_MINUTE} AS bar
+                      FROM ticks)
+                WHERE bar BETWEEN 0 AND {MINUTES - 1}
+                GROUP BY ALL""",
+                [str(ticks)],
+            )
+            index = db.execute("SELECT * FROM bars WHERE kind = 'INDEX'").fetchnumpy()
+            rows = db.execute(
+                """WITH chain AS (SELECT * FROM read_parquet(?) WHERE kind IN ('CE', 'PE'))
+                SELECT bar, (chain.kind = 'PE')::INT AS side, strike, expiry,
+                       open, high, low, close, oi, half_spread,
+                       total_volume - lag(total_volume, 1, 0)
+                           OVER (PARTITION BY bars.key ORDER BY bar) AS volume
+                FROM bars JOIN chain USING (key)
+                WHERE expiry = (SELECT min(expiry) FROM chain) AND strike % ? = 0""",
+                [str(contracts), STEP],
+            ).fetchnumpy()
+        spot, vix = np.full((MINUTES, 4), np.nan), np.full(MINUTES, np.nan)
+        symbols = np.asarray(index["symbol"]).astype(str)
+        for place, name in enumerate(("open", "high", "low", "close")):
+            mask = symbols == "Nifty Bank"
+            spot[index["bar"][mask], place] = index[name][mask]
+        mask = symbols == "India VIX"
+        vix[index["bar"][mask]] = index["close"][mask]
+        if _count(spot) < MIN_SPOT_MINUTES or not len(rows["bar"]):
+            return None
+        strikes = strike_grid(rows["strike"].min(), rows["strike"].max())
+        options = empty_options(len(strikes))
+        half_spread = np.full((2, MINUTES, len(strikes)), np.nan, np.float32)
+        place = np.round((rows["strike"] - strikes[0]) / STEP).astype(int)
+        where = (rows["side"], rows["bar"], place)
+        for name in FIELDS:
+            options[name][where] = np.ma.filled(rows[name].astype(float), np.nan)
+        half_spread[where] = np.ma.filled(rows["half_spread"].astype(float), np.nan)
+        expiry = np.asarray(rows["expiry"]).astype("datetime64[D]")[0].item()
+        day = Day(item.date, expiry, spot, vix, strikes, options, half_spread, item.stamp)
+        return day if _usable(day) else None
+
+
+def _usable(day: Day) -> bool:
+    """At least most minutes need a call and a put price near the money."""
+    spot = day.spot[:, 3]
+    known = np.isfinite(spot)
+    for side in (0, 1):
+        prices = pick(day.options["close"][side], column(day.strikes, itm_strike(side, spot)))
+        share = np.isfinite(prices[known][FIRST_SIGNAL:]).mean()
+        if share < MIN_OPTION_SHARE:
+            log.warning("%s skipped: option prices cover only %.0f%%", day.date, 100 * share)
+            return False
+    return True
+
+
+def formula_day(
+    day: date, expiry: date, spot: np.ndarray, vix: np.ndarray, vol: np.ndarray, mark: str
+) -> Day:
+    """Build a day whose option prices follow the index exactly, by the Black-76 formula."""
+    low, high = np.nanmin(spot[:, 2]), np.nanmax(spot[:, 1])
+    strikes = strike_grid(low - 12 * STEP, high + 12 * STEP)
+    result = Day(day, expiry, spot, vix, strikes, empty_options(len(strikes)), None, mark)
+    years = result.years_left()[:, None]
+    grid, vol = strikes[None, :], vol[:, None]
+    for side in (0, 1):
+        # A put is worth most when the index is lowest.
+        columns = {"open": 0, "close": 3, "high": 1 + side, "low": 2 - side}
+        for name, place in columns.items():
+            premium = price(side, spot[:, place][:, None], grid, years, vol)
+            result.options[name][side] = np.maximum(np.round(premium / 0.05) * 0.05, 0.05)
+    for name in ("open", "high", "low", "close"):
+        result.options[name][:, ~np.isfinite(spot[:, 3])] = np.nan
+    return result
+
+
+class EstimatedSource:
+    name = "estimated"
+    can_go_live = False
+
+    def __init__(self, data: Path):
+        self._index = IndexBars(data / "history")
+        self._expiries: list[date] | None = None
+
+    def items(self) -> list[Item]:
+        days = sorted(self._index.days(BANKNIFTY))
+        self._expiries = monthly_expiries(days)
+        return [Item(day, self._index.stamp(day), "index") for day in days]
+
+    def load(self, item: Item) -> Day | None:
+        spot = self._index.days(BANKNIFTY)[item.date]
+        if _count(spot) < MIN_SPOT_MINUTES or item.date.weekday() > 4:
+            return None
+        vix = self._index.days(VIX).get(item.date)
+        if vix is None or _count(vix) < MIN_SPOT_MINUTES / 2:
+            return None
+        vix = vix[:, 3]
+        level = fill_forward(vix, MINUTES)
+        level = np.where(np.isfinite(level), level, vix[np.isfinite(vix)][0])
+        if self._expiries is None:
+            self.items()
+        expiry = self._expiries[bisect_left(self._expiries, item.date)]
+        vol = level / 100 * VOL_OVER_VIX
+        return formula_day(item.date, expiry, spot, vix, vol, item.stamp)
+
+
+def open_source(name: str, data: Path):
+    if name == "real":
+        return RealSource(data)
+    if name == "estimated":
+        return EstimatedSource(data)
+    raise CollectorError(f"There is no data source called {name}.")

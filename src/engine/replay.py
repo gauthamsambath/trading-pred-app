@@ -1,0 +1,94 @@
+"""Replay days minute by minute, trading only when the meter would have said BUY."""
+
+from dataclasses import dataclass
+from datetime import date
+
+import numpy as np
+
+from .day import FIRST_SIGNAL
+from .risk import DayRisk
+from .samples import DaySamples
+from .settings import Settings
+
+
+@dataclass(frozen=True)
+class Trade:
+    date: date
+    side: int
+    signal_bar: int
+    exit_bar: int
+    confidence: float
+    won: bool  # the target came before the stop
+    reason: int
+    lots: int
+    rupees: float
+    rupees_wide: float  # with slippage doubled
+
+
+def replay_day(
+    day: DaySamples, confidence: np.ndarray, break_even: float, settings: Settings
+) -> list[Trade]:
+    """`confidence` is (side, bar). One position at a time."""
+    worst = settings.lot_size * (settings.stop_points + 4 * settings.slippage_points)
+    risk = DayRisk(settings.capital, settings.lots, worst)
+    trades: list[Trade] = []
+    # BUY needs a full minute above the line, so take the weaker of two readings in a row.
+    steady = np.minimum(confidence[:, 1:], confidence[:, :-1])
+    steady = np.where(np.isfinite(day.net[:, 1:]) & np.isfinite(steady), steady, -1.0)
+    best_side = steady.argmax(0)
+    best = steady.max(0)
+    bar = 0
+    while bar < len(best):
+        allowed = risk.permission(break_even)
+        if allowed is None:
+            break
+        above = np.flatnonzero(best[bar:] >= allowed.line)
+        if not len(above):
+            break
+        bar += int(above[0])
+        side, at = int(best_side[bar]), bar + 1
+        units = allowed.lots * settings.lot_size
+        rupees = float(day.net[side, at]) * units
+        trade = Trade(
+            day.date,
+            side,
+            at + FIRST_SIGNAL,
+            int(day.exit_bar[side, at]),
+            float(best[bar]),
+            bool(day.won[side, at]),
+            int(day.reason[side, at]),
+            allowed.lots,
+            rupees,
+            float(day.net_wide[side, at]) * units,
+        )
+        trades.append(trade)
+        risk.record(rupees)
+        # The next signal can come from the first bar that starts after the sale.
+        bar = max(bar + 1, trade.exit_bar - FIRST_SIGNAL)
+    return trades
+
+
+def opening_range_trades(day: DaySamples, settings: Settings, column: int) -> list[Trade]:
+    """The simple rule to beat: buy once when the index leaves its first 15-minute range."""
+    inside = ~(day.x[:, :, column] > 0)
+    signal = np.where(inside, 0.0, 1.0)
+    trades = replay_day(day, signal, 0.0, settings)
+    return trades[:1]
+
+
+def random_trades(day: DaySamples, settings: Settings, seed: int = 3) -> list[Trade]:
+    """What guessing earns: one call or put at a random minute."""
+    random = np.random.default_rng([seed, day.date.toordinal()])
+    signal = np.zeros(day.net.shape)
+    at = int(random.integers(1, day.net.shape[1]))
+    signal[int(random.integers(2)), at - 1 : at + 1] = 1.0
+    return replay_day(day, signal, 0.0, settings)[:1]
+
+
+def daily_rupees(trades: list[Trade], days: list[date], wide: bool = False) -> np.ndarray:
+    """Result for each day, zero when nothing was traded."""
+    place = {day: n for n, day in enumerate(days)}
+    result = np.zeros(len(days))
+    for trade in trades:
+        result[place[trade.date]] += trade.rupees_wide if wide else trade.rupees
+    return result

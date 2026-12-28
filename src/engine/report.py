@@ -1,0 +1,197 @@
+"""The evening report: one page in plain English that opens in any browser."""
+
+from collections import defaultdict
+from html import escape
+
+import numpy as np
+
+from .day import clock
+from .evening import Evening, RecipeResult
+from .gate import conditions, money
+from .outcomes import STOP, TARGET, TIME
+from .replay import Trade, daily_rupees
+from .stats import deepest_fall, shuffled_falls, shuffled_losing_runs
+
+WORDS = {
+    "is_call": "Call or put",
+    "move_1m": "Index move, last minute",
+    "move_5m": "Index move, 5 minutes",
+    "move_15m": "Index move, 15 minutes",
+    "move_30m": "Index move, 30 minutes",
+    "move_60m": "Index move, 60 minutes",
+    "from_day_average": "Distance from the day's average price",
+    "from_day_open": "Distance from the day's opening price",
+    "opening_range": "Break of the first 15 minutes' range",
+    "vix": "India VIX",
+    "put_call_oi": "Put to call open interest",
+}
+
+BANNERS = {
+    "real": "Real option prices",
+    "estimated": "Real Bank Nifty index prices, but option prices worked out by formula. "
+    "These results show whether the index direction was predictable. They are not proof of "
+    "what real options would have earned, and no model can go live from them.",
+}
+
+STYLE = """
+:root { color-scheme: light dark; --line: #8885; --soft: #8882; --good: #16794c; --bad: #b3372b; }
+@media (prefers-color-scheme: dark) { :root { --good: #5cc492; --bad: #f08a7d; } }
+body { font: 16px/1.5 "Segoe UI", system-ui, sans-serif; max-width: 860px; margin: 2rem auto;
+       padding: 0 1rem; }
+h1 { font-size: 1.6rem; margin-bottom: .2rem } h2 { font-size: 1.15rem; margin-top: 2.2rem }
+.verdict { font-size: 1.2rem; border-left: 4px solid; padding: .2rem 0 .2rem 1rem }
+.note { background: var(--soft); border-radius: 8px; padding: .7rem 1rem }
+.table { overflow-x: auto } table { border-collapse: collapse; width: 100% }
+th, td { text-align: left; padding: .35rem .8rem .35rem 0; border-bottom: 1px solid var(--line) }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums }
+.good { color: var(--good) } .bad { color: var(--bad) }
+"""
+
+
+def _table(heads: list[str], rows: list[list], numbers: set[int] = frozenset()) -> str:
+    def cell(tag, place, value):
+        kind = ' class="n"' if place in numbers else ""
+        text = value if isinstance(value, _Html) else escape(str(value))
+        return f"<{tag}{kind}>{text}</{tag}>"
+
+    head = "".join(cell("th", n, h) for n, h in enumerate(heads))
+    body = "".join(
+        "<tr>" + "".join(cell("td", n, v) for n, v in enumerate(row)) + "</tr>" for row in rows
+    )
+    return f'<div class="table"><table><tr>{head}</tr>{body}</table></div>'
+
+
+class _Html(str):
+    pass
+
+
+def verdict(evening: Evening) -> str:
+    if evening.live:
+        return f"{evening.live['name']} is the live model."
+    if evening.trial:
+        return f"{evening.trial['name']} is on paper trial. The meters stay neutral until it ends."
+    if evening.best.passed:
+        return (
+            f"{evening.best.recipe.name} passed every backtest check on estimated prices. "
+            "It must pass again on real option prices before it counts."
+        )
+    return "No model is good enough yet, so the meters should stay neutral."
+
+
+def _summary_row(name: str, trades: list[Trade], evening: Evening) -> list:
+    daily = daily_rupees(trades, [d.date for d in evening.tested])
+    if not trades:
+        return [name, 0, "", "", "", ""]
+    made = np.mean([t.rupees > 0 for t in trades])
+    return [
+        name,
+        f"{len(trades):,}",
+        f"{made:.0%}",
+        money(daily.sum() / len(trades)),
+        money(daily.sum()),
+        money(float(deepest_fall(daily))),
+    ]
+
+
+def _groups(result: RecipeResult, label) -> list[list]:
+    found = defaultdict(list)
+    for trade in result.trades:
+        found[label(trade)].append(trade)
+    return [
+        [name, len(t), f"{np.mean([x.rupees > 0 for x in t]):.0%}", money(sum(x.rupees for x in t))]
+        for name, t in sorted(found.items())
+    ]
+
+
+def render(evening: Evening) -> str:
+    settings, best = evening.settings, evening.best
+    first, last = evening.tested[0].date, evening.tested[-1].date
+    parts = [
+        f"<p>{escape(f'{evening.days[-1].date:%d %B %Y}')}: last day of data used</p>",
+        f'<p class="verdict">{escape(verdict(evening))}</p>',
+        f'<p class="note"><b>Data:</b> {escape(BANNERS.get(evening.source, evening.source))}</p>',
+    ]
+    parts += [f"<p>{escape(line)}</p>" for line in evening.news]
+    parts.append("<h2>How each method did on days it had never seen</h2>")
+    parts.append(
+        f"<p>{len(evening.tested):,} trading days, {first:%d %b %Y} to {last:%d %b %Y}, starting "
+        f"each day with {money(settings.capital)} and buying {settings.lots} lot(s). All charges, "
+        f"{settings.slippage_points:g} points of slippage each way and {settings.delay_minutes} "
+        "minute(s) for you to act are included.</p>"
+    )
+    rows = [_summary_row(r.recipe.name, r.trades, evening) for r in evening.results]
+    rows += [
+        _summary_row(name[0].upper() + name[1:], trades, evening)
+        for name, trades in evening.simple.items()
+    ]
+    heads = ["Method", "Trades", "In profit", "Per trade", "Total", "Deepest fall"]
+    parts.append(_table(heads, rows, {1, 2, 3, 4, 5}))
+
+    parts.append(f"<h2>Checks for the best method: {escape(best.recipe.name)}</h2>")
+    marks = {
+        True: _Html('<span class="good">Pass</span>'),
+        False: _Html('<span class="bad">Fail</span>'),
+    }
+    rows = [[c.name, marks[c.passed], c.detail] for c in best.checks]
+    parts.append(_table(["Check", "Result", "Detail"], rows))
+    if not best.trades:
+        parts.append(
+            f"<p>Its confidence never got high enough to trade. The highest was {best.peak:.0%}, "
+            "and a trade needs at least 55%.</p>"
+        )
+
+    parts.append("<h2>Can its confidence be trusted?</h2>")
+    parts.append(
+        "<p>Every unseen minute, sorted from least to most confident and cut into ten equal "
+        "groups. The two columns should match, and the last rows should be clearly higher than "
+        "the first. If all rows are alike, the method cannot tell good moments from bad.</p>"
+    )
+    rows = [[f"{said:.1%}", f"{did:.1%}"] for said, did, _ in best.ranking]
+    parts.append(_table(["It said", "Target reached first"], rows, {0, 1}))
+
+    if best.trades:
+        parts.append("<h2>Where it made and lost money</h2>")
+        labels = conditions(evening.tested)
+        reasons = {TARGET: "Target reached", STOP: "Stop hit", TIME: "Sold at 15:10"}
+        rows = (
+            _groups(best, lambda t: f"Year {t.date.year}")
+            + _groups(best, lambda t: f"Market {labels[t.date]}")
+            + _groups(best, lambda t: "Puts" if t.side else "Calls")
+            + _groups(best, lambda t: f"Bought {clock(t.signal_bar + 1)[:2]}:00 hour")
+            + _groups(best, lambda t: reasons[t.reason])
+        )
+        parts.append(_table(["Group", "Trades", "In profit", "Total"], rows, {1, 2, 3}))
+        daily = daily_rupees(best.trades, [d.date for d in evening.tested])
+        fall = np.percentile(shuffled_falls(daily), 95)
+        run = np.percentile(shuffled_losing_runs(np.array([t.rupees > 0 for t in best.trades])), 95)
+        parts.append("<h2>How bad could it get?</h2>")
+        parts.append(
+            f"<p>The results were shuffled 5,000 times. In 95 of 100 cases the deepest fall was "
+            f"no worse than {money(fall)}, and the longest run of losing trades was no longer "
+            f"than {run:.0f}.</p>"
+        )
+
+    parts.append("<h2>What the best method pays attention to</h2>")
+    rows = [
+        [WORDS.get(name, name.replace("_", " ").capitalize()), f"{share:.0%}"]
+        for name, share in list(evening.importance.items())[:8]
+    ]
+    parts.append(_table(["Input", "Share"], rows, {1}))
+
+    spreads = [d.half_spread for d in evening.days if np.isfinite(d.half_spread)]
+    if spreads:
+        parts.append(
+            f"<p>Measured half spread on {len(spreads)} recorded days: {np.median(spreads):.2f} "
+            f"points, against the {settings.slippage_points:g} points assumed.</p>"
+        )
+    unseen = np.concatenate([d.lost_sight[np.isfinite(d.net)] for d in evening.days])
+    parts.append(
+        f"<p>{unseen.mean():.2%} of possible trades lost their price history before the sale and "
+        "were closed at the last known price.</p>"
+    )
+    return (
+        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        f"<title>Evening training report</title><style>{STYLE}</style></head><body>"
+        f"<h1>Evening training report</h1>{''.join(parts)}</body></html>"
+    )
