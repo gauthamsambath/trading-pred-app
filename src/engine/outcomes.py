@@ -25,6 +25,7 @@ class Outcomes:
     won: np.ndarray  # the target came before the stop
     exit_bar: np.ndarray
     reason: np.ndarray
+    paid: np.ndarray  # premium paid for each unit, with slippage
     lost_sight: np.ndarray  # price history ended early, so the last known price was used
 
 
@@ -35,6 +36,7 @@ def outcomes(day: Day, settings: Settings, slippage_times: float = 1.0) -> Outco
         np.zeros(shape, bool),
         np.zeros(shape, np.int16),
         np.zeros(shape, np.int8),
+        np.full(shape, np.nan, np.float32),
         np.zeros(shape, bool),
     )
     wait = 1 + settings.delay_minutes
@@ -74,6 +76,7 @@ def outcomes(day: Day, settings: Settings, slippage_times: float = 1.0) -> Outco
             got = max(got - slip[sell_bar], 0.05)
             charges = round_trip(paid, got, settings.lot_size) / settings.lot_size
             result.net[side, bar] = got - paid - charges
+            result.paid[side, bar] = paid
             result.won[side, bar] = reason == TARGET
             result.exit_bar[side, bar] = max(sell_bar, entry)
             result.reason[side, bar] = reason

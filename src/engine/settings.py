@@ -11,7 +11,7 @@ from collector.config import CollectorError
 
 @dataclass(frozen=True)
 class Settings:
-    capital: float = 50_000
+    capital: float = 20_000
     lots: int = 1
     lot_size: int = 30
     target_points: float = 45

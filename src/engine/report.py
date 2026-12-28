@@ -103,6 +103,25 @@ def _groups(result: RecipeResult, label) -> list[list]:
     ]
 
 
+def _capital(evening: Evening) -> str:
+    """What the capital can buy, and how much of it one losing trade takes."""
+    settings = evening.settings
+    premium = settings.capital / settings.lot_size
+    paid = np.concatenate([d.paid[np.isfinite(d.net)] for d in evening.tested])
+    fits = np.mean(paid <= premium)
+    some = np.mean([(d.paid <= premium).any() for d in evening.tested])
+    lost = np.concatenate([d.net[d.reason == STOP] for d in evening.tested])
+    loss = -float(lost.mean()) * settings.lot_size if len(lost) else 0.0
+    return (
+        f"<h2>What {money(settings.capital)} allows</h2>"
+        f"<p>It buys one lot at a premium of up to ₹{premium:,.0f}. The first in-the-money option "
+        f"was that cheap in {fits:.0%} of unseen minutes, and at some point on {some:.0%} of "
+        f"days. Trades it could not pay for are left out below. A trade that hits its stop loses "
+        f"about {money(loss)} on one lot after costs, which is {loss / settings.capital:.1%} of "
+        "the capital.</p>"
+    )
+
+
 def render(evening: Evening) -> str:
     settings, best = evening.settings, evening.best
     first, last = evening.tested[0].date, evening.tested[-1].date
@@ -112,6 +131,7 @@ def render(evening: Evening) -> str:
         f'<p class="note"><b>Data:</b> {escape(BANNERS.get(evening.source, evening.source))}</p>',
     ]
     parts += [f"<p>{escape(line)}</p>" for line in evening.news]
+    parts.append(_capital(evening))
     parts.append("<h2>How each method did on days it had never seen</h2>")
     parts.append(
         f"<p>{len(evening.tested):,} trading days, {first:%d %b %Y} to {last:%d %b %Y}, starting "

@@ -35,29 +35,34 @@ def replay_day(
     # BUY needs a full minute above the line, so take the weaker of two readings in a row.
     steady = np.minimum(confidence[:, 1:], confidence[:, :-1])
     steady = np.where(np.isfinite(day.net[:, 1:]) & np.isfinite(steady), steady, -1.0)
-    best_side = steady.argmax(0)
-    best = steady.max(0)
+    price_of_lot = np.nan_to_num(day.paid[:, 1:], nan=np.inf) * settings.lot_size
     bar = 0
-    while bar < len(best):
+    while bar < steady.shape[1]:
         allowed = risk.permission(break_even)
         if allowed is None:
             break
-        above = np.flatnonzero(best[bar:] >= allowed.line)
+        # An option that costs more than the cash left cannot be bought, however good it looks.
+        open_now = np.where(price_of_lot[:, bar:] <= risk.cash, steady[:, bar:], -1.0)
+        best = open_now.max(0)
+        above = np.flatnonzero(best >= allowed.line)
         if not len(above):
             break
-        bar += int(above[0])
-        side, at = int(best_side[bar]), bar + 1
-        units = allowed.lots * settings.lot_size
+        first = int(above[0])
+        side, confident = int(open_now[:, first].argmax()), float(best[first])
+        bar += first
+        at = bar + 1
+        lots = risk.lots_that_fit(float(day.paid[side, at]), settings.lot_size, allowed.lots)
+        units = lots * settings.lot_size
         rupees = float(day.net[side, at]) * units
         trade = Trade(
             day.date,
             side,
             at + FIRST_SIGNAL,
             int(day.exit_bar[side, at]),
-            float(best[bar]),
+            confident,
             bool(day.won[side, at]),
             int(day.reason[side, at]),
-            allowed.lots,
+            lots,
             rupees,
             float(day.net_wide[side, at]) * units,
         )
