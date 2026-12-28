@@ -16,6 +16,8 @@ from .sources import Item
 
 log = logging.getLogger("engine")
 
+LAYOUT = 2  # goes up when the saved arrays change
+
 BARS = np.arange(FIRST_SIGNAL, LAST_SIGNAL + 1)
 WINDOW = slice(FIRST_SIGNAL, LAST_SIGNAL + 1)
 
@@ -31,6 +33,7 @@ class DaySamples:
     won: np.ndarray
     exit_bar: np.ndarray
     reason: np.ndarray
+    paid: np.ndarray
     lost_sight: np.ndarray
     summary: tuple
     half_spread: float  # typical measured half spread, NaN without quotes
@@ -77,7 +80,7 @@ class SampleStore:
         return result
 
     def _key(self, item: Item, past: Past) -> str:
-        text = f"{VERSION}|{self._settings.trade_key}|{item.stamp}|{past.days}"
+        text = f"{LAYOUT}|{VERSION}|{self._settings.trade_key}|{item.stamp}|{past.days}"
         return hashlib.sha256(text.encode()).hexdigest()
 
     def _make(self, source, item: Item, past: Past) -> DaySamples:
@@ -86,7 +89,7 @@ class SampleStore:
             # Remember that the day is unusable, so it is not loaded every evening.
             none = np.empty((2, 0))
             return DaySamples(
-                item.date, np.empty((2, 0, 0)), none, none, none, none, none, none, (), np.nan
+                item.date, np.empty((2, 0, 0)), none, none, none, none, none, none, none, (), np.nan
             )
         normal = outcomes(day, self._settings)
         wide = outcomes(day, self._settings, slippage_times=2)
@@ -102,6 +105,7 @@ class SampleStore:
             normal.won[:, WINDOW],
             normal.exit_bar[:, WINDOW],
             normal.reason[:, WINDOW],
+            normal.paid[:, WINDOW],
             normal.lost_sight[:, WINDOW],
             (
                 summary.date.toordinal(),

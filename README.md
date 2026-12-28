@@ -108,6 +108,8 @@ If nothing passes, the meters should stay neutral.
 - **Heavyweight shares, order book and event days:** these are not used, because the history does not contain them. The recorder is saving the shares and order book for later.
 - **Estimated prices are too smooth:** real options can move before the index does, and Bank Nifty volatility is assumed to be 1.2 times India VIX. Treat good estimated results with suspicion.
 
+Trades that your capital cannot pay for are left out of the backtest. An option is paid for in full, so ₹20,000 buys one lot only when the premium is ₹666 or less.
+
 Your capital, lots, target and stop are in `config.toml` under `[engine]`. Changing the target, stop, slippage or delay starts the training again.
 
 ## For developers

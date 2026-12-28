@@ -27,7 +27,7 @@ workers = 4
 
 [engine]
 # Your trading capital for the day in rupees. The 5% and 10% loss steps are measured on this.
-capital = 50000
+capital = 20000
 # Lots bought at full size, and units in one lot.
 lots = 1
 lot_size = 30
