@@ -1,6 +1,8 @@
 """Free one-minute Bank Nifty and India VIX history from Upstox, back to January 2022.
 
 This lets the engine work with real index prices before the Dhan option history exists.
+No token is needed. Upstox staff confirmed that these candles are open to everyone:
+https://community.upstox.com/t/critical-security-bug-v3-historical-intraday-data-not-protected/14072
 """
 
 import logging
@@ -42,8 +44,8 @@ def _candles(client: httpx.Client, key: str, start: date, end: date) -> list[lis
             continue
         if response.status_code in (401, 403):
             raise CollectorError(
-                "Upstox refused the token. Create a new Analytics Token on the Upstox "
-                "Developer Apps page and put it in secrets.toml."
+                "Upstox refused to send index history. It may now need a token: create an "
+                "Analytics Token on the Upstox Developer Apps page and put it in secrets.toml."
             )
         if response.status_code == 429 or response.status_code >= 500:
             continue
@@ -73,7 +75,9 @@ def download(
 ) -> str:
     """Fetch the months that are missing. A month that was still running is fetched again."""
     last = today - timedelta(days=1)
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     fetched = 0
     with httpx.Client(base_url=api_url, headers=headers, timeout=30) as client:
         for name, key in KEYS.items():

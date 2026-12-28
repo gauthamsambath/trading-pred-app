@@ -42,7 +42,7 @@ def set_up_logging(home: Path) -> None:
 
 def refresh_index(config: Config) -> None:
     today = market.now().date()
-    print(upstox_index.download(config.require_upstox(), config.history_dir, today))
+    print(upstox_index.download(config.upstox_token, config.history_dir, today))
 
 
 def choose_source(wanted: str, data: Path):
