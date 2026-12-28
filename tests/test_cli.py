@@ -8,6 +8,7 @@ from fakes import SPOT, TOKEN, FakeUpstox
 from collector import cli, market
 from collector.config import Config, RecorderConfig
 from collector.storage import LiveStore
+from collector.upstox import api as api_module
 from collector.upstox import recorder as recorder_module
 from collector.upstox.api import UpstoxApi
 
@@ -34,7 +35,7 @@ def with_fake(monkeypatch, config, work, open_for=None):
         async with fake.running():
             address = f"{fake.url}/NSE.json.gz"
             api = functools.partial(UpstoxApi, api_url=fake.url, instruments_url=address)
-            monkeypatch.setattr(cli, "UpstoxApi", api)
+            monkeypatch.setattr(api_module, "UpstoxApi", api)
             await work(config)
 
     asyncio.run(scenario())

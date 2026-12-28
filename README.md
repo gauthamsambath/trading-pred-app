@@ -2,7 +2,7 @@
 
 Desktop app for BankNifty intraday options. Live call and put meters show buy, hold or sell signals, backed by daily model training and backtesting on historical data.
 
-**Built so far: the data collector and the training engine.** The collector records live prices from Upstox and downloads past option prices from Dhan. The engine trains on that data every evening, backtests on days it has not seen, and decides whether a model is good enough. Both only read data and cannot place orders. The meters come later.
+**Built so far: the data collector, the training engine and a practice market.** The collector records live prices from Upstox and downloads past option prices from Dhan. The engine trains on that data every evening, backtests on days it has not seen, and decides whether a model is good enough. Both only read data and cannot place orders. The meters come later.
 
 ## Set up on Windows
 
@@ -32,6 +32,24 @@ What is recorded:
 
 Each option update has the price, five levels of buyers and sellers, volume, open interest, implied volatility and Greeks. If the index moves, new strikes are added and the old ones continue.
 
+## Practice without an Upstox account
+
+The practice market is a stand-in for Upstox that runs on your own computer. It sends live prices in the same format as Upstox, but every price is invented. It is open at any hour.
+
+1. Double-click `scripts\practice-market.bat` and leave the window open. A page opens with the current prices and buttons to make the market calm, wild, rising or falling, to make it jump, or to cut the connection.
+2. Double-click `scripts\practice-record.bat` to record it, just like a real day.
+
+The environment variable `UPSTOX_SOURCE` chooses where prices come from:
+
+| Value | Prices |
+|---|---|
+| `real`, or not set | Upstox, with your token |
+| `mock` | The practice market |
+
+`practice-record.bat` sets it for its own window only, so `record-today.bat` always uses real Upstox unless you set the variable for all of Windows. Practice recordings go to `data\mock\live`, which the training engine never reads. Your real token is never sent to the practice market.
+
+What is realistic: contract names, lot size, expiry days, share keys, the message format, the limit of two connections, and options that follow the index, volatility and time. What is not: the price level, and any pattern you think you see. The moves are random, so profit in practice says nothing about real trading. It does not know NSE holidays or imitate the closing auction, and it takes no orders.
+
 ## Download option history
 
 This needs a Dhan account with the paid Data API plan.
@@ -52,6 +70,7 @@ Everything is in the `data` folder, as Parquet files that DuckDB and pandas can 
 | `data\live\ticks` | One file of live updates per day |
 | `data\live\contracts` | That day's Bank Nifty contracts, with lot size and expiry |
 | `data\live\events` | Connections, drops and reconnections |
+| `data\mock\live` | Practice recordings with invented prices, in the same layout |
 | `data\history\options` | Dhan's data as downloaded, by distance from the money |
 | `data\history\contracts` | The same prices regrouped by real strike, one file per expiry |
 | `data\history\index` | One-minute Bank Nifty and India VIX from Dhan |
@@ -100,3 +119,5 @@ uv run ruff check .
 ```
 
 The tests run against simulated Upstox and Dhan servers and need no account. The engine is tested on invented prices: it must find a pattern that was planted, and must refuse to trade when prices are random. `engine.features` and `engine.risk` are written to be shared with the live meters. Settings are in `config.toml`.
+
+`uv run mock-upstox --help` lists the practice market's options, such as `--real-hours`, `--close-after 10` and `--seed 1`. New code should get prices through `collector.upstox.api.open_upstox(config)`, which follows `UPSTOX_SOURCE`.

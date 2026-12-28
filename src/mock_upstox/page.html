@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Practice market</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; margin: 0; }
+  h2 { font-size: 1rem; margin: 2rem 0 .5rem; }
+  .warning { background: #ffd54a; color: #222; padding: .5rem .75rem; border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: .5rem; border-bottom: 1px solid #8885; }
+  th:first-child, td:first-child { text-align: left; }
+  button { font: inherit; padding: .4rem .9rem; margin: 0 .4rem .4rem 0; border-radius: 6px;
+           border: 1px solid #8888; cursor: pointer; }
+  button[aria-pressed=true] { background: #1a5fb4; color: #fff; border-color: #1a5fb4; }
+</style>
+<h1>Practice market</h1>
+<p class="warning">These prices are invented. Never trade on them.</p>
+<p id="state">Connecting…</p>
+<table>
+  <thead><tr><th>Instrument</th><th>Last price</th><th>Buyers at</th><th>Sellers at</th></tr></thead>
+  <tbody id="prices"></tbody>
+</table>
+<h2>How the market behaves</h2>
+<div id="moods"></div>
+<h2>Test something sudden</h2>
+<div>
+  <button data-send='{"jump_percent": 0.5}'>Jump up 0.5%</button>
+  <button data-send='{"jump_percent": -0.5}'>Drop 0.5%</button>
+  <button data-send='{"drop_connections": true}'>Cut the connection</button>
+  <button data-send='{"quiet_seconds": 30}'>Go silent for 30 seconds</button>
+</div>
+<script>
+  const byId = id => document.getElementById(id);
+  const number = value => value == null ? "–" :
+    value.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  function show(s) {
+    const programs = s.connections === 1 ? "1 program is" : `${s.connections} programs are`;
+    byId("state").textContent =
+      `The market is ${s.open ? "open" : "closed"}. ${programs} receiving prices.`;
+    const rows = [
+      ["Bank Nifty", s.index], ["India VIX", s.vix],
+      [s.call.symbol, s.call.price, s.call.bid, s.call.ask],
+      [s.put.symbol, s.put.price, s.put.bid, s.put.ask],
+    ];
+    byId("prices").replaceChildren(...rows.map(([name, ...values]) => {
+      const row = document.createElement("tr");
+      for (const text of [name, ...[0, 1, 2].map(n => number(values[n]))])
+        row.insertCell().textContent = text;
+      return row;
+    }));
+    if (!byId("moods").children.length)
+      byId("moods").append(...s.moods.map(mood => {
+        const button = document.createElement("button");
+        button.textContent = mood[0].toUpperCase() + mood.slice(1);
+        button.dataset.send = JSON.stringify({ mood });
+        return button;
+      }));
+    for (const button of byId("moods").children)
+      button.setAttribute("aria-pressed", JSON.parse(button.dataset.send).mood === s.mood);
+  }
+
+  async function ask(path, options) {
+    try {
+      const reply = await fetch(path, options);
+      if (reply.ok) show(await reply.json());
+    } catch {
+      byId("state").textContent = "The practice market is not running.";
+    }
+  }
+
+  document.addEventListener("click", event => {
+    const body = event.target.dataset.send;
+    if (body) ask("/mock/control", { method: "POST", body });
+  });
+  ask("/mock/status");
+  setInterval(() => ask("/mock/status"), 1000);
+</script>
+</html>
