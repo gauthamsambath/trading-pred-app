@@ -1,0 +1,59 @@
+"""The few Upstox web calls the recorder needs. All are read-only."""
+
+import gzip
+import json
+from datetime import date
+
+import httpx
+
+from ..config import CollectorError
+from ..market import Session, from_ms, session_for
+
+API_URL = "https://api.upstox.com"
+INSTRUMENTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
+
+
+class UpstoxAuthError(CollectorError):
+    pass
+
+
+class UpstoxApi:
+    def __init__(self, token: str, api_url: str = API_URL, instruments_url: str = INSTRUMENTS_URL):
+        self._instruments_url = instruments_url
+        self._api_url = api_url
+        self._headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+
+    async def _get(self, path: str) -> dict:
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.get(self._api_url + path, headers=self._headers)
+        if response.status_code in (401, 403):
+            raise UpstoxAuthError(
+                "Upstox refused the token. Create a new Analytics Token on the Upstox "
+                "Developer Apps page and put it in secrets.toml."
+            )
+        response.raise_for_status()
+        return response.json()
+
+    async def feed_url(self) -> str:
+        """A one-time address for the live feed. It contains a key, so never log it."""
+        body = await self._get("/v3/feed/market-data-feed/authorize")
+        data = body["data"]
+        return data.get("authorized_redirect_uri") or data["authorizedRedirectUri"]
+
+    async def session(self, day: date) -> Session | None:
+        """Trading hours for `day`, or None when the derivatives market is closed."""
+        body = await self._get(f"/v2/market/timings/{day.isoformat()}")
+        for row in body.get("data") or []:
+            if row["exchange"] == "NFO":
+                start, end = from_ms(row["start_time"]), from_ms(row["end_time"])
+                if start.date() != day:
+                    raise ValueError(f"Upstox sent trading hours for {start.date()}, not {day}")
+                return session_for(day, start, end)
+        return None
+
+    async def instruments(self) -> list[dict]:
+        """Every NSE contract that trades today. This file is public and needs no token."""
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.get(self._instruments_url)
+        response.raise_for_status()
+        return json.loads(gzip.decompress(response.content))

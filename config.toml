@@ -1,0 +1,26 @@
+# Collector settings. The defaults are ready to use.
+
+[recorder]
+# Strikes to record on each side of the at-the-money strike.
+near_expiry_strikes = 20
+next_expiry_strikes = 5
+# Always recorded: the index, India VIX and the shares that drive the index.
+indices = ["NSE_INDEX|Nifty Bank", "NSE_INDEX|India VIX"]
+# Bank Nifty members, checked 28 December 2026. NSE reviews this list from time to time.
+stocks = [
+    "HDFCBANK", "ICICIBANK", "SBIN", "AXISBANK", "KOTAKBANK", "FEDERALBNK", "INDUSINDBK",
+    "AUBANK", "IDFCFIRSTB", "BANKBARODA", "PNB", "CANBK", "UNIONBANK", "YESBANK",
+]
+# Prices are saved to disk this often, so a power cut loses at most this much.
+flush_seconds = 30
+# Reconnect if nothing at all arrives for this long while the market is open.
+stale_seconds = 15
+
+[history]
+years = 5
+# Strikes on each side of the money. Dhan allows 10 for the near expiry and 3 for the next.
+near_expiry_strikes = 10
+next_expiry_strikes = 3
+# Dhan allows 5 requests a second and 100,000 a day. Stay a little below.
+requests_per_second = 4
+workers = 4

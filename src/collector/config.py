@@ -1,0 +1,105 @@
+"""Settings, private keys and folder locations."""
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+class CollectorError(Exception):
+    """A problem the person can act on. The message is shown without a traceback."""
+
+
+@dataclass(frozen=True)
+class RecorderConfig:
+    near_expiry_strikes: int = 20
+    next_expiry_strikes: int = 5
+    indices: list[str] = field(
+        default_factory=lambda: ["NSE_INDEX|Nifty Bank", "NSE_INDEX|India VIX"]
+    )
+    stocks: list[str] = field(default_factory=list)
+    flush_seconds: float = 30
+    stale_seconds: float = 15
+
+
+@dataclass(frozen=True)
+class HistoryConfig:
+    years: int = 5
+    near_expiry_strikes: int = 10
+    next_expiry_strikes: int = 3
+    requests_per_second: float = 4
+    workers: int = 4
+
+
+@dataclass(frozen=True)
+class Config:
+    home: Path
+    recorder: RecorderConfig = field(default_factory=RecorderConfig)
+    history: HistoryConfig = field(default_factory=HistoryConfig)
+    upstox_token: str = field(default="", repr=False)
+    dhan_client_id: str = field(default="", repr=False)
+    dhan_token: str = field(default="", repr=False)
+
+    @property
+    def live_dir(self) -> Path:
+        return self.home / "data" / "live"
+
+    @property
+    def history_dir(self) -> Path:
+        return self.home / "data" / "history"
+
+    def require_upstox(self) -> str:
+        if not self.upstox_token:
+            raise CollectorError(
+                "The Upstox token is missing. Put the Analytics Token in secrets.toml "
+                "under [upstox], as described in the README."
+            )
+        return self.upstox_token
+
+    def require_dhan(self) -> tuple[str, str]:
+        if not (self.dhan_client_id and self.dhan_token):
+            raise CollectorError(
+                "The Dhan keys are missing. Put client_id and access_token in secrets.toml "
+                "under [dhan], as described in the README."
+            )
+        return self.dhan_client_id, self.dhan_token
+
+
+def _read_toml(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        # utf-8-sig: Windows Notepad can save a byte order mark, which TOML rejects.
+        return tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except tomllib.TOMLDecodeError as error:
+        # The error text can quote the file, so do not echo it for the secrets file.
+        detail = "" if path.name == "secrets.toml" else f" ({error})"
+        raise CollectorError(
+            f"{path.name} could not be read{detail}. Check that each value is inside "
+            "straight double quotes."
+        ) from None
+
+
+def default_home() -> Path:
+    override = os.environ.get("COLLECTOR_HOME")
+    return Path(override) if override else Path(__file__).resolve().parents[2]
+
+
+def load(home: Path | None = None) -> Config:
+    home = home or default_home()
+    settings = _read_toml(home / "config.toml")
+    secrets = _read_toml(home / "secrets.toml")
+    try:
+        recorder = RecorderConfig(**settings.get("recorder", {}))
+        history = HistoryConfig(**settings.get("history", {}))
+    except TypeError as error:
+        raise CollectorError(f"config.toml has a setting I do not know: {error}") from None
+    upstox, dhan = secrets.get("upstox", {}), secrets.get("dhan", {})
+    return Config(
+        home=home,
+        recorder=recorder,
+        history=history,
+        upstox_token=str(upstox.get("analytics_token", "")).strip(),
+        dhan_client_id=str(dhan.get("client_id", "")).strip(),
+        dhan_token=str(dhan.get("access_token", "")).strip(),
+    )

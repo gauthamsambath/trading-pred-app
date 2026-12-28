@@ -1,0 +1,11 @@
+# Private broker keys. Never commit this file.
+secrets.toml
+
+# Recorded and downloaded market data
+/data/
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/

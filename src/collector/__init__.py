@@ -1,0 +1,1 @@
+"""BankNifty price data collector."""
