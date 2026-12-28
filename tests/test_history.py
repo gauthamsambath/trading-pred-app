@@ -1,0 +1,159 @@
+from datetime import date, timedelta
+
+import duckdb
+import pytest
+from fakes import TOKEN, FakeDhan, http_server, weekdays
+
+from collector import market
+from collector.config import CollectorError, HistoryConfig
+from collector.dhan import history as history_module
+from collector.dhan.api import DhanAccessError, DhanApi, DhanError
+from collector.dhan.history import History
+
+TODAY = date(2026, 3, 16)
+HOLIDAY = date(2026, 1, 27)  # a last Tuesday, so that expiry moves to Friday 23 January
+SETTINGS = HistoryConfig(
+    years=1, near_expiry_strikes=2, next_expiry_strikes=1, requests_per_second=100_000
+)
+
+
+@pytest.fixture(autouse=True)
+def short_history(monkeypatch):
+    original = History.__init__
+
+    def start_late(self, *args):
+        original(self, *args)
+        self._first = date(2025, 11, 3)
+
+    monkeypatch.setattr(History, "__init__", start_late)
+
+
+@pytest.fixture
+def dhan(request):
+    days = weekdays(date(2025, 11, 3), TODAY, {HOLIDAY, date(2026, 1, 26)})
+    fake = FakeDhan(days, **getattr(request, "param", {}))
+    with http_server(fake.http) as url:
+        fake.url = url
+        yield fake
+
+
+def open_history(dhan, root, today=TODAY, token=TOKEN):
+    api = DhanApi("client", token, 100_000, dhan.url, retry_seconds=0.001)
+    return History(api, root, SETTINGS, today)
+
+
+def contracts(root, sql):
+    with duckdb.connect() as db:
+        db.execute("SET TimeZone = 'Asia/Kolkata'")
+        db.from_parquet(str(root / "contracts" / "*.parquet")).create_view("contracts")
+        return db.execute(sql).fetchall()
+
+
+@pytest.mark.parametrize("dhan", [{}, {"days_per_call": 1}], indirect=True)
+def test_download_and_build(dhan, tmp_path):
+    history = open_history(dhan, tmp_path)
+    report = history.probe()
+    assert f"Days Dhan sends per request: {28 if dhan.days_per_call > 1 else 1}" in report
+    assert history.download() == "The download is complete."
+    summary = history.build()
+    covered = [d for d in dhan.days if d < TODAY]
+    assert f"Trading days covered: {len(covered)}" in summary
+    assert "no option prices: 0" in summary
+    assert "checked against prices: 4, doubtful: 0" in summary
+
+    # Every saved price must match its own strike, side and expiry.
+    rows = contracts(
+        tmp_path,
+        "SELECT time, expiry, side, strike, close, spot FROM contracts USING SAMPLE 300",
+    )
+    for time, expiry, side, strike, close, spot in rows:
+        value = max(0, spot - strike if side == "CE" else strike - spot)
+        minute = (time - market.at(time.date(), 9, 15)).seconds / 60
+        left = (expiry - time.date()).days + (1 - minute / 350)
+        assert close == pytest.approx(value + 160 * left**0.5)
+    expiries = {e for (e,) in contracts(tmp_path, "SELECT DISTINCT expiry FROM contracts")}
+    assert date(2026, 1, 23) in expiries and HOLIDAY not in expiries
+    doubles = contracts(
+        tmp_path,
+        "SELECT count(*) FROM (SELECT 1 FROM contracts GROUP BY time, expiry, side, strike "
+        "HAVING count(*) > 1)",
+    )
+    assert doubles == [(0,)]
+
+
+def test_download_resumes_and_refreshes_the_unfinished_month(dhan, tmp_path):
+    history = open_history(dhan, tmp_path)
+    history.probe()
+    history.download()
+    dhan.calls.clear()
+    open_history(dhan, tmp_path).download()
+    assert dhan.calls == []
+
+    dhan.days.append(TODAY + timedelta(days=1))
+    open_history(dhan, tmp_path, TODAY + timedelta(days=2)).download()
+    asked = {c["fromDate"] for c in dhan.calls}
+    assert asked == {"2026-03-01"}
+
+
+def test_oldest_month_is_found(dhan, tmp_path):
+    dhan.oldest = date(2025, 12, 10)
+    assert "December 2025" in open_history(dhan, tmp_path).probe()
+
+
+def test_busy_server_is_retried(dhan):
+    dhan.failures = [
+        (429, {"errorCode": "DH-904", "errorMessage": "Too many requests"}),
+        (502, b"<html>bad gateway</html>"),
+    ]
+    api = DhanApi("client", TOKEN, 100_000, dhan.url, retry_seconds=0.001)
+    assert api.options("CALL", 0, 1, date(2026, 2, 2), date(2026, 2, 6)).num_rows == 5 * 15
+    assert len(dhan.calls) == 3
+
+
+def test_expired_token_stops_the_download(dhan, tmp_path):
+    open_history(dhan, tmp_path).probe()
+    dhan.calls.clear()
+    with pytest.raises(DhanAccessError, match="24 hours"):
+        open_history(dhan, tmp_path, token="old").download()
+    assert len(dhan.calls) == 1
+
+
+def test_a_failed_piece_is_retried_next_time(dhan, tmp_path):
+    history = open_history(dhan, tmp_path)
+    history.probe()
+    history._download_index()
+    dhan.failures = [(400, {"errorCode": "DH-905", "errorMessage": "Bad input"})]
+    assert "1 pieces failed" in history.download()
+    assert history.download() == "The download is complete."
+
+
+def test_download_stops_when_everything_fails(dhan, tmp_path, monkeypatch):
+    monkeypatch.setattr(history_module, "MAX_FAILURES_IN_A_ROW", 5)
+    history = open_history(dhan, tmp_path)
+    history.probe()
+    history._download_index()
+    dhan.failures = [(400, {"errorCode": "DH-905", "errorMessage": "Bad input"})] * 1000
+    with pytest.raises(DhanError, match="5 requests in a row failed"):
+        history.download()
+
+
+def test_wrong_expiry_dates_are_flagged(dhan, tmp_path, monkeypatch):
+    history = open_history(dhan, tmp_path)
+    history.probe()
+    history.download()
+    # Pretend the rule were last Thursday. The prices must give the mistake away.
+    monkeypatch.setattr(market, "expiry_weekday", lambda year, month: 3)
+    assert "doubtful: 0" not in history.build()
+
+
+def test_uneven_answer_is_rejected(dhan):
+    broken = {"data": {"ce": {"timestamp": [1, 2], "open": [1.0]}, "pe": None}}
+    dhan.failures = [(200, broken)]
+    api = DhanApi("client", TOKEN, 100_000, dhan.url)
+    with pytest.raises(DhanError, match="1 values of open for 2 times"):
+        api.options("CALL", 0, 1, date(2026, 2, 2), date(2026, 2, 6))
+
+
+def test_download_needs_the_probe_first(dhan, tmp_path):
+    with pytest.raises(CollectorError, match="test first"):
+        open_history(dhan, tmp_path).download()
