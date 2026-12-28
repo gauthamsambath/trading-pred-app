@@ -1,0 +1,82 @@
+"""Command line entry point: `display`."""
+
+import asyncio
+import logging
+import os
+import subprocess
+import sys
+import webbrowser
+
+import httpx
+
+from collector import config as collector_config
+from collector import market
+from collector.cli import find_session, keep_awake, load_universe
+from collector.config import CollectorError, Config
+from collector.upstox.api import open_upstox
+from engine import settings as engine_settings
+
+from .board import Board
+from .desk import Desk
+from .feed import Feed, earlier_today
+from .server import PORT, Screen
+
+log = logging.getLogger("display")
+
+
+def open_window(url: str) -> None:
+    """A window of its own on Windows, or a browser tab elsewhere."""
+    log.info("The screen is at %s. Keep this window open while you use it.", url)
+    if os.name == "nt":
+        command = ["cmd", "/c", "start", "", "msedge", f"--app={url}"]
+        if subprocess.run(command, capture_output=True).returncode == 0:
+            return
+    webbrowser.open(url)
+
+
+async def show(config: Config) -> None:
+    api, today = open_upstox(config), market.now().date()
+    session = await find_session(api, today)
+    if session is None:
+        raise CollectorError("The market is closed today, so there are no prices to show.")
+    if market.now() >= session.end:
+        raise CollectorError("The market has closed for today.")
+    universe = await load_universe(api, config, today, session.end)
+    options = [c for c in universe.contracts if c.kind != "FUT"]
+    board = Board(session, options)
+    await earlier_today(api, board)
+    settings = engine_settings.load(config.home)
+    file = config.live_dir / "journal" / f"{today}.json"
+    screen = Screen(Desk(board, settings, universe.lot_size, config.mock, file))
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(Feed(api, universe, board).run())
+        tasks.create_task(screen.run(open_window))
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+    for name in ("httpx", "httpcore", "websockets"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    try:
+        config = collector_config.load()
+        with keep_awake():
+            asyncio.run(show(config))
+    except* CollectorError as group:
+        print(f"\nStopped: {group.exceptions[0]}", file=sys.stderr)
+    except* httpx.HTTPError as group:
+        name = type(group.exceptions[0]).__name__
+        print(f"\nStopped: Upstox could not be reached ({name}).", file=sys.stderr)
+    except* OSError as group:
+        print(
+            f"\nStopped: {group.exceptions[0]}. If the app is already open, use that window "
+            f"(http://127.0.0.1:{PORT}).",
+            file=sys.stderr,
+        )
+    except* KeyboardInterrupt:
+        print("\nClosed. Your trades are saved.", file=sys.stderr)
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

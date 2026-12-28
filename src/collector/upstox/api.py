@@ -2,12 +2,13 @@
 
 import gzip
 import json
-from datetime import date
+from datetime import date, datetime
+from urllib.parse import quote
 
 import httpx
 
 from ..config import CollectorError
-from ..market import Session, from_ms, session_for
+from ..market import IST, Session, from_ms, session_for
 
 API_URL = "https://api.upstox.com"
 INSTRUMENTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
@@ -50,6 +51,15 @@ class UpstoxApi:
                     raise ValueError(f"Upstox sent trading hours for {start.date()}, not {day}")
                 return session_for(day, start, end)
         return None
+
+    async def candles_today(self, key: str) -> list[tuple]:
+        """Today's one-minute prices so far: time, open, high, low, close."""
+        path = f"/v3/historical-candle/intraday/{quote(key, safe='')}/minutes/1"
+        candles = ((await self._get(path)).get("data") or {}).get("candles") or []
+        return [
+            (datetime.fromisoformat(row[0]).astimezone(IST), *(float(v) for v in row[1:5]))
+            for row in candles
+        ]
 
     async def instruments(self) -> list[dict]:
         """Every NSE contract that trades today. This file is public and needs no token."""

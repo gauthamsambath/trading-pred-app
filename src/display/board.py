@@ -1,0 +1,107 @@
+"""The newest prices, and the index minute by minute, built from live feed rows."""
+
+from dataclasses import dataclass
+from datetime import date, datetime
+
+import numpy as np
+
+from collector.market import Session
+from collector.upstox.instruments import Instrument
+from collector.upstox.recorder import INDEX_KEY
+from engine.day import MINUTES, Day, Past, empty_options
+from engine.features import NAMES, features, itm_strike
+from engine.pricing import CALL
+
+VIX_KEY = "NSE_INDEX|India VIX"
+STALE_SECONDS = 15
+
+
+@dataclass
+class Quote:
+    price: float
+    bid: float | None
+    ask: float | None
+    seen: datetime
+
+    @property
+    def sell_at(self) -> float:
+        return self.bid or self.price
+
+    @property
+    def buy_at(self) -> float:
+        return self.ask or self.price
+
+
+class Board:
+    """Minutes are counted from the start of the session, so evening practice works too."""
+
+    def __init__(self, session: Session, options: list[Instrument]):
+        self.session = session
+        self.expiry: date = min(o.expiry for o in options)
+        chain = [o for o in options if o.expiry == self.expiry]
+        self._places = {o.key: (o.kind == "PE", o.strike) for o in chain}
+        self.strikes = sorted({o.strike for o in chain})
+        self._quotes: dict[tuple[bool, float], Quote] = {}
+        self.spot: float | None = None
+        self.spot_seen: datetime | None = None
+        self.previous_close: float | None = None
+        self.vix: float | None = None
+        self._spot = np.full((MINUTES, 4), np.nan)
+        self._vix = np.full(MINUTES, np.nan)
+
+    def bar(self, now: datetime) -> int:
+        return int((now - self.session.start).total_seconds() // 60)
+
+    def update(self, rows: list[dict], now: datetime) -> None:
+        for row in rows:
+            price, key = row["price"], row["key"]
+            if not price:
+                continue
+            if key == INDEX_KEY:
+                self.spot, self.spot_seen = price, now
+                self.previous_close = row["previous_close"] or self.previous_close
+                self.add_index(self.bar(now), price, price, price, price)
+            elif key == VIX_KEY:
+                self.vix = price
+                if 0 <= self.bar(now) < MINUTES:
+                    self._vix[self.bar(now)] = price
+            elif key in self._places:
+                quote = Quote(price, row.get("bid_price_1"), row.get("ask_price_1"), now)
+                self._quotes[self._places[key]] = quote
+
+    def add_index(self, bar: int, first: float, high: float, low: float, last: float) -> None:
+        if not 0 <= bar < MINUTES:
+            return
+        row = self._spot[bar]
+        if np.isnan(row[0]):
+            row[0] = first
+        row[1], row[2], row[3] = np.fmax(row[1], high), np.fmin(row[2], low), last
+
+    def quote(self, side: int, strike: float) -> Quote | None:
+        return self._quotes.get((side != CALL, strike))
+
+    def strike(self, side: int) -> float | None:
+        """The first in-the-money strike right now."""
+        return None if self.spot is None else float(itm_strike(side, np.array(self.spot)))
+
+    def fresh(self, now: datetime) -> bool:
+        seen = self.spot_seen
+        return seen is not None and (now - seen).total_seconds() <= STALE_SECONDS
+
+    def minutes(self) -> list[float | None]:
+        known = np.flatnonzero(np.isfinite(self._spot[:, 3]))
+        closes = self._spot[: known[-1] + 1, 3] if len(known) else []
+        return [None if np.isnan(v) else round(float(v), 2) for v in closes]
+
+    def readings(self) -> dict[str, np.ndarray]:
+        """The engine's index inputs for calls, as one value a minute."""
+        day = Day(
+            self.session.day,
+            self.expiry,
+            self._spot,
+            self._vix,
+            np.array([0.0]),  # option prices are not needed for these inputs
+            empty_options(1),
+        )
+        table = features(day, Past())[CALL]
+        return {name: table[:, place] for place, name in enumerate(NAMES)}
