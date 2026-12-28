@@ -118,6 +118,8 @@ Double-click `scripts\practice-app.bat` to try it on simulated prices at any hou
 
 - **Bars and line:** a bar is the confidence that the trade reaches its target before its stop. The line is the confidence needed right now, and it rises as the day's losses grow. BUY shows after two finished minutes in a row above the line.
 - **Buying:** the app cannot place orders. Buy at your broker, then press **I bought this call** or **I bought this put** and save the price you paid.
+- **Your money:** a side stays off when one lot costs more than your capital for the day, less any losses so far.
+- **Keep the laptop plugged in with the lid open.** The app keeps the screen on, but Windows can still sleep on battery or with the lid closed, and prices stop while it sleeps.
 - **Holding:** the screen shows HOLD until the stop, the target or 3:10 pm. With simulated prices it also says SELL when the trend turns against you for a minute.
 - **Live prices show no BUY yet.** No model has passed its tests, so both sides stay off. You can still record a trade and follow it to its stop or target.
 - **Simulated signals** come from a simple trend rule in `display.practice` that has never been tested on real prices. In practice, signals can start 5 minutes after the practice market opens, instead of at 9:30 am.

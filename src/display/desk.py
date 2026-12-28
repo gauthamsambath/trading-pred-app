@@ -87,6 +87,11 @@ class Desk:
     def permission(self) -> Permission | None:
         return self.risk().permission(self.break_even())
 
+    def _lots(self, premium: float) -> int:
+        """Lots allowed right now that today's money can also pay for."""
+        allowed = self.permission()
+        return self.risk().lots_that_fit(premium, self.lot_size, allowed.lots) if allowed else 0
+
     # Signals
 
     def _closed(self, side: str, now: datetime) -> str:
@@ -110,6 +115,9 @@ class Desk:
             return "No price for this option yet."
         if quote.bid and quote.ask and quote.ask - quote.bid > 4 * self.settings.slippage_points:
             return "Buyers and sellers are too far apart right now."
+        if not self._lots(quote.buy_at):
+            cost, cash = quote.buy_at * self.lot_size, self.risk().cash
+            return f"One lot costs ₹{cost:,.0f}. You have ₹{cash:,.0f} for trades today."
         return ""
 
     def _confidence(self, side: str, bar: int) -> float | None:
@@ -288,7 +296,6 @@ class Desk:
                 "capital": self.capital,
                 "result": risk.result,
                 "line": line,
-                "lots": allowed.lots if allowed else 0,
                 **self._rule(risk, allowed),
             },
             "sides": {side: self._side(side, line, now) for side in SIDES},
@@ -351,6 +358,7 @@ class Desk:
             "why": why,
             "strike": strike,
             "price": quote.price if quote else None,
+            "lots": self._lots(quote.buy_at) if quote else 0,
             "confidence": confidence,
             "reasons": self._reasons(side, now),
             "chain": [{"strike": k, "ask": q.buy_at} for k, q in chain if q],

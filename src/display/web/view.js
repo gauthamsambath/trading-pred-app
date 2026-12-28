@@ -61,7 +61,7 @@ const View = (() => {
     if (kind === "buy") {
       strike = make("select");
       for (const row of s.chain) strike.append(make("option", { value: row.strike, textContent: number(row.strike), selected: row.strike === s.strike }));
-      lots = make("input", { inputMode: "numeric", value: state.day.lots || 1, autocomplete: "off" });
+      lots = make("input", { inputMode: "numeric", value: s.lots || 1, autocomplete: "off" });
       const fill = () => { paid.value = s.chain.find((row) => row.strike === +strike.value).ask.toFixed(2); };
       strike.onchange = fill;
       fill();
