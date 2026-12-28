@@ -388,9 +388,21 @@ def test_index_download_resumes_and_never_repeats_a_month(tmp_path):
     assert bars.days("BANKNIFTY")[date(2026, 2, 1)][:2, 3].tolist() == [1.5, 1.5]
 
 
-def test_a_refused_token_is_explained(tmp_path):
+def test_index_download_works_without_a_token(tmp_path):
+    seen = []
+
+    def handle(method, path, headers, body):
+        seen.append(headers.get("Authorization"))
+        return 200, {"data": {"candles": [["2026-02-02T09:15:00+05:30", 1, 2, 0.5, 1.5, 0, 0]]}}
+
+    with http_server(handle) as url:
+        upstox_index.download("", tmp_path, date(2026, 2, 5), url, first=date(2026, 2, 1))
+    assert seen == [None, None]
+
+
+def test_a_refused_download_is_explained(tmp_path):
     with http_server(lambda *_: (401, {})) as url:
-        with pytest.raises(CollectorError, match="refused the token"):
+        with pytest.raises(CollectorError, match="Analytics Token"):
             upstox_index.download("bad", tmp_path, TODAY, url)
 
 
