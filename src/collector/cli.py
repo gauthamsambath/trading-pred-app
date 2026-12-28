@@ -21,7 +21,7 @@ from .dayreport import check_day
 from .dhan.api import DhanApi
 from .dhan.history import History
 from .storage import LiveStore, SingleInstance, write_parquet
-from .upstox.api import UpstoxApi, UpstoxAuthError
+from .upstox.api import UpstoxApi, UpstoxAuthError, open_upstox
 from .upstox.instruments import Universe
 from .upstox.proto import MarketDataFeedV3_pb2 as pb
 from .upstox.recorder import INDEX_KEY, Recorder, subscribe_message
@@ -82,8 +82,23 @@ def finish_earlier_days(config: Config, today: date) -> None:
             LiveStore(config.live_dir, day).finish()
 
 
+async def announce_source(api: UpstoxApi, config: Config) -> None:
+    """Make practice mode obvious, and stop at once if the practice server is not running."""
+    if not config.mock:
+        return
+    try:
+        await api.session(market.now().date())
+    except httpx.TransportError:
+        raise CollectorError(
+            "The practice market is not running. Double-click scripts\\practice-market.bat "
+            "first, or set UPSTOX_SOURCE to real to use Upstox."
+        ) from None
+    log.warning("PRACTICE MODE: prices are invented. Recordings go to %s.", config.live_dir)
+
+
 async def record(config: Config) -> None:
-    api = UpstoxApi(config.require_upstox())
+    api = open_upstox(config)
+    await announce_source(api, config)
     day = market.now().date()
     await asyncio.to_thread(finish_earlier_days, config, day)
     session = await find_session(api, day)
@@ -117,7 +132,8 @@ async def record(config: Config) -> None:
 
 async def test_upstox(config: Config) -> None:
     """Check the token, the contract file and the live feed without recording."""
-    api = UpstoxApi(config.require_upstox())
+    api = open_upstox(config)
+    await announce_source(api, config)
     today = market.now().date()
     session = await api.session(today)
     hours = f"{session.start:%H:%M} to {session.end:%H:%M}" if session else "closed"
@@ -144,8 +160,8 @@ async def test_upstox(config: Config) -> None:
 
 async def check(config: Config, day: date) -> bool:
     session = market.session_for(day)
-    if config.upstox_token:
-        session = await find_session(UpstoxApi(config.upstox_token), day) or session
+    if config.mock or config.upstox_token:
+        session = await find_session(open_upstox(config), day) or session
     now = market.now()
     until = now if day == now.date() else None
     report = check_day(LiveStore(config.live_dir, day), session, until)

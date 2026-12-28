@@ -5,6 +5,10 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# The practice server in `mock_upstox`. Its token is not a secret and opens nothing else.
+MOCK_PORT = 8765
+MOCK_TOKEN = "practice-token"
+
 
 class CollectorError(Exception):
     """A problem the person can act on. The message is shown without a traceback."""
@@ -36,13 +40,16 @@ class Config:
     home: Path
     recorder: RecorderConfig = field(default_factory=RecorderConfig)
     history: HistoryConfig = field(default_factory=HistoryConfig)
+    mock: bool = False  # take prices from the practice server instead of Upstox
     upstox_token: str = field(default="", repr=False)
     dhan_client_id: str = field(default="", repr=False)
     dhan_token: str = field(default="", repr=False)
 
     @property
     def live_dir(self) -> Path:
-        return self.home / "data" / "live"
+        """Practice recordings get their own folder, which the training engine never reads."""
+        data = self.home / "data"
+        return data / "mock" / "live" if self.mock else data / "live"
 
     @property
     def history_dir(self) -> Path:
@@ -85,6 +92,14 @@ def default_home() -> Path:
     return Path(override) if override else Path(__file__).resolve().parents[2]
 
 
+def use_mock() -> bool:
+    """The UPSTOX_SOURCE environment variable switches between real and practice prices."""
+    source = os.environ.get("UPSTOX_SOURCE", "").strip().lower() or "real"
+    if source not in ("real", "mock"):
+        raise CollectorError(f'UPSTOX_SOURCE must be "real" or "mock", not "{source}".')
+    return source == "mock"
+
+
 def load(home: Path | None = None) -> Config:
     home = home or default_home()
     settings = _read_toml(home / "config.toml")
@@ -99,6 +114,7 @@ def load(home: Path | None = None) -> Config:
         home=home,
         recorder=recorder,
         history=history,
+        mock=use_mock(),
         upstox_token=str(upstox.get("analytics_token", "")).strip(),
         dhan_client_id=str(dhan.get("client_id", "")).strip(),
         dhan_token=str(dhan.get("access_token", "")).strip(),
