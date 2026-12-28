@@ -57,6 +57,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
     for name in ("httpx", "httpcore", "websockets"):
         logging.getLogger(name).setLevel(logging.WARNING)
+    code = 1
     try:
         config = collector_config.load()
         with keep_awake():
@@ -74,8 +75,8 @@ def main() -> int:
         )
     except* KeyboardInterrupt:
         print("\nClosed. Your trades are saved.", file=sys.stderr)
-        return 0
-    return 1
+        code = 0
+    return code
 
 
 if __name__ == "__main__":

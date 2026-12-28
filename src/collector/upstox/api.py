@@ -7,11 +7,12 @@ from urllib.parse import quote
 
 import httpx
 
-from ..config import CollectorError
+from ..config import MOCK_PORT, MOCK_TOKEN, CollectorError, Config
 from ..market import IST, Session, from_ms, session_for
 
 API_URL = "https://api.upstox.com"
 INSTRUMENTS_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
+MOCK_URL = f"http://127.0.0.1:{MOCK_PORT}"
 
 
 class UpstoxAuthError(CollectorError):
@@ -67,3 +68,10 @@ class UpstoxApi:
             response = await client.get(self._instruments_url)
         response.raise_for_status()
         return json.loads(gzip.decompress(response.content))
+
+
+def open_upstox(config: Config) -> UpstoxApi:
+    """Real Upstox, or the practice server. The real token is never sent to the practice one."""
+    if config.mock:
+        return UpstoxApi(MOCK_TOKEN, MOCK_URL, f"{MOCK_URL}/NSE.json.gz")
+    return UpstoxApi(config.require_upstox())
