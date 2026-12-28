@@ -2,7 +2,7 @@
 
 Desktop app for BankNifty intraday options. Live call and put meters show buy, hold or sell signals, backed by daily model training and backtesting on historical data.
 
-**Built so far: the data collector, the training engine and a practice market.** The collector records live prices from Upstox and downloads past option prices from Dhan. The engine trains on that data every evening, backtests on days it has not seen, and decides whether a model is good enough. Both only read data and cannot place orders. The meters come later.
+**Built so far: the data collector, the training engine, the signal screen and a practice market.** The collector records live prices from Upstox and downloads past option prices from Dhan. The engine trains on that data every evening, backtests on days it has not seen, and decides whether a model is good enough. The screen shows wait, buy, hold or sell for a call and a put. None of them can place orders.
 
 ## Set up on Windows
 
@@ -110,6 +110,18 @@ If nothing passes, the meters should stay neutral.
 
 Your capital, lots, target and stop are in `config.toml` under `[engine]`. Changing the target, stop, slippage or delay starts the training again.
 
+## The signal screen
+
+Double-click `scripts\practice-app.bat` to try it on simulated prices at any hour. `scripts\open-app.bat` opens it on live Upstox prices during market hours. Closing the black window stops the app. Your trades and capital for the day are saved and come back when you open it again.
+
+- **Bars and line:** a bar is the confidence that the trade reaches its target before its stop. The line is the confidence needed right now, and it rises as the day's losses grow. BUY shows after two finished minutes in a row above the line.
+- **Buying:** the app cannot place orders. Buy at your broker, then press **I bought this call** or **I bought this put** and save the price you paid.
+- **Holding:** the screen shows HOLD until the stop, the target or 3:10 pm. With simulated prices it also says SELL when the trend turns against you for a minute.
+- **Live prices show no BUY yet.** No model has passed its tests, so both sides stay off. You can still record a trade and follow it to its stop or target.
+- **Simulated signals** come from a simple trend rule in `display.practice` that has never been tested on real prices. In practice, signals can start 5 minutes after the practice market opens, instead of at 9:30 am.
+
+Trades are kept in the `journal` folder beside the live recordings, one file per day.
+
 ## For developers
 
 ```
@@ -118,6 +130,6 @@ uv run pytest
 uv run ruff check .
 ```
 
-The tests run against simulated Upstox and Dhan servers and need no account. The engine is tested on invented prices: it must find a pattern that was planted, and must refuse to trade when prices are random. `engine.features` and `engine.risk` are written to be shared with the live meters. Settings are in `config.toml`.
+The tests run against simulated Upstox and Dhan servers and need no account. The engine is tested on invented prices: it must find a pattern that was planted, and must refuse to trade when prices are random. `engine.features` and `engine.risk` are shared with the signal screen. Settings are in `config.toml`.
 
 `uv run mock-upstox --help` lists the practice market's options, such as `--real-hours`, `--close-after 10` and `--seed 1`. New code should get prices through `collector.upstox.api.open_upstox(config)`, which follows `UPSTOX_SOURCE`.

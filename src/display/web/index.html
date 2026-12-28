@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bank Nifty signals</title>
+<link rel="stylesheet" href="view.css">
+</head>
+<body>
+<header>
+  <div class="quote"><h1>Bank Nifty</h1><b id="spot">–</b><span id="move"></span></div>
+  <div class="facts"><span>India VIX <b id="vix">–</b></span><span id="clock"></span><strong id="source" class="tag"></strong></div>
+</header>
+<p id="notice" role="alert" hidden></p>
+
+<section id="day" aria-label="Your day">
+  <div class="result"><span>Today, after charges</span><b id="result">–</b><span id="resultShare"></span></div>
+  <div class="scale" aria-hidden="true">
+    <div class="track"><i class="stop"></i><i class="caution"></i><i class="open"></i><b id="dayMark"></b></div>
+    <div class="ticks"><span style="left:0">−10% stop</span><span style="left:33.3%">−5% caution</span><span style="left:66.6%">0</span></div>
+  </div>
+  <div class="rule"><b id="ruleTitle"></b><span id="ruleText"></span></div>
+  <form id="capitalForm"><label for="capital">Capital today, ₹</label><span><input id="capital" inputmode="numeric" autocomplete="off"><button>Set</button></span></form>
+</section>
+
+<main>
+  <article class="side" id="call"></article>
+  <section id="middle" aria-label="Confidence">
+    <div id="gauge">
+      <div class="col" id="callCol"><i></i></div>
+      <div class="col" id="putCol"><i></i></div>
+      <div id="line"><span></span></div>
+      <div class="feet"><span>Call <b id="callShare"></b></span><span>Put <b id="putShare"></b></span></div>
+    </div>
+    <div id="ladder" hidden>
+      <div class="rail"><i class="good"></i><i class="bad"></i></div>
+      <div class="rung" data-k="target"><span>Target</span><b></b></div>
+      <div class="rung" data-k="entry"><span>You paid</span><b></b></div>
+      <div class="rung" data-k="stop"><span>Stop</span><b></b></div>
+      <div id="now"><b></b></div>
+    </div>
+  </section>
+  <article class="side" id="put"></article>
+</main>
+
+<section id="lower">
+  <figure>
+    <figcaption>Bank Nifty today <span id="hover"></span></figcaption>
+    <svg id="chart" role="img" aria-label="Bank Nifty price by minute today"></svg>
+  </figure>
+  <div>
+    <h2>Trades today</h2>
+    <div id="trades"></div>
+    <details><summary>How much confidence a trade needs</summary>
+      <table><tbody id="rules"></tbody></table>
+      <p>Percentages are of today’s capital. The line never drops below break-even plus 2 points.</p>
+    </details>
+  </div>
+</section>
+<script src="view.js"></script>
+<script src="live.js"></script>
+</body>
+</html>
