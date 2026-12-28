@@ -24,3 +24,17 @@ next_expiry_strikes = 3
 # Dhan allows 5 requests a second and 100,000 a day. Stay a little below.
 requests_per_second = 4
 workers = 4
+
+[engine]
+# Your trading capital for the day in rupees. The 5% and 10% loss steps are measured on this.
+capital = 50000
+# Lots bought at full size, and units in one lot.
+lots = 1
+lot_size = 30
+# Sell this many premium points above or below the price paid.
+target_points = 45
+stop_points = 30
+# Points lost to the buy/sell spread on each side. The history has no quotes, so this is assumed.
+slippage_points = 2
+# Whole minutes you need to act after a signal.
+delay_minutes = 1

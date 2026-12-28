@@ -2,7 +2,7 @@
 
 Desktop app for BankNifty intraday options. Live call and put meters show buy, hold or sell signals, backed by daily model training and backtesting on historical data.
 
-**Built so far: the data collector (phase 1).** It records live prices from Upstox and downloads past option prices from Dhan. It only reads data and cannot place orders. The meters and the training engine come later.
+**Built so far: the data collector and the training engine.** The collector records live prices from Upstox and downloads past option prices from Dhan. The engine trains on that data every evening, backtests on days it has not seen, and decides whether a model is good enough. Both only read data and cannot place orders. The meters come later.
 
 ## Set up on Windows
 
@@ -54,9 +54,42 @@ Everything is in the `data` folder, as Parquet files that DuckDB and pandas can 
 | `data\live\events` | Connections, drops and reconnections |
 | `data\history\options` | Dhan's data as downloaded, by distance from the money |
 | `data\history\contracts` | The same prices regrouped by real strike, one file per expiry |
-| `data\history\index` | One-minute Bank Nifty and India VIX |
+| `data\history\index` | One-minute Bank Nifty and India VIX from Dhan |
+| `data\history\upstox_index` | The same from Upstox, which is free |
+| `data\engine` | Training results, models and reports, kept apart for real and estimated data |
 
 Dhan does not send expiry dates. They are worked out from NSE's expiry-day rules and checked against the prices: an option should have almost no time value left when it expires. Expiries that fail this check are listed after the build.
+
+## Train and backtest
+
+Double-click `scripts\train-now.bat`. It fetches index prices, trains, tests and opens a one-page report. The first run trains on every past month and takes a while. Later runs only work on what is new.
+
+To run it by itself at 4:15 pm each day, right-click `scripts\train-every-evening.ps1` and choose **Run with PowerShell**.
+
+The engine picks the best data it has:
+
+| Data | When | What the result means |
+|---|---|---|
+| Estimated | Until 312 days of option prices are stored | Real Bank Nifty and India VIX prices from Upstox (free, from 2022), with option prices worked out by formula. Shows whether direction was predictable. No model can go live from this. |
+| Real | After the Dhan download | Real option prices. Only these can put a model on the meters. |
+
+### What it does
+
+1. For each minute from 9:30 am to 2:30 pm, it works out what buying the first in-the-money call or put would have made. This includes all charges, slippage, one minute for you to act, the stop, the target and the 3:10 pm exit.
+2. It trains three methods on past days only, then tests each on the next month, and repeats this through the whole history.
+3. It replays those unseen days with the daily loss rules: 55% confidence to trade, more after losses, half size at 5% down, and a stop at 10%.
+4. A method must pass every check in the report: profit after costs, profit with slippage doubled, better than simple rules, at least 200 trades, several market conditions, a 95% chance that it is skill and not luck, and honest confidence.
+5. A model that passes is frozen and judged on at least 20 new trading days. Only then is it marked live. A live model that loses money over 40 signals is switched off.
+
+If nothing passes, the meters should stay neutral.
+
+### What it does not do yet
+
+- **Early exits:** trades end at the target, the stop or 3:10 pm. The signal to sell early because holding is no longer worth it comes later.
+- **Heavyweight shares, order book and event days:** these are not used, because the history does not contain them. The recorder is saving the shares and order book for later.
+- **Estimated prices are too smooth:** real options can move before the index does, and Bank Nifty volatility is assumed to be 1.2 times India VIX. Treat good estimated results with suspicion.
+
+Your capital, lots, target and stop are in `config.toml` under `[engine]`. Changing the target, stop, slippage or delay starts the training again.
 
 ## For developers
 
@@ -66,4 +99,4 @@ uv run pytest
 uv run ruff check .
 ```
 
-The tests run against simulated Upstox and Dhan servers and need no account. Settings are in `config.toml`.
+The tests run against simulated Upstox and Dhan servers and need no account. The engine is tested on invented prices: it must find a pattern that was planted, and must refuse to trade when prices are random. `engine.features` and `engine.risk` are written to be shared with the live meters. Settings are in `config.toml`.
