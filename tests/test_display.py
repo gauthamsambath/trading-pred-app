@@ -33,15 +33,17 @@ def moment(minutes: float):
 class Market:
     """Index and option prices under the test's control."""
 
-    def __init__(self, folder, mock=True, capital=50_000):
+    def __init__(self, folder, mock=True, capital=50_000, max_premium=1500):
         options = [
             Instrument(f"{kind}{strike}", f"{strike} {kind}", kind, date(2027, 1, 25), strike, 30)
             for strike in np.arange(62_000.0, 65_000.0, 100).tolist()
             for kind in ("CE", "PE")
         ]
-        self.board = Board(market.session_for(DAY), options)
+        self.settings = Settings(
+            capital=capital, target_points=45, stop_points=30, max_premium=max_premium
+        )
+        self.board = Board(market.session_for(DAY), options, self.settings)
         self.file = folder / "journal.json"
-        self.settings = Settings(capital=capital)
         self.desk = Desk(self.board, self.settings, 30, mock, self.file)
         self.time = 0.0
 
@@ -133,6 +135,19 @@ def test_no_buy_when_one_lot_costs_too_much(tmp_path):
     assert call["confidence"] > state["day"]["line"]
     assert (call["status"], call["lots"]) == ("OFF", 0)
     assert "You have ₹20,000" in call["why"]
+
+
+def test_a_cheaper_strike_is_offered_when_the_first_costs_too_much(tmp_path):
+    m = Market(tmp_path, max_premium=790)
+    call = m.walk(2, 0, SPOT)["sides"]["call"]
+    assert (call["strike"], call["price"]) == (63_400.0, 775.0)  # 63,300 costs 825
+    assert m.board.suits(0)
+
+
+def test_no_buy_when_no_strike_fits(tmp_path):
+    _, state = rising(tmp_path, max_premium=300)
+    call = state["sides"]["call"]
+    assert call["status"] == "OFF" and "No option up to ₹300" in call["why"]
 
 
 def test_stopped_prices_raise_a_warning_and_clear_the_signal(tmp_path):
@@ -237,7 +252,9 @@ async def _from_the_feed_to_the_window(tmp_path):
     async with FakeUpstox(today).running() as fake:
         api = UpstoxApi(TOKEN, fake.url, f"{fake.url}/NSE.json.gz")
         universe = Universe(await api.instruments(), today, RecorderConfig())
-        board = Board(fake_session(60), [c for c in universe.contracts if c.kind != "FUT"])
+        board = Board(
+            fake_session(60), [c for c in universe.contracts if c.kind != "FUT"], Settings()
+        )
         await earlier_today(api, board)  # this server has none, which must not matter
         desk = Desk(board, Settings(), universe.lot_size, True, tmp_path / "day.json")
         ready = asyncio.get_running_loop().create_future()
