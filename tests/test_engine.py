@@ -17,9 +17,10 @@ from engine import cli, upstox_index
 from engine.costs import round_trip
 from engine.day import EXIT_BAR, MINUTES, Day, Past, empty_options
 from engine.evening import PAPER_DAYS, Engine, Registry, folds
-from engine.features import NAMES, features, itm_strike
+from engine.features import NAMES, choose_strikes, features, itm_strike
+from engine.holding import first_sell, held_minutes, train_hold
 from engine.models import Model, Recipe, train
-from engine.outcomes import STOP, TARGET, TIME, outcomes
+from engine.outcomes import STOP, TARGET, TIME, TURNED, outcomes
 from engine.pricing import CALL, PUT, implied_vol, price
 from engine.replay import replay_day
 from engine.report import render, verdict
@@ -31,7 +32,8 @@ from engine.stats import deflated_sharpe, longest_losing_run
 
 QUICK = [Recipe("Weighted sum", "linear", {"shrink": 300.0})]
 TODAY = date(2026, 12, 28)
-RICH = Settings(capital=50_000)  # enough to buy any option in the practice market
+WIDE = {"target_points": 45, "stop_points": 30, "max_premium": 5_000}
+RICH = Settings(capital=50_000, **WIDE)  # enough to buy any option in the practice market
 
 
 # Costs and prices
@@ -73,7 +75,7 @@ def set_bar(day: Day, bar: int, **values):
 
 
 def test_target_is_sold_after_the_delay_at_the_price_found_then():
-    day, settings = flat_day(), Settings()
+    day, settings = flat_day(), RICH
     # Signal on bar 20, bought at the open of bar 22 for 502 with slippage. Target is 547.
     set_bar(day, 30, high=560.0)
     set_bar(day, 32, open=540.0)
@@ -164,6 +166,7 @@ def test_the_line_rises_with_losses_and_eases_after_wins():
 
 def test_options_the_cash_cannot_buy_are_skipped(tmp_path):
     (day,) = SampleStore(tmp_path, Settings()).build(PracticeSource(1))
+    day.allowed[:] = True
     day.paid[:] = 700.0  # 21,000 rupees a lot
     day.net[:], day.reason[:] = -30.0, STOP
     sure = np.full(day.net.shape, 0.99)
@@ -184,6 +187,89 @@ def test_one_exception_after_ten_percent():
     risk.record(1_000)
     risk.record(-1_000)
     assert risk.permission(0.4) is None
+
+
+# Strike rule
+
+
+def test_a_cheaper_strike_is_chosen_when_the_usual_one_costs_too_much():
+    source = PracticeSource(20)
+    day = [source.load(item) for item in source.items()][13]  # about a week before expiry
+    spot = day.spot[100, 3]
+    usual = [itm_strike(side, np.array([spot]))[0] for side in (CALL, PUT)]
+    strikes, allowed = choose_strikes(day, Settings(max_premium=5_000))
+    assert strikes[:, 100].tolist() == usual and allowed[:, 100].all()
+
+    place = [int(np.flatnonzero(day.strikes == k)[0]) for k in usual]
+    limits = [float(day.options["close"][side, 100, place[side]]) - 1 for side in (CALL, PUT)]
+    for side, way in ((CALL, 1), (PUT, -1)):
+        loose = Settings(max_premium=limits[side], min_delta=0.3)
+        strikes, allowed = choose_strikes(day, loose)
+        assert strikes[side, 100] == usual[side] + way * 100 and allowed[side, 100]
+        strikes, allowed = choose_strikes(day, replace(loose, min_delta=0.95))
+        assert strikes[side, 100] == usual[side] and not allowed[side, 100]
+
+
+def test_an_option_outside_the_strike_rule_is_never_bought(tmp_path):
+    (day,) = SampleStore(tmp_path, RICH).build(PracticeSource(1))
+    sure = np.full(day.net.shape, 0.99)
+    assert replay_day(day, sure, 0.4, RICH)
+    day.allowed[:] = False
+    assert replay_day(day, sure, 0.4, RICH) == []
+
+
+# Early SELL
+
+
+class Opinion:
+    """Stands in for a trained model: holding is worth it until `turns` minutes have passed."""
+
+    def __init__(self, turns: int):
+        self.turns = turns
+
+    def gain(self, inputs):
+        return np.where(inputs[:, -1] >= self.turns, -10.0, 1.0)
+
+
+def test_sell_needs_two_low_minutes_in_a_row():
+    bars = np.arange(5)
+    assert first_sell(np.array([1.0, -9, 1, -9, -9]), bars) == 4
+    assert first_sell(np.array([1.0, -9, 1, -9, 1]), bars) == -1
+    assert first_sell(np.array([-9.0, -9]), np.array([3, 5])) == -1  # a minute is missing between
+
+
+def test_an_early_sale_is_filled_after_the_delay(tmp_path):
+    (day,) = SampleStore(tmp_path, RICH).build(PracticeSource(1))
+    signal = np.zeros(day.net.shape)
+    signal[CALL, 9:11] = 0.99  # bought on signal bar 24, filled in bar 26
+    day.exit_bar[CALL, 10], day.touch[CALL, 10], day.reason[CALL, 10] = 200, 198, STOP
+    (trade,) = replay_day(day, signal, 0.4, RICH, Opinion(5))
+    # Low when bars 30 and 31 end, so SELL shows after bar 31 and is filled in bar 33.
+    assert (trade.reason, trade.exit_bar) == (TURNED, 33)
+    place = day.contract[CALL, 10]
+    paid, got = float(day.paid[CALL, 10]), float(day.now_price[CALL, 31, place])
+    expected = (got - paid) * 30 - float(round_trip(paid, got, 30))
+    assert trade.rupees == pytest.approx(expected, abs=0.1)
+    assert trade.rupees_wide < trade.rupees
+    assert replay_day(day, signal, 0.4, RICH, Opinion(999))[0].reason == STOP
+
+
+def test_holding_inputs_never_use_the_future(tmp_path):
+    source = PracticeSource(1)
+    whole = source.load(source.items()[0])
+    cut = source.load(source.items()[0])
+    for values in cut.options.values():
+        values[:, 41:] *= 1.5
+    first, second = outcomes(whole, RICH), outcomes(cut, RICH)
+    np.testing.assert_array_equal(first.price[:, :41], second.price[:, :41])
+    np.testing.assert_array_equal(first.paid[:, :39], second.paid[:, :39])
+
+
+def test_early_sell_stays_silent_when_prices_are_random(tmp_path):
+    days = SampleStore(tmp_path, RICH).build(PracticeSource(120))
+    model = train_hold(days, RICH)
+    held = held_minutes(days[5], CALL, 60, RICH)
+    assert first_sell(model.gain(held.inputs), held.bars) == -1
 
 
 # Statistics
@@ -223,6 +309,8 @@ def test_a_planted_pattern_is_found_and_goes_to_paper_trial(planted):
     engine, evening = planted
     assert evening.best.passed, evening.best.checks
     assert evening.trial and not evening.live
+    assert evening.early_sell.proven and evening.early_sell.selling > evening.early_sell.waiting
+    assert engine.registry.model(evening.trial).hold is not None
     assert "paper trial" in verdict(evening)
     page = render(evening)
     assert "Evening training report" in page and "Target reached" in page
@@ -252,6 +340,7 @@ def test_nothing_is_found_in_random_prices(tmp_path):
     engine = Engine(PracticeSource(330), tmp_path, RICH, TODAY, QUICK)
     evening = engine.run()
     assert not evening.best.passed and evening.trial is None
+    assert not evening.early_sell.proven and Model.load(tmp_path / "newest.json").hold is None
     assert sum(t.rupees for t in evening.simple["random trades"]) < 0  # costs always hurt
     assert "stay neutral" in verdict(evening)
     assert render(evening)

@@ -9,6 +9,7 @@ import numpy as np
 from scipy.special import expit, logit
 
 from .features import NAMES, VERSION
+from .holding import HoldModel
 from .samples import DaySamples
 
 try:
@@ -174,6 +175,7 @@ class Model:
     trained_through: str
     training_days: int
     trade_key: str
+    hold: HoldModel | None = None  # the early SELL signal, only once it has proved itself
 
     @property
     def break_even(self) -> float:
@@ -198,6 +200,7 @@ class Model:
             "features": list(NAMES),
             "feature_version": VERSION,
             **{n: getattr(self, n) for n in _PLAIN},
+            "hold": self.hold.state() if self.hold else None,
         }
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".tmp")
@@ -213,6 +216,7 @@ class Model:
             Recipe(**values["recipe"]),
             Scorer(values["kind"], values["state"]),
             **{n: values[n] for n in _PLAIN},
+            hold=HoldModel.from_state(values["hold"]) if values.get("hold") else None,
         )
 
 
