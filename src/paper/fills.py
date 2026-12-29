@@ -37,3 +37,4 @@ class TradeSource(Protocol):
 
     fills: list[Fill]
     opening: float  # money in the account at the start of the day
+    earlier: tuple[str, list[Fill]] | None  # the last day traded before today, with its fills

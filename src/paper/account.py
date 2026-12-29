@@ -82,7 +82,9 @@ class Account:
         self.orders: list[Order] = []
         self.fills: list[Fill] = []
         self.holding: Holding | None = None
+        self.earlier: tuple[str, list[Fill]] | None = None  # the last day traded, and its fills
         self._last_bid: float | None = None
+        self._last_seen_ms = 0  # when that bid was seen
         self._saved_ms = 0
         self.note = ""
         if self._file.exists():
@@ -158,7 +160,7 @@ class Account:
         if self.holding:
             depth = self._depth(self.holding.contract)
             if depth and depth.bids:
-                self._last_bid = depth.bids[0][0]
+                self._last_bid, self._last_seen_ms = depth.bids[0][0], now_ms
             if now_ms - self._saved_ms > 60_000:
                 self._save(now_ms)
 
@@ -228,19 +230,23 @@ class Account:
     # Kept on disk
 
     def _save(self, now_ms: int) -> None:
+        self._write(self._file)
+        self._saved_ms = now_ms
+
+    def _write(self, file: Path) -> None:
         self._folder.mkdir(parents=True, exist_ok=True)
         values = {
             "opening": self.opening,
             "cash": self.cash,
             "holding": asdict(self.holding) if self.holding else None,
             "last_bid": self._last_bid,
+            "last_seen_ms": self._last_seen_ms,
             "orders": [asdict(order) for order in self.orders],
             "fills": [asdict(fill) for fill in self.fills],
         }
-        temporary = self._file.with_suffix(".tmp")
+        temporary = file.with_suffix(".tmp")
         temporary.write_text(json.dumps(values, indent=1), encoding="utf-8")
-        temporary.replace(self._file)
-        self._saved_ms = now_ms
+        temporary.replace(file)
 
     def _load(self, file: Path) -> None:
         saved = json.loads(file.read_text(encoding="utf-8"))
@@ -251,6 +257,7 @@ class Account:
         self.opening, self.cash = saved["opening"], saved["cash"]
         self.holding = Holding(**contract(saved["holding"])) if saved["holding"] else None
         self._last_bid = saved["last_bid"]
+        self._last_seen_ms = saved.get("last_seen_ms", 0)
         self.orders = [Order(**contract(row)) for row in saved["orders"]]
         self.fills = [Fill(**contract(row)) for row in saved["fills"]]
 
@@ -259,14 +266,40 @@ class Account:
         before = [name for name in names if name < str(day)]
         if not before:
             return
-        self._load(self._folder / f"{before[-1]}.json")
+        file = self._folder / f"{before[-1]}.json"
+        self._load(file)
         if held := self.holding:
-            # The app was closed while holding, so nobody saw the end of that day.
+            # The app was closed while holding, so nobody saw the end of that day. The sale
+            # belongs to that day, and is written there so that it happens only once.
             units, price = held.lots * held.contract.lot_size, self._last_bid or held.price
-            self.cash += price * units - charges(SELL, price, units)
+            fee = charges(SELL, price, units)
+            sold_ms = max(self._last_seen_ms, self.fills[-1].time_ms)
+            note = "Sold at the last price seen, because the app was closed"
+            if self.waiting:
+                self.orders[-1] = replace(self.waiting, state=CANCELLED, note=note)
+            number = len(self.orders) + 1
+            self.orders.append(
+                Order(number, SELL, held.contract, held.lots, None, sold_ms, FILLED, note)
+            )
+            self.fills.append(
+                Fill(
+                    f"paper-{len(self.fills) + 1}",
+                    sold_ms,
+                    SELL,
+                    held.contract,
+                    held.lots,
+                    price,
+                    fee,
+                    sold_ms,
+                )  # fmt: skip
+            )
+            self.cash += price * units - fee
+            self.holding = None
+            self._write(file)
             self.note = (
                 f"You still held an option when the app closed on {before[-1]}. "
                 f"It was sold at the last price seen, ₹{price:,.2f}."
             )
-        self.opening, self.holding, self._last_bid = self.cash, None, None
+        self.earlier = (before[-1], self.fills)
+        self.opening, self._last_bid, self._last_seen_ms = self.cash, None, 0
         self.orders, self.fills = [], []
