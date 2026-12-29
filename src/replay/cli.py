@@ -1,0 +1,60 @@
+"""Command line entry point: `replay`."""
+
+import argparse
+import asyncio
+import logging
+import sys
+from datetime import date
+
+from collector import config as collector_config
+from collector.cli import keep_awake
+from collector.config import CollectorError
+from display.cli import open_window
+
+from .player import PORT, Player, ReplayScreen
+from .shelf import Shelf
+
+
+async def show(day: date | None, window: bool) -> None:
+    config = collector_config.load()
+    folder = config.home / "data" / "replay"
+    # Practice recordings have invented prices, so this is always the folder with real ones.
+    shelf = Shelf(folder / "days", config.home / "data" / "live")
+    print("Opening the day. A new one takes up to half a minute.")
+    past = await asyncio.to_thread(shelf.load, day) if day else await asyncio.to_thread(
+        shelf.latest
+    )  # fmt: skip
+    player = Player(config.home, folder / "trades", shelf)
+    player.start(past)
+    await ReplayScreen(player).run(open_window if window else lambda url: None)
+
+
+def main(arguments: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="replay", description="Play a past market day again")
+    parser.add_argument("--day", type=date.fromisoformat, help="YYYY-MM-DD, default the latest")
+    parser.add_argument(
+        "--no-window", action="store_true", help="serve the page, but do not open it"
+    )
+    options = parser.parse_args(arguments)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+    for name in ("httpx", "httpcore", "websockets"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    try:
+        with keep_awake(screen=True):
+            asyncio.run(show(options.day, not options.no_window))
+    except CollectorError as error:
+        print(f"\nStopped: {error}", file=sys.stderr)
+    except OSError as error:
+        print(
+            f"\nStopped: {error}. If the replay is already open, use that window "
+            f"(http://127.0.0.1:{PORT}).",
+            file=sys.stderr,
+        )
+    except KeyboardInterrupt:
+        print("\nClosed.", file=sys.stderr)
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

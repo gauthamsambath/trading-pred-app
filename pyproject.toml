@@ -22,6 +22,7 @@ collector = "collector.cli:main"
 engine = "engine.cli:main"
 display = "display.cli:main"
 mock-upstox = "mock_upstox.cli:main"
+replay = "replay.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.12", "trading-pred-app[engine]"]
@@ -36,7 +37,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/collector", "src/engine", "src/display", "src/paper", "src/zerodha", "src/mock_upstox"]
+packages = ["src/collector", "src/engine", "src/display", "src/paper", "src/zerodha", "src/mock_upstox", "src/replay"]
 
 [tool.ruff]
 line-length = 100

@@ -106,13 +106,15 @@ class Desk:
         untested: bool = True,
         record: Callable[[dict], None] = lambda row: None,
         zerodha: Reader | None = None,
+        replay: bool = False,
     ):
         """The first board is on screen at the start. `untested` lets the trend rule
-        give signals for paper trades on live prices.
+        give signals for paper trades on live prices. `replay` is for a past day, where only
+        paper trades make sense.
         """
         self.live = {board.index.id: Live(board) for board in boards}
         self._chosen = boards[0].index.id
-        self.mock = mock
+        self.mock, self._replay = mock, replay
         self._file, self._paper, self._untested, self._record = file, paper, untested, record
         self._zerodha = zerodha
         self.books = {name: self._load(self._path(name)) for name in (PAPER, ZERODHA)}
@@ -590,11 +592,13 @@ class Desk:
         start = board.session.start
         return {
             "source": {
-                "real": not self.mock,
+                "real": not (self.mock or self._replay),
                 "text": self._label(),
             },
             "following": self.following,
-            "apps": [name for name in self.books if name == ZERODHA or self._paper],
+            "apps": [
+                name for name in self.books if (self._paper if name == PAPER else not self._replay)
+            ],
             "automatic": self._automatic,
             "zerodha": self._zerodha_text(),
             "others": [f"{self._name(p.index)} {p.side} {p.strike:,.0f}" for p in book.others],
@@ -656,6 +660,8 @@ class Desk:
         return self.live[index].board.index.name
 
     def _label(self) -> str:
+        if self._replay:
+            return "Replay, untested signals"
         if self.mock:
             return "Simulated prices and signals"
         if self._signals(self.following):

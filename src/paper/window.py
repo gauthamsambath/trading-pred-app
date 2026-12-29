@@ -18,11 +18,13 @@ AUTOMATIC = "Sold automatically before the close"
 
 
 class Window:
-    def __init__(self, boards: list[Board], account: Account, mock: bool):
+    def __init__(self, boards: list[Board], account: Account, mock: bool, replay: bool = False):
         """One account trades every index. The first board is on screen at the start."""
         self._boards = {board.index.id: board for board in boards}
         self._chosen = boards[0].index.id
-        self.account, self._mock = account, mock
+        self.account = account
+        self._real = not (mock or replay)
+        self._source = "Replay" if replay else "Simulated prices" if mock else "Live Upstox prices"
 
     @property
     def _board(self) -> Board:
@@ -91,8 +93,8 @@ class Window:
         if not board.fresh(now) and board.session.start <= now < board.session.end:
             notice = "Prices are not arriving. Orders wait until they return."
         return {
-            "source": "Simulated prices" if self._mock else "Live Upstox prices",
-            "real": not self._mock,
+            "source": self._source,
+            "real": self._real,
             "notice": notice,
             "note": account.note,
             "time": f"{now:%I:%M:%S %p}".lstrip("0").lower(),

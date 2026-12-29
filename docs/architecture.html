@@ -87,7 +87,7 @@ ol.next { padding-left: 1.3em; max-width: 72ch; } .next li { margin-bottom: 12px
 
 <header>
   <h1>The signal screen and the training engine both run, but they are not connected yet</h1>
-  <p>The app is four programs that run on your own computer: the <b>signal app</b>, the <b>recorder</b>, the <b>training engine</b> and a <b>practice market</b>. There is no server in the cloud. The recorder and the engine share prices through files in the <code>data</code> folder.</p>
+  <p>The app is five programs that run on your own computer: the <b>signal app</b>, the <b>recorder</b>, the <b>training engine</b>, a <b>practice market</b> and a <b>replay</b> of past days. There is no server in the cloud. The recorder and the engine share prices through files in the <code>data</code> folder.</p>
   <p>Today the signals come from a simple trend rule that has never been proven. The engine has trained on both indexes, and no model has passed its tests. No part of the app can place a real order.</p>
   <p class="warn">This page describes the code on 29 December 2026 (commit <code>2e0e183</code>).</p>
   <nav aria-label="On this page">
@@ -164,6 +164,7 @@ ol.next { padding-left: 1.3em; max-width: 72ch; } .next li { margin-bottom: 12px
     <thead><tr><th>Part</th><th>State</th><th>What that is based on</th></tr></thead>
     <tbody>
       <tr><td>Practice market</td><td class="good">Working</td><td>Runs on your laptop. It copies the format of Upstox, with random prices.</td></tr>
+      <tr><td>Replay</td><td class="good">Working</td><td>Plays a past day in the signal screen and paper trading, at 1 to 60 times the speed. Option prices are real for recent days and estimated for older ones.</td></tr>
       <tr><td>Signal screen</td><td class="warn">Working on practice prices</td><td>Opened on your laptop on practice prices. Not yet used through a live market day.</td></tr>
       <tr><td>Paper trading</td><td class="warn">Working on practice prices</td><td>Same as the signal screen.</td></tr>
       <tr><td>Recorder</td><td class="warn">Ready for its first live day</td><td>Your Upstox token, the contract list and the live feed passed a test after market hours. No real day is stored yet.</td></tr>
@@ -189,6 +190,7 @@ ol.next { padding-left: 1.3em; max-width: 72ch; } .next li { margin-bottom: 12px
       <tr><td><code>paper</code></td><td>The pretend trading account and its window. It runs inside the signal app.</td><td data-l="Start with"><code>account.py</code>, <code>fills.py</code></td><td data-l="Uses">collector, engine, display</td></tr>
       <tr><td><code>zerodha</code></td><td>Reads your own orders from Zerodha every two seconds. It runs inside the signal app.</td><td data-l="Start with"><code>reader.py</code></td><td data-l="Uses">collector, paper</td></tr>
       <tr><td><code>mock_upstox</code></td><td>The practice market.</td><td data-l="Start with"><code>simulator.py</code>, <code>server.py</code></td><td data-l="Uses">collector</td></tr>
+      <tr><td><code>replay</code></td><td>Plays past days again.</td><td data-l="Start with"><code>player.py</code>, <code>shelf.py</code></td><td data-l="Uses">collector, display, paper, engine</td></tr>
     </tbody>
   </table></div>
   <p style="margin-top:16px">Outside <code>src</code>: <code>scripts</code> has the files you double-click, <code>tests</code> has the automatic checks that GitHub runs on Windows and Linux for each change, and <code>config.toml</code> has your settings.</p>
@@ -271,6 +273,7 @@ ol.next { padding-left: 1.3em; max-width: 72ch; } .next li { margin-bottom: 12px
       <tr><td><code>data\history\contracts</code></td><td>Past option prices by strike and expiry. Empty until the Dhan download.</td><td data-l="Written by">Dhan downloader</td><td data-l="Read by">Engine</td></tr>
       <tr><td><code>data\engine</code></td><td>Models, test results and reports for each index</td><td data-l="Written by">Engine</td><td data-l="Read by">Engine and you</td></tr>
       <tr><td><code>data\mock\live</code></td><td>The same layout as <code>data\live</code>, with invented prices</td><td data-l="Written by">Any program in practice</td><td data-l="Read by">Never the engine</td></tr>
+      <tr><td><code>data\replay</code></td><td>Past days, and the pretend trades made on them</td><td data-l="Written by">Replay</td><td data-l="Read by">Replay, never the engine</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -281,6 +284,7 @@ ol.next { padding-left: 1.3em; max-width: 72ch; } .next li { margin-bottom: 12px
     <thead><tr><th>File in <code>scripts</code></th><th>What it starts</th><th>When</th></tr></thead>
     <tbody>
       <tr><td><code>practice-app.bat</code></td><td>The practice market and the signal app</td><td data-l="When">Any time</td></tr>
+      <tr><td><code>replay-day.bat</code></td><td>The replay of a past day</td><td data-l="When">After market hours</td></tr>
       <tr><td><code>open-app.bat</code></td><td>The signal app on live Upstox prices</td><td data-l="When">Market hours</td></tr>
       <tr><td><code>record-today.bat</code></td><td>The recorder</td><td data-l="When">Before 9:15 am. Stops by itself after 3:40 pm.</td></tr>
       <tr><td><code>train-now.bat</code></td><td>The index price download, then the training engine</td><td data-l="When">After the market closes</td></tr>

@@ -1,0 +1,242 @@
+import gzip
+import json
+from datetime import date, timedelta
+from urllib.parse import unquote
+
+import httpx
+import numpy as np
+import pyarrow as pa
+import pytest
+
+from collector import market
+from collector.config import CollectorError
+from collector.indexes import BANKNIFTY, INDEXES, NIFTY, VIX_KEY
+from collector.storage import LiveStore, write_parquet
+from mock_upstox.contracts import contracts_for, file_rows
+from replay import minutes, recorded
+from replay.player import Player
+from replay.shelf import NoTrading, Shelf
+
+DAY = date(2026, 12, 28)
+HOLIDAY = date(2026, 12, 25)
+SPOTS = {"NIFTY": 25_300.0, "BANKNIFTY": 63_000.0}
+EVENING = market.at(date(2026, 12, 29), 20, 0)
+
+
+def walk(start: float, move: float, count: int = 385, seed: int = 1) -> list[tuple]:
+    """Invented one-minute candles."""
+    random = np.random.default_rng(seed)
+    closes = start + np.cumsum(random.normal(0, move, count))
+    opens = np.concatenate([[start], closes[:-1]])
+    highs = np.maximum(opens, closes) + move * random.random(count)
+    lows = np.minimum(opens, closes) - move * random.random(count)
+    table = np.round(np.column_stack([opens, highs, lows, closes]), 2)
+    return [(n, *map(float, row)) for n, row in enumerate(table)]
+
+
+class FakeHistory:
+    """Upstox's public history, with option prices only for contracts that are still listed."""
+
+    def __init__(self, today: date = date(2026, 12, 29)):
+        self.contracts = contracts_for(today, SPOTS)
+        self.rows = file_rows(self.contracts)
+        self.asked = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.asked += 1
+        path = unquote(request.url.raw_path.decode())
+        if path.endswith("NSE.json.gz"):
+            return httpx.Response(200, content=gzip.compress(json.dumps(self.rows).encode()))
+        key, unit, _, to, *_ = path.split("/v3/historical-candle/")[1].split("/")
+        if unit == "days":
+            days = [DAY + timedelta(days=n) for n in range(-15, 2)]
+            candles = [
+                [f"{d}T00:00:00+05:30", 1, 1, 1, 100.0 + d.day, 0, 0]
+                for d in days
+                if d.weekday() < 5 and d != HOLIDAY
+            ]
+        else:
+            candles = [] if date.fromisoformat(to) == HOLIDAY else self._minutes(key, to)
+        return httpx.Response(200, json={"data": {"candles": candles[::-1]}})
+
+    def _minutes(self, key: str, day: str) -> list[list]:
+        if key == VIX_KEY:
+            found = walk(13, 0.02, 375)
+        elif key in (NIFTY.key, BANKNIFTY.key):
+            found = walk(SPOTS["NIFTY" if key == NIFTY.key else "BANKNIFTY"], 5, seed=2)
+        else:
+            found = walk(250, 1, seed=3)
+        start = market.at(date.fromisoformat(day), 9, 15)
+        return [[(start + timedelta(minutes=n)).isoformat(), *v, 0, 0] for n, *v in found]
+
+
+def shelf(folder, now=EVENING, history=None) -> Shelf:
+    transport = httpx.MockTransport(history or FakeHistory())
+    return Shelf(folder / "days", folder / "live", lambda: now, transport)
+
+
+def player(folder, past=None) -> Player:
+    books = shelf(folder)
+    made = Player(folder, folder / "trades", books)
+    made.start(past or books.load(DAY))
+    return made
+
+
+def run(made: Player, until: float, chunk: float) -> None:
+    while made._second < until:
+        made.move(min(chunk, until - made._second))
+
+
+# Prices
+
+
+def test_the_filled_in_path_touches_every_real_price():
+    table = np.array([row[1:] for row in walk(25_000, 8)])
+    path = minutes.second_by_second(table, np.random.default_rng(1)).reshape(-1, 60)
+    assert np.allclose(path[:, 0], table[:, 0]) and np.allclose(path[:, 59], table[:, 3])
+    exact = path[:, :: minutes.GRID]
+    assert np.allclose(exact.max(1), table[:, 1]) and np.allclose(exact.min(1), table[:, 2])
+    assert (path.max(1) <= table[:, 1]).all() and (path.min(1) >= table[:, 2]).all()
+
+
+def test_a_recent_day_has_real_option_prices(tmp_path):
+    past = shelf(tmp_path).load(DAY)
+    assert "option prices for each minute" in past.about("NIFTY")
+    assert {o.expiry for o in past.options["NIFTY"]} == {date(2026, 12, 29)}
+    at = past.session.start + timedelta(minutes=100, seconds=59)
+    call = next(r for r in past.rows(None, at) if r["key"].startswith("NIFTY|CE|"))
+    assert call["price"] == pytest.approx(walk(250, 1, seed=3)[100][4], abs=0.03)
+    assert call["bid_price_1"] < call["price"] < call["ask_price_1"]
+
+
+def test_options_that_have_expired_are_estimated_and_said_to_be(tmp_path):
+    later = market.at(date(2027, 1, 7), 20, 0)
+    past = shelf(tmp_path, later, FakeHistory(later.date())).load(DAY)
+    assert "estimated" in past.about("NIFTY")
+    assert {o.expiry for o in past.options["NIFTY"]} == {date(2026, 12, 29)}
+    rows = {r["key"]: r["price"] for r in past.rows(None, past.session.start)}
+    assert rows["NIFTY|CE|25000"] > rows["NIFTY|CE|25300"] > 0
+
+
+def test_a_day_is_fetched_once_and_works_offline_later(tmp_path):
+    history = FakeHistory()
+    first = shelf(tmp_path, history=history).load(DAY)
+    asked = history.asked
+    again = shelf(tmp_path, history=history).load(DAY)
+    assert history.asked == asked
+    at = first.session.start + timedelta(minutes=50, seconds=7)
+    assert first.rows(None, at) == again.rows(None, at)
+
+
+def test_days_that_cannot_be_replayed(tmp_path):
+    books = shelf(tmp_path)
+    for day in (HOLIDAY, date(2026, 12, 27)):
+        with pytest.raises(NoTrading):
+            books.load(day)
+    with pytest.raises(CollectorError, match="Choose a day from"):
+        books.load(date(2026, 12, 30))
+
+
+def test_nothing_is_fetched_during_market_hours(tmp_path):
+    morning = market.at(date(2026, 12, 29), 10, 0)
+    history = FakeHistory()
+    with pytest.raises(CollectorError, match="3:45"):
+        shelf(tmp_path, morning, history).load(DAY)
+    assert history.asked == 0
+    shelf(tmp_path).load(DAY)
+    assert shelf(tmp_path, morning, history).latest().day == DAY
+    assert history.asked == 0
+
+
+# Playing
+
+
+def test_every_speed_gives_the_same_minutes(tmp_path):
+    results = []
+    for chunk in (30, 7.3):
+        made = player(tmp_path)
+        run(made, 600, chunk)
+        results.append(made.boards[0]._spot[:10].copy())
+    real = np.array([row[1:] for row in walk(SPOTS["NIFTY"], 5, seed=2)[:10]])
+    for candles in results:
+        assert np.allclose(candles, real)
+
+
+def test_only_the_past_is_known(tmp_path):
+    made = player(tmp_path)
+    run(made, 600, 30)
+    assert np.isnan(made.boards[0]._spot[11:]).all()
+    assert len(made.desk.snapshot(made.now)["index"]["minutes"]) == 11
+
+
+def test_a_paper_trade_in_a_replay(tmp_path):
+    made = player(tmp_path)
+    run(made, 1200, 30)
+    order = {"side": "call", "strike": 25_300.0, "lots": 1, "limit": None}
+    made.window.act({"type": "buy"} | order, made.now)
+    assert "press Play" in made.snapshot("NIFTY")["text"]
+    made.move(5)
+    state = made.desk.snapshot(made.now)
+    assert state["position"]["strike"] == 25_300
+    assert state["source"] == {"real": False, "text": "Replay, untested signals"}
+    assert state["apps"] == ["paper"]
+    # Left alone, it is sold before the close like on a live day.
+    made._second = 60 * (15 * 60 + 18 - 9 * 60 - 15)
+    run(made, 60 * 366, 30)
+    made._second = made._length - 60
+    run(made, made._length, 30)
+    assert made.over and not made.playing and not made.window.account.holding
+    assert len(made.desk.trades) == 1
+    made.act({"do": "restart"})
+    assert made.now == made.past.session.start
+    assert made.desk.trades == [] and made.window.account.cash == 20_000
+    # The training engine reads this folder, so nothing may be written there.
+    assert not (tmp_path / "live").exists() and not (tmp_path / "data").exists()
+
+
+# Our own recordings
+
+
+def record(live, minutes_seen: int) -> LiveStore:
+    store = LiveStore(live, DAY)
+    contracts = [c for c in contracts_for(DAY, SPOTS) if c.kind in ("CE", "PE")]
+    names = {"key": "key", "symbol": "symbol", "kind": "kind", "expiry": "expiry",
+             "strike": "strike", "lot_size": "lot", "underlying": "underlying"}  # fmt: skip
+    rows = [{name: getattr(c, field) for name, field in names.items()} for c in contracts]
+    write_parquet(pa.Table.from_pylist(rows), store.contracts_file)
+    start = int(market.at(DAY, 9, 15).timestamp() * 1000)
+    near = [
+        c for c in contracts
+        if abs(c.strike - SPOTS[c.underlying]) <= 3 * INDEXES[c.underlying].step
+    ]  # fmt: skip
+    ticks = []
+    for minute in range(minutes_seen):
+        ms = start + 60_000 * minute + 500
+        for index in INDEXES.values():
+            for later, price in ((0, 1), (100, 5), (200, 2)):
+                ticks.append({"received_ms": ms + later, "key": index.key, "kind": "INDEX",
+                              "price": SPOTS[index.id] + minute + price})  # fmt: skip
+        for option in near:
+            ticks.append({"received_ms": ms, "key": option.key, "kind": option.kind,
+                          "price": 200.0 + minute, "bid_price_1": 199.5 + minute,
+                          "bid_quantity_1": 650, "ask_price_1": 200.5 + minute,
+                          "ask_quantity_1": 650})  # fmt: skip
+    store.write_part(ticks)
+    return store
+
+
+def test_a_recorded_day_plays_its_real_ticks(tmp_path):
+    record(tmp_path / "live", 340)
+    past = shelf(tmp_path).load(DAY)
+    assert isinstance(past, recorded.RecordedDay)
+    made = player(tmp_path, past)
+    run(made, 1201, 30)
+    board = made.boards[0]
+    assert board._spot[10].tolist() == [25_311, 25_315, 25_311, 25_312]
+    quote = board.quote(0, 25_300.0)
+    assert (quote.bid, quote.ask) == (219.5, 220.5)
+
+
+def test_a_broken_recording_is_not_used(tmp_path):
+    record(tmp_path / "live", 100)
+    assert recorded.load(tmp_path / "live", DAY) is None

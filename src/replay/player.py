@@ -1,0 +1,205 @@
+"""Plays a past day through the same signal screen and paper account as a live day.
+
+The screen and the account only ever see prices up to the replayed moment, and take the time from
+here instead of the computer's clock. Trades go to the replay folder, which the training engine
+never reads.
+"""
+
+import asyncio
+import logging
+import random
+import time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from collector.config import CollectorError
+from collector.indexes import INDEXES
+from display.board import Board
+from display.desk import Desk
+from display.server import Screen
+from engine import settings as engine_settings
+from paper.account import Account
+from paper.window import Window, depth_on
+
+from .minutes import MinuteDay
+from .recorded import RecordedDay
+from .shelf import FIRST_DAY, NoTrading, Shelf
+
+log = logging.getLogger("replay")
+
+PORT = 8771  # next to the live app, so both can be open
+SPEEDS = (1, 2, 5, 10, 30, 60)
+STEP = 5  # the market is never moved by more than this many seconds at once
+BUSY_SECONDS = 0.35  # a slow computer plays a little slower, instead of freezing the screen
+RANDOM_TRIES = 8
+
+
+class Player:
+    def __init__(self, home: Path, folder: Path, shelf: Shelf):
+        self._home, self._folder, self.shelf = home, folder, shelf
+        self.playing = self.loading = False
+        self.speed = SPEEDS[0]
+        self.problem = ""
+        self._task: asyncio.Task | None = None
+
+    # The day
+
+    def start(self, past: MinuteDay | RecordedDay) -> None:
+        """Begin at 9:15 with a fresh paper account."""
+        boards = []
+        for name, index in INDEXES.items():
+            settings = engine_settings.load(self._home, index)
+            boards.append(Board(past.session, past.options[name], settings))
+        folder = self._folder / str(past.day) / f"{datetime.now():%Y%m%d-%H%M%S-%f}"
+        account = Account(folder, past.day, settings.capital, lambda c: depth_on(boards, c))
+        window = Window(boards, account, mock=False, replay=True)
+        journal = folder / "journal" / f"{past.day}.json"
+        desk = Desk(boards, False, journal, account, replay=True)
+        self.past, self.boards, self.window, self.desk = past, boards, window, desk
+        self._second = 0.0
+        self.playing, self.problem = False, ""
+        self._show(None)
+        self.desk.update(self.now)
+
+    @property
+    def now(self) -> datetime:
+        return self.past.session.start + timedelta(seconds=self._second)
+
+    @property
+    def _length(self) -> float:
+        return (self.past.session.end - self.past.session.start).total_seconds()
+
+    @property
+    def over(self) -> bool:
+        return self._second >= self._length
+
+    def _show(self, before: datetime | None) -> None:
+        now = self.now
+        rows = self.past.rows(before, now)
+        for board in self.boards:
+            board.update(rows, now)
+        self.window.update(now)
+
+    def move(self, seconds: float) -> None:
+        """Play on by this much market time."""
+        until = min(self._second + seconds, self._length)
+        deadline = time.monotonic() + BUSY_SECONDS
+        while self._second < until and time.monotonic() < deadline:
+            before = self.now
+            # Highs and lows are on whole multiples of the step, so no speed can skip one.
+            self._second = min((self._second // STEP + 1) * STEP, until)
+            self._show(before)
+            # Signals take most of the work. They are decided when a minute ends, and a stop or
+            # target matters only while something is held.
+            if self._second % 60 == 0 or self.desk.position or self.window.account.holding:
+                self.desk.update(self.now)
+        self.desk.update(self.now)
+        if self.over:
+            self.playing = False
+
+    # The controls
+
+    def act(self, action: dict) -> None:
+        kind, value = action.get("do"), action.get("value")
+        if kind == "speed" and value in SPEEDS:
+            self.speed = value
+        elif kind == "pause":
+            self.playing = False
+        elif self.loading:
+            raise CollectorError("A day is still being opened.")
+        elif kind == "play":
+            self.playing, self.problem = not self.over, ""
+        elif kind == "restart":
+            self.start(self.past)
+        elif kind == "random":
+            self._open(self._random_day)
+        elif kind == "open":
+            try:
+                day = date.fromisoformat(value)
+            except (TypeError, ValueError):
+                raise CollectorError("Choose a day first.") from None
+            self._open(lambda: self.shelf.load(day))
+        else:
+            raise CollectorError("That button no longer applies.")
+
+    def _random_day(self) -> MinuteDay | RecordedDay:
+        for _ in range(RANDOM_TRIES):
+            back = random.randint(0, (self.shelf.last_day - FIRST_DAY).days)
+            try:
+                return self.shelf.load(self.shelf.last_day - timedelta(days=back))
+            except NoTrading:
+                continue
+        raise CollectorError("No trading day was found. Try again.")
+
+    def _open(self, load) -> None:
+        self.playing, self.loading, self.problem = False, True, ""
+        self._task = asyncio.create_task(self._load(load))
+
+    async def _load(self, load) -> None:
+        try:
+            self.start(await asyncio.to_thread(load))
+        except CollectorError as error:
+            self.problem = str(error)
+        except Exception:
+            log.exception("The day could not be opened")
+            self.problem = "That day could not be opened. The black window shows why."
+        finally:
+            self.loading = False
+
+    def snapshot(self, index: str) -> dict:
+        day = self.past.day
+        title = f"{day:%A} {day.day} {day:%B %Y}."
+        if self.loading:
+            text = "Opening the day. A new one takes up to half a minute."
+        elif self.problem:
+            text = self.problem
+        elif self.over:
+            text = "The day is over. Start it again, or open another one."
+        elif self.window.account.waiting and not self.playing:
+            text = "Paused. Your order fills when you press Play."
+        else:
+            text = self.past.about(index)
+        return {
+            "day": str(day),
+            "first": str(FIRST_DAY),
+            "last": str(self.shelf.last_day),
+            "title": title,
+            "text": text,
+            "playing": self.playing,
+            "loading": self.loading,
+            "over": self.over,
+            "speed": self.speed,
+            "speeds": SPEEDS,
+        }
+
+
+class _Part:
+    """The signal screen or the paper window of whichever day is open."""
+
+    def __init__(self, player: Player, name: str):
+        self._player, self._name = player, name
+
+    def snapshot(self, now: datetime) -> dict:
+        state = getattr(self._player, self._name).snapshot(now)
+        index = state["index"]["id"] if self._name == "desk" else state["id"]
+        return state | {"replay": self._player.snapshot(index)}
+
+    def act(self, action: dict, now: datetime) -> None:
+        if action.get("type") == "replay":
+            self._player.act(action)
+        else:
+            getattr(self._player, self._name).act(action, now)
+
+
+class ReplayScreen(Screen):
+    def __init__(self, player: Player, port: int = PORT):
+        super().__init__(_Part(player, "desk"), _Part(player, "window"), port, None,
+                         lambda: player.now)  # fmt: skip
+        self._player, self._last = player, time.monotonic()
+
+    def _update(self) -> None:
+        real = time.monotonic()
+        # After a pause, such as a sleeping laptop, the day goes on from where it was.
+        passed, self._last = min(real - self._last, 1), real
+        if self._player.playing:
+            self._player.move(passed * self._player.speed)

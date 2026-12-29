@@ -5,6 +5,8 @@ import html
 import http
 import json
 import logging
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
@@ -29,6 +31,7 @@ PAGES = {
     "/": (WEB / "index.html", "text/html"),
     "/view.css": (WEB / "view.css", "text/css"),
     "/view.js": (WEB / "view.js", "text/javascript"),
+    "/replay.js": (WEB / "replay.js", "text/javascript"),
     "/live.js": (WEB / "live.js", "text/javascript"),
     "/paper": (PAPER_WEB / "index.html", "text/html"),
     "/paper.css": (PAPER_WEB / "paper.css", "text/css"),
@@ -70,8 +73,9 @@ class Screen:
         paper: Window | None = None,
         port: int = PORT,
         zerodha: Reader | None = None,
+        clock: Callable[[], datetime] = market.now,
     ):
-        self._zerodha = zerodha
+        self._zerodha, self._clock = zerodha, clock
         self._parts = {SIGNALS: desk} | ({PAPER: paper} if paper else {})
         self._port = port
         self._windows: dict[str, set[ServerConnection]] = {path: set() for path in self._parts}
@@ -102,7 +106,7 @@ class Screen:
         return answer(body.encode(), "text/html")
 
     def _state(self, path: str) -> str:
-        return json.dumps(self._parts[path].snapshot(market.now()), allow_nan=False)
+        return json.dumps(self._parts[path].snapshot(self._clock()), allow_nan=False)
 
     def _refresh(self) -> None:
         for path, windows in self._windows.items():
@@ -118,7 +122,7 @@ class Screen:
             await socket.send(self._state(path))
             async for text in socket:
                 try:
-                    self._parts[path].act(json.loads(text), market.now())
+                    self._parts[path].act(json.loads(text), self._clock())
                 except CollectorError as error:
                     await socket.send(json.dumps({"problem": str(error)}))
                 except (ValueError, AttributeError):
@@ -133,7 +137,7 @@ class Screen:
         # Paper orders fill first, so the signal screen shows them straight away.
         for path in (PAPER, SIGNALS):
             if path in self._parts:
-                self._parts[path].update(market.now())
+                self._parts[path].update(self._clock())
 
     async def run(self, ready=lambda url: None) -> None:
         # Only this app's own page may connect, not a website open in another tab.

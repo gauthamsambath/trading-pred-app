@@ -156,6 +156,7 @@
       if (message.problem) return say(message.problem);
       state = message;
       draw();
+      Replay.draw(message.replay, send);
       if (asked) ask();
     };
     socket.onclose = () => { say("The app has stopped, so this window is frozen. Start the app again."); problemUntil = Infinity; setTimeout(connect, 2000); };
