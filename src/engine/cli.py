@@ -18,6 +18,7 @@ from collector.storage import SingleInstance
 from . import settings as engine_settings
 from . import upstox_index
 from .evening import GAP_DAYS, MIN_TEST_DAYS, MIN_TRAIN_DAYS, Engine, Registry
+from .journal import APPS, read_trades
 from .report import render, verdict
 from .sources import EstimatedSource, RealSource
 
@@ -65,7 +66,8 @@ def train(config: Config, index: Index, wanted: str, show: bool) -> None:
     settings = engine_settings.load(config.home, index)
     source = choose_source(wanted, config.home / "data", index)
     folder = config.home / "data" / "engine" / index.id / source.name
-    evening = Engine(source, folder, settings, market.now().date()).run()
+    own = read_trades(config.home / "data" / "live" / "journal", index.id)
+    evening = Engine(source, folder, settings, market.now().date(), own=own).run()
     path = folder / "reports" / f"{evening.days[-1].date}.html"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render(evening), encoding="utf-8")
@@ -81,6 +83,9 @@ def status(config: Config) -> None:
         print(index.name)
         print(f"  Days with real option prices: {len(RealSource(data, index).items())} of {NEEDED}")
         print(f"  Days with index prices: {len(EstimatedSource(data, index).items())}")
+        own = read_trades(data / "live" / "journal", index.id)
+        counts = [f"{name} {sum(t.app == app for t in own)}" for app, name in APPS.items()]
+        print(f"  Your finished trades: {', '.join(counts)}")
         print(f"  Live model: {registry.live['name'] if registry.live else 'none, meters neutral'}")
         print(f"  On paper trial: {registry.trial['name'] if registry.trial else 'none'}")
 

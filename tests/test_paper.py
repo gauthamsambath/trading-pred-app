@@ -10,6 +10,7 @@ from collector.config import CollectorError
 from display.desk import Desk
 from display.record import Recorder, untested_signals
 from engine.costs import round_trip
+from engine.journal import read_trades
 from paper.account import Account, Depth, walk
 from paper.fills import Contract
 from paper.window import CLOSE_BAR, Window, depth_on
@@ -173,6 +174,12 @@ def test_the_screen_follows_paper_trades_by_itself(tmp_path):
     assert state["position"] is None and len(state["trades"]) == 2
     assert state["day"]["result"] == pytest.approx(m.account.cash - 80_000)
     assert m.rows("fill")[0]["signal"] == "BUY"
+    # The training engine reads the same trade, sold in two parts, from the saved file.
+    file = m.file.with_name(f"{m.file.stem}-paper.json").rename(tmp_path / f"{DAY}-paper.json")
+    (trade,) = read_trades(tmp_path, "BANKNIFTY")
+    file.rename(m.file.with_name(f"{m.file.stem}-paper.json"))
+    assert (trade.app, trade.lots, trade.entry) == ("paper", 2, m.account.fills[0].price)
+    assert trade.rupees == pytest.approx(m.account.cash - 80_000)
     # A restart must not count the same trades twice.
     again = Desk(m.boards(), True, m.file, m.account)
     again.follow()

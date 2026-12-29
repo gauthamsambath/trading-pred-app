@@ -110,6 +110,16 @@ The engine picks the best data it has:
 
 If nothing passes, the meters should stay neutral.
 
+### Learning from your own trades
+
+When you sell, the signal screen saves the trade with its prices and your profit or loss after charges, for Paper and for Zerodha. The evening training reads these from `data\live\journal`. Practice trades on simulated prices are never read.
+
+- **What is learned:** what the market looked like when you bought, and whether the target came before the stop. If you sold in between, the engine uses what holding on would have led to. One trade counts as much as 20 minutes of market history.
+- **What is not changed:** the unseen days that judge a model. Your trades only add to what it learns, so a lucky streak cannot make a model pass.
+- **Zerodha trades** can only be read on the day you make them, with the signal screen open and signed in at some point after the sale.
+
+The report has a section on your own trades, and `uv run engine status` counts them.
+
 ### What it does not do yet
 
 - **Heavyweight shares, order book and event days:** these are not used, because the history does not contain them. The recorder is saving the shares and order book for later.

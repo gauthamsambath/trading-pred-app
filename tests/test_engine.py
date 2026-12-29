@@ -16,11 +16,12 @@ from collector.market import IST, at
 from collector.storage import TICK_SCHEMA, write_parquet
 from engine import cli, upstox_index
 from engine.costs import round_trip
-from engine.day import EXIT_BAR, MINUTES, Day, Past, empty_options
+from engine.day import EXIT_BAR, FIRST_SIGNAL, MINUTES, Day, Past, empty_options
 from engine.evening import PAPER_DAYS, Engine, Registry, folds
 from engine.features import NAMES, choose_strikes, features, itm_strike
 from engine.holding import Lessons, first_sell, held_minutes, train_hold
-from engine.models import Model, Recipe, train
+from engine.journal import Lived, OwnTrade, read_trades
+from engine.models import RECIPES, Model, Recipe, train
 from engine.outcomes import STOP, TARGET, TIME, TURNED, outcomes
 from engine.pricing import CALL, PUT, implied_vol, price
 from engine.replay import replay_day
@@ -641,3 +642,75 @@ def test_results_for_each_index_are_kept_apart(tmp_path, monkeypatch, capsys):
         "NIFTY",
         "BANKNIFTY",
     }
+
+
+# Your own trades
+
+
+def own_row(day: date, bar: int, points: float, **more) -> dict:
+    row = {
+        "index": "BANKNIFTY", "side": "call", "strike": 50_000.0, "lots": 1, "entry": 500.0,
+        "exit": 500.0 + points, "bought_ms": seconds(day, bar) * 1000 + 2_000, "rupees": points,
+    }  # fmt: skip
+    return row | more
+
+
+def save_trades(folder, day: date, app: str, *rows: dict) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{day}-{app}.json").write_text(json.dumps({"trades": rows}))
+
+
+def test_your_trades_are_read_from_both_apps(tmp_path):
+    first, second = date(2026, 12, 28), date(2026, 12, 29)
+    parts = [own_row(first, 60, 10, rupees=250), own_row(first, 60, 40, lots=3, rupees=3_000)]
+    save_trades(tmp_path, first, "paper", *parts, own_row(first, 90, 5, index="NIFTY"))
+    save_trades(tmp_path, second, "zerodha", own_row(second, 30, -26, side="put", rupees=-900))
+    (tmp_path / f"{second}-paper.json").write_text("{broken")
+    paper, zerodha = read_trades(tmp_path, "BANKNIFTY")
+    assert (paper.app, paper.bar, paper.lots, paper.rupees) == ("paper", 60, 4, 3_250)
+    assert paper.exit == pytest.approx(532.5)  # sold in two parts
+    assert (zerodha.app, zerodha.side, zerodha.rupees) == ("zerodha", PUT, -900)
+    assert len(read_trades(tmp_path, "NIFTY")) == 1
+
+
+def test_what_a_trade_teaches(tmp_path):
+    (day,) = SampleStore(tmp_path, Settings()).build(PracticeSource(1))
+    folder, bar = tmp_path / "journal", 100
+    at = bar - 2 - FIRST_SIGNAL  # one bar to close, one minute to act
+
+    def lesson(points, bought=bar):
+        save_trades(folder, day.date, "paper", own_row(day.date, bought, points))
+        return Lived(read_trades(folder, "BANKNIFTY"), Settings()).rows([day])
+
+    x, won = lesson(39)
+    np.testing.assert_array_equal(x[0], day.x[CALL, at])
+    assert won.tolist() == [True]
+    assert lesson(-26)[1].tolist() == [False]
+    assert lesson(3)[1].tolist() == [day.won[CALL, at]]  # sold early: what holding led to
+    assert len(lesson(39, bought=3)[1]) == 0  # before signals are allowed
+
+
+@pytest.mark.parametrize("recipe", RECIPES[:1] + QUICK)
+def test_your_trades_change_only_models_trained_after_them(tmp_path, recipe):
+    days = SampleStore(tmp_path / "s", RICH).build(PracticeSource(60))
+    rows = [own_row(days[40].date, bar, 45) for bar in range(30, 230, 4)]
+    save_trades(tmp_path, days[40].date, "paper", *rows)
+    lived = Lived(read_trades(tmp_path, "BANKNIFTY"), RICH)
+
+    def reading(past, lived):
+        return train(recipe, past, "k", lived).scorer(days[40].x[CALL])
+
+    np.testing.assert_array_equal(reading(days[:40], None), reading(days[:40], lived))
+    before, after = reading(days[:44], None), reading(days[:44], lived)
+    assert after.mean() > before.mean() + 0.1  # the raw score, before it is made honest
+    assert lived.mark(days[:40]) == [] and len(lived.mark(days[:44])) == 50
+
+
+def test_the_report_shows_your_trades(planted):
+    engine, evening = planted
+    assert "None yet" in render(evening)
+    day = evening.days[-1].date
+    mine = OwnTrade(day, "paper", "BANKNIFTY", CALL, 50_000.0, 100, 1, 500.0, 520.0, 450.0)
+    late = replace(mine, app="zerodha", bar=330, rupees=-700.0)
+    page = render(replace(evening, own=[mine, late]))
+    assert "Paper" in page and "Zerodha" in page and "learn from 1 of these 2" in page

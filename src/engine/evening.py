@@ -14,6 +14,7 @@ from collector.config import CollectorError
 from . import gate
 from .features import NAMES
 from .holding import HoldModel, HoldProof, Lessons, cached_hold, prove, train_hold
+from .journal import Lived, OwnTrade
 from .models import GAP_DAYS, RECIPES, Model, Recipe, train
 from .replay import Trade, daily_rupees, opening_range_trades, random_trades, replay_day
 from .samples import DaySamples, SampleStore
@@ -57,6 +58,7 @@ class Evening:
     live: dict | None
     trial: dict | None
     early_sell: HoldProof
+    own: list[OwnTrade] = field(default_factory=list)  # trades you made yourself
 
     @property
     def best(self) -> RecipeResult:
@@ -107,10 +109,12 @@ def folds(count: int) -> list[tuple[slice, slice]]:
 
 
 class Engine:
-    def __init__(self, source, folder: Path, settings: Settings, today: date, recipes=None):
+    def __init__(self, source, folder: Path, settings: Settings, today: date, recipes=None, own=()):
         self.source, self.folder, self.settings, self.today = source, folder, settings, today
         self.recipes = recipes or RECIPES
         self.registry = Registry(folder)
+        self.own = list(own)
+        self._lived = Lived(self.own, settings)
 
     def run(self) -> Evening:
         samples = SampleStore(self.folder / "samples", self.settings).build(self.source)
@@ -156,11 +160,12 @@ class Engine:
 
         evening = Evening(
             self.source.name, self.source.can_go_live, self.settings, samples, tested, results,
-            simple, {}, [], None, None, proof,
+            simple, {}, [], None, None, proof, self.own,
         )  # fmt: skip
-        newest = train(evening.best.recipe, samples[-MAX_TRAIN_DAYS:], self.settings.trade_key)
+        recent = samples[-MAX_TRAIN_DAYS:]
+        newest = train(evening.best.recipe, recent, self.settings.trade_key, self._lived)
         if proof.proven:
-            newest.hold = train_hold(samples[-MAX_TRAIN_DAYS:], lessons)
+            newest.hold = train_hold(recent, lessons)
         evening.importance = newest.scorer.importance()
         newest.save(self.folder / "newest.json")
         if self.source.can_go_live:
@@ -192,13 +197,14 @@ class Engine:
         used = set()
         for number, ((past, future), hold) in enumerate(zip(plan, holds, strict=True), 1):
             # A finished block never needs training again, so only new blocks take time.
-            text = "|".join([recipe.key, self.settings.trade_key, *digests[past]])
+            mine = self._lived.mark(samples[past])
+            text = "|".join([recipe.key, self.settings.trade_key, *digests[past], *mine])
             path = cache / f"{recipe.key}-{hashlib.sha256(text.encode()).hexdigest()[:20]}.json"
             used.add(path)
             if path.exists():
                 model = Model.load(path)
             else:
-                model = train(recipe, samples[past], self.settings.trade_key)
+                model = train(recipe, samples[past], self.settings.trade_key, self._lived)
                 model.save(path)
             confidence = model.confidence(np.stack([d.x for d in samples[future]]))
             log.info("%s: tested block %s of %s", recipe.name, number, len(plan))
