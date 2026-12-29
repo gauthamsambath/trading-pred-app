@@ -12,8 +12,9 @@ import httpx
 
 from collector import config as collector_config
 from collector import market
-from collector.cli import find_session, keep_awake, load_universe
+from collector.cli import find_session, keep_awake, load_universes
 from collector.config import CollectorError, Config
+from collector.indexes import BANKNIFTY
 from collector.upstox.api import open_upstox
 from engine import settings as engine_settings
 
@@ -42,7 +43,7 @@ async def show(config: Config, window: bool) -> None:
         raise CollectorError("The market is closed today, so there are no prices to show.")
     if market.now() >= session.end:
         raise CollectorError("The market has closed for today.")
-    universe = await load_universe(api, config, today, session.end)
+    universe = (await load_universes(api, config, today, session.end))[BANKNIFTY.id]
     options = [c for c in universe.contracts if c.kind != "FUT"]
     board = Board(session, options)
     await earlier_today(api, board)

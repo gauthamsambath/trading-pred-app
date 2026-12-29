@@ -311,7 +311,7 @@ def test_dhan_history_comes_back_as_the_same_day(tmp_path, practice_day):
             "expiry_code": np.ones(len(bar), int),
         }
     )
-    write_parquet(table, history / "contracts" / f"{day.expiry}.parquet")
+    write_parquet(table, history / "contracts" / "BANKNIFTY" / f"{day.expiry}.parquet")
     source = RealSource(tmp_path)
     (item,) = source.items()
     loaded = source.load(item)
@@ -338,9 +338,11 @@ def test_a_live_recording_becomes_one_minute_bars(tmp_path, practice_day):
     for place in np.flatnonzero(keep):
         for side, kind in enumerate(("CE", "PE")):
             key = f"{kind}{place}"
-            contracts.append(
-                {"key": key, "kind": kind, "strike": day.strikes[place], "expiry": day.expiry}
-            )
+            contract = {"kind": kind, "strike": day.strikes[place], "expiry": day.expiry}
+            contracts.append({"key": key, "underlying": "BANKNIFTY"} | contract)
+            # Nifty contracts are in the same file, and expire first.
+            contract |= {"expiry": day.date}
+            contracts.append({"key": f"NIFTY{key}", "underlying": "NIFTY"} | contract)
             for bar in range(MINUTES):
                 value = day.options["close"][side, bar, place]
                 quotes = {"bid_price_1": value - 1.5, "ask_price_1": value + 1.5}
@@ -398,11 +400,11 @@ def test_index_download_resumes_and_never_repeats_a_month(tmp_path):
     with http_server(handle) as url:
         for today in (date(2026, 3, 10), date(2026, 3, 10), date(2026, 3, 11)):
             upstox_index.download(TOKEN, tmp_path, today, url, first=date(2026, 2, 1))
-    assert "NSE_INDEX%7CNifty%20Bank/minutes/1/2026-02-28/2026-02-01" in asked[0]
-    assert len(asked) == 6  # two months twice, nothing, then only the running month again
+    assert "NSE_INDEX%7CNifty%2050/minutes/1/2026-02-28/2026-02-01" in asked[0]
+    assert len(asked) == 9  # two months twice, nothing, then only the running month again
     bars = EstimatedSource(tmp_path.parent / "none")._index
     bars._folders = [tmp_path / "upstox_index"]
-    assert bars.days("BANKNIFTY")[date(2026, 2, 1)][:2, 3].tolist() == [1.5, 1.5]
+    assert bars.days("NIFTY")[date(2026, 2, 1)][:2, 3].tolist() == [1.5, 1.5]
 
 
 def test_index_download_works_without_a_token(tmp_path):
@@ -414,7 +416,7 @@ def test_index_download_works_without_a_token(tmp_path):
 
     with http_server(handle) as url:
         upstox_index.download("", tmp_path, date(2026, 2, 5), url, first=date(2026, 2, 1))
-    assert seen == [None, None]
+    assert seen == [None, None, None]
 
 
 def test_a_refused_download_is_explained(tmp_path):

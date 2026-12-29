@@ -1,4 +1,4 @@
-"""Indian market time, trading sessions and Bank Nifty expiry rules."""
+"""Indian market time, trading sessions and index expiry rules."""
 
 import calendar
 from bisect import bisect_left, bisect_right
@@ -7,11 +7,15 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from .indexes import Index
+
 IST = ZoneInfo("Asia/Kolkata")
 
 # From this day NSE trades derivatives until 15:40, and F&O shares stop continuous
 # trading at 15:15 for the closing auction.
 LATE_CLOSE_FROM = date(2026, 8, 3)
+# Weekly Nifty 50 options expired on Thursdays before this day, and on Tuesdays since.
+TUESDAY_EXPIRY_FROM = date(2025, 9, 1)
 
 
 @dataclass(frozen=True)
@@ -84,6 +88,39 @@ def monthly_expiries(trading_days: Iterable[date]) -> list[date]:
     return expiries
 
 
+def weekly_expiries(trading_days: Iterable[date]) -> list[date]:
+    """Weekly Nifty 50 expiries covering `trading_days`, plus the five weeks after them.
+
+    The last one of a month is also the monthly expiry. Holidays work as for monthly ones.
+    """
+    days = sorted(set(trading_days))
+    if not days:
+        return []
+    expiries = []
+    monday = days[0] - timedelta(days=days[0].weekday())
+    while monday <= days[-1] + timedelta(days=35):
+        late = monday >= TUESDAY_EXPIRY_FROM
+        day = monday + timedelta(days=calendar.TUESDAY if late else calendar.THURSDAY)
+        if days[0] <= day <= days[-1]:
+            day = days[bisect_right(days, day) - 1]
+        if day >= days[0]:
+            expiries.append(day)
+        monday += timedelta(days=7)
+    return expiries
+
+
+def expiries(index: Index, trading_days: Iterable[date]) -> list[date]:
+    return weekly_expiries(trading_days) if index.weekly else monthly_expiries(trading_days)
+
+
 def expiry_for(day: date, code: int, expiries: list[date]) -> date:
     """Expiry that was near (code 1) or next (code 2) on `day`."""
     return expiries[bisect_left(expiries, day) + code - 1]
+
+
+def trading_expiry(index: Index, day: date, expiries: list[date]) -> date:
+    """The contract to trade on `day`: the nearest, or the one after it on some expiry days."""
+    nearest = expiry_for(day, 1, expiries)
+    if nearest == day and index.skip_expiry_day:
+        return expiry_for(day, 2, expiries)
+    return nearest

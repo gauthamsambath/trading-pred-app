@@ -9,10 +9,11 @@ import webbrowser
 from collector import market
 from collector.cli import keep_awake
 from collector.config import MOCK_PORT
+from collector.indexes import INDEXES
 
 from .hours import OpenNow, RealHours
 from .server import MockUpstox
-from .simulator import MOODS, START_PRICE
+from .simulator import MOODS, START_PRICES
 
 
 def parse(arguments: list[str] | None) -> argparse.Namespace:
@@ -27,13 +28,19 @@ def parse(arguments: list[str] | None) -> argparse.Namespace:
         "--close-after", type=float, metavar="MINUTES", help="close the market after this long"
     )
     parser.add_argument("--mood", choices=MOODS, default="normal")
-    parser.add_argument("--price", type=float, default=START_PRICE, help="starting Bank Nifty")
+    for index in INDEXES.values():
+        name = f"--{index.id.lower()}"
+        parser.add_argument(name, type=float, metavar="PRICE", help=f"starting {index.name}")
     parser.add_argument("--seed", type=int, help="repeat the same random moves")
     parser.add_argument("--port", type=int, default=MOCK_PORT)
     parser.add_argument("--open", action="store_true", help="show the control page")
     options = parser.parse_args(arguments)
-    if not 20_000 <= options.price <= 95_000:
-        parser.error("--price must be between 20000 and 95000")
+    options.prices = {}
+    for name, usual in START_PRICES.items():
+        price = getattr(options, name.lower()) or usual
+        if not usual / 2 <= price <= usual * 1.4:
+            parser.error(f"--{name.lower()} must be between {usual / 2:.0f} and {usual * 1.4:.0f}")
+        options.prices[name] = price
     if options.close_after is not None and options.close_after <= 0:
         parser.error("--close-after must be above zero")
     return options
@@ -41,7 +48,7 @@ def parse(arguments: list[str] | None) -> argparse.Namespace:
 
 async def serve(options: argparse.Namespace) -> None:
     hours = RealHours() if options.real_hours else OpenNow(market.now(), options.close_after)
-    server = MockUpstox(hours, port=options.port, price=options.price, seed=options.seed)
+    server = MockUpstox(hours, port=options.port, prices=options.prices, seed=options.seed)
     server.simulator.mood = options.mood
     async with server.running():
         print(f"Practice market running at {server.url}. All prices are invented.")

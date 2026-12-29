@@ -1,9 +1,11 @@
 from datetime import date
 
 import pytest
+from fakes import weekdays
 
 from collector import config, market
 from collector.config import CollectorError
+from collector.indexes import BANKNIFTY, DEFAULT, INDEXES, NIFTY, find
 from collector.storage import SingleInstance
 
 
@@ -20,6 +22,36 @@ from collector.storage import SingleInstance
 def test_expiry_rules(month, expected):
     first = date(*month, 1)
     assert market.monthly_expiries([first])[0] == expected
+
+
+def test_weekly_expiries_change_day_and_avoid_holidays():
+    days = weekdays(date(2025, 8, 18), date(2025, 9, 12), holidays={date(2025, 9, 9)})
+    expected = [date(2025, 8, 21), date(2025, 8, 28), date(2025, 9, 2), date(2025, 9, 8)]
+    assert market.expiries(NIFTY, days)[:4] == expected
+    assert market.expiries(BANKNIFTY, days)[:2] == [date(2025, 8, 28), date(2025, 9, 30)]
+    late = market.expiries(NIFTY, [date(2025, 9, 5)])
+    assert late[0] == date(2025, 9, 9)  # the one before is over
+
+
+def test_expiry_day_trades_the_next_nifty_contract():
+    day = date(2026, 12, 29)
+    for index, expected in ((NIFTY, date(2027, 1, 5)), (BANKNIFTY, day)):
+        dates = market.expiries(index, [day])
+        assert market.trading_expiry(index, day, dates) == expected
+    monday = date(2026, 12, 28)
+    assert market.trading_expiry(NIFTY, monday, market.expiries(NIFTY, [monday])) == day
+
+
+def test_index_definitions():
+    assert DEFAULT is NIFTY and list(INDEXES) == ["NIFTY", "BANKNIFTY"]
+    assert find("banknifty") is BANKNIFTY
+    with pytest.raises(CollectorError, match="NIFTY or BANKNIFTY"):
+        find("SENSEX")
+    for index in INDEXES.values():
+        assert (
+            len(set(index.stocks)) == len(index.stocks) == {"NIFTY": 50, "BANKNIFTY": 14}[index.id]
+        )
+        assert index.max_premium * index.lot_size <= 20_000
 
 
 def test_late_close_applies_from_august_2026():
@@ -59,7 +91,7 @@ def test_missing_keys_explain_what_to_do(tmp_path):
 
 def test_repository_settings_load():
     loaded = config.load(config.default_home())
-    assert len(loaded.recorder.stocks) == 14
+    assert loaded.recorder.near_expiry_strikes == 20
 
 
 def test_only_one_recorder_at_a_time(tmp_path):

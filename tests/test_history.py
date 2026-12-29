@@ -9,6 +9,7 @@ from collector.config import CollectorError, HistoryConfig
 from collector.dhan import history as history_module
 from collector.dhan.api import DhanAccessError, DhanApi, DhanError
 from collector.dhan.history import History
+from collector.indexes import BANKNIFTY, NIFTY
 
 TODAY = date(2026, 3, 16)
 HOLIDAY = date(2026, 1, 27)  # a last Tuesday, so that expiry moves to Friday 23 January
@@ -37,15 +38,15 @@ def dhan(request):
         yield fake
 
 
-def open_history(dhan, root, today=TODAY, token=TOKEN):
+def open_history(dhan, root, today=TODAY, token=TOKEN, index=BANKNIFTY):
     api = DhanApi("client", token, 100_000, dhan.url, retry_seconds=0.001)
-    return History(api, root, SETTINGS, today)
+    return History(api, root, index, SETTINGS, today)
 
 
-def contracts(root, sql):
+def contracts(root, sql, index=BANKNIFTY):
     with duckdb.connect() as db:
         db.execute("SET TimeZone = 'Asia/Kolkata'")
-        db.from_parquet(str(root / "contracts" / "*.parquet")).create_view("contracts")
+        db.from_parquet(str(root / "contracts" / index.id / "*.parquet")).create_view("contracts")
         return db.execute(sql).fetchall()
 
 
@@ -81,6 +82,35 @@ def test_download_and_build(dhan, tmp_path):
     assert doubles == [(0,)]
 
 
+def test_weekly_nifty_options_are_kept_apart(dhan, tmp_path):
+    for index in (BANKNIFTY, NIFTY):
+        history = open_history(dhan, tmp_path, index=index)
+        assert index.name in history.probe()
+        history.download()
+        summary = history.build()
+        assert "no option prices: 0" in summary and "doubtful: 0" in summary
+    found = {
+        index.id: [
+            expiry
+            for (expiry,) in contracts(
+                tmp_path, "SELECT DISTINCT expiry FROM contracts ORDER BY 1", index
+            )
+        ]
+        for index in (BANKNIFTY, NIFTY)
+    }
+    assert len(found["NIFTY"]) > 18 > len(found["BANKNIFTY"])
+    assert date(2026, 1, 23) in found["NIFTY"] and date(2026, 2, 3) in found["NIFTY"]
+    assert contracts(tmp_path, "SELECT count(*) FROM contracts WHERE strike % 100 = 50", NIFTY)[0][
+        0
+    ]
+    # The contract traded on an expiry day is the following one, so its prices must be there.
+    day = date(2026, 2, 3)
+    following = market.trading_expiry(NIFTY, day, found["NIFTY"])
+    assert following == date(2026, 2, 10)
+    sql = f"SELECT count(*) FROM contracts WHERE time::DATE = '{day}' AND expiry = '{following}'"
+    assert contracts(tmp_path, sql, NIFTY)[0][0] > 0
+
+
 def test_download_resumes_and_refreshes_the_unfinished_month(dhan, tmp_path):
     history = open_history(dhan, tmp_path)
     history.probe()
@@ -106,7 +136,9 @@ def test_busy_server_is_retried(dhan):
         (502, b"<html>bad gateway</html>"),
     ]
     api = DhanApi("client", TOKEN, 100_000, dhan.url, retry_seconds=0.001)
-    assert api.options("CALL", 0, 1, date(2026, 2, 2), date(2026, 2, 6)).num_rows == 5 * 15
+    assert (
+        api.options(BANKNIFTY, "CALL", 0, 1, date(2026, 2, 2), date(2026, 2, 6)).num_rows == 5 * 15
+    )
     assert len(dhan.calls) == 3
 
 
@@ -151,7 +183,7 @@ def test_uneven_answer_is_rejected(dhan):
     dhan.failures = [(200, broken)]
     api = DhanApi("client", TOKEN, 100_000, dhan.url)
     with pytest.raises(DhanError, match="1 values of open for 2 times"):
-        api.options("CALL", 0, 1, date(2026, 2, 2), date(2026, 2, 6))
+        api.options(BANKNIFTY, "CALL", 0, 1, date(2026, 2, 2), date(2026, 2, 6))
 
 
 def test_download_needs_the_probe_first(dhan, tmp_path):

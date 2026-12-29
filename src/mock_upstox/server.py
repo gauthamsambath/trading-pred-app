@@ -20,12 +20,13 @@ import websockets
 
 from collector import market
 from collector.config import MOCK_TOKEN
+from collector.indexes import INDEXES, VIX_KEY, Index
 from collector.upstox.proto import MarketDataFeedV3_pb2 as pb
 
-from .contracts import BANK_NIFTY, VIX, file_rows
+from .contracts import file_rows
 from .feed import MODES, feed_message, status_message
 from .hours import OpenNow, RealHours
-from .simulator import MOODS, START_PRICE, Simulator
+from .simulator import MOODS, Simulator
 
 log = logging.getLogger("mock-upstox")
 
@@ -65,7 +66,7 @@ class MockUpstox:
         hours: OpenNow | RealHours,
         *,
         port: int = 0,
-        price: float = START_PRICE,
+        prices: dict[str, float] | None = None,
         seed: int | None = None,
         step_seconds: float = STEP_SECONDS,
         clock: Callable[[], datetime] = market.now,
@@ -74,7 +75,7 @@ class MockUpstox:
         self._clock = clock
         # A practice market can be open late, so its options expire at the end of the day.
         expiry_time = time(23, 59, 59) if isinstance(hours, OpenNow) else time(15, 40)
-        self.simulator = Simulator(clock(), price, seed, expiry_time)
+        self.simulator = Simulator(clock(), prices, seed, expiry_time)
         self.clients: set[Client] = set()
         self._codes: set[str] = set()
         self._statuses = self._current_statuses()
@@ -374,8 +375,8 @@ class MockUpstox:
     # Practice controls
 
     def summary(self) -> dict:
-        def option(side: str) -> dict:
-            quote = self.simulator.in_the_money(side)
+        def option(index: Index, side: str) -> dict:
+            quote = self.simulator.in_the_money(index, side)
             return {
                 "symbol": quote.contract.symbol,
                 "price": quote.price,
@@ -383,16 +384,22 @@ class MockUpstox:
                 "ask": quote.asks[0][0] if quote.asks else None,
             }
 
-        index = self.simulator.quotes[BANK_NIFTY]
+        def prices(index: Index) -> dict:
+            quote = self.simulator.quotes[index.key]
+            return {
+                "name": index.name,
+                "price": quote.price,
+                "previous_close": quote.previous_close,
+                "call": option(index, "CE"),
+                "put": option(index, "PE"),
+            }
+
         return {
             "open": self._statuses["NSE_FO"] == pb.NORMAL_OPEN,
             "mood": self.simulator.mood,
             "moods": list(MOODS),
-            "index": index.price,
-            "previous_close": index.previous_close,
-            "vix": self.simulator.quotes[VIX].price,
-            "call": option("CE"),
-            "put": option("PE"),
+            "vix": self.simulator.quotes[VIX_KEY].price,
+            "indexes": {name: prices(index) for name, index in INDEXES.items()},
             "connections": len(self.clients),
         }
 

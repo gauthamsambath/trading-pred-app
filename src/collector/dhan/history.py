@@ -1,4 +1,4 @@
-"""Download Bank Nifty option history and rebuild it into fixed contracts.
+"""Download the option history of an index and rebuild it into fixed contracts.
 
 Dhan lists old options by distance from the money ("ATM+2"), and that strike changes as the
 index moves. The download keeps Dhan's layout. `build` then regroups it by real strike and
@@ -20,13 +20,13 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ..config import CollectorError, HistoryConfig
-from ..market import at, expiry_for, monthly_expiries
+from ..indexes import Index
+from ..market import at, expiries, expiry_for
 from ..storage import write_parquet
-from .api import BANKNIFTY, INDIA_VIX, DhanAccessError, DhanApi, DhanError
+from .api import INDIA_VIX, DhanAccessError, DhanApi, DhanError
 
 log = logging.getLogger("collector")
 
-INDEXES = {"BANKNIFTY": BANKNIFTY, "INDIAVIX": INDIA_VIX}
 LONG_CALL_DAYS = 28  # Dhan's sources disagree: up to 30 days a call, or only one.
 SIDES = ("CALL", "PUT")
 MAX_FAILURES_IN_A_ROW = 25
@@ -47,7 +47,7 @@ class Job:
 
     def path(self, root: Path) -> Path:
         strike = f"ATM{self.offset:+d}" if self.offset else "ATM"
-        folder = root / "options" / f"expiry{self.code}" / self.side / strike
+        folder = root / f"expiry{self.code}" / self.side / strike
         return folder / f"{self.start:%Y-%m}.parquet"
 
     def __str__(self) -> str:
@@ -74,22 +74,28 @@ def days_in(table: pa.Table) -> set[date]:
 
 
 class History:
-    def __init__(self, api: DhanApi | None, root: Path, config: HistoryConfig, today: date):
-        self._api, self._root, self._config = api, root, config
+    def __init__(
+        self, api: DhanApi | None, root: Path, index: Index, config: HistoryConfig, today: date
+    ):
+        self._api, self._root, self._index, self._config = api, root, index, config
+        self._options = root / "options" / index.id
+        self._contracts = root / "contracts" / index.id
         self._last = today - timedelta(days=1)
         self._first = today - timedelta(days=round(365.25 * config.years) - 2)
-        self._probe_file = root / "probe.json"
+        self._probe_file = root / f"probe-{index.id}.json"
 
     # Step 1: a handful of calls that show what the plan really delivers.
 
     def probe(self) -> str:
         end, start = self._last, self._last - timedelta(days=LONG_CALL_DAYS - 1)
-        index = self._api.index(BANKNIFTY, start, end)
+        index = self._api.index(self._index.dhan_id, start, end)
         if not index.num_rows:
-            raise DhanError("Dhan sent no Bank Nifty index prices for the last four weeks.")
+            raise DhanError(
+                f"Dhan sent no {self._index.name} index prices for the last four weeks."
+            )
         expected = days_in(index)
         try:
-            table = self._api.options("CALL", 0, 1, start, end)
+            table = self._options_of("CALL", 0, 1, start, end)
         except DhanAccessError:
             raise
         except DhanError:
@@ -99,17 +105,18 @@ class History:
         if len(days_in(table)) < len(expected) / 2:
             chunk = 1
             for day in sorted(expected, reverse=True)[:5]:
-                table = self._api.options("CALL", 0, 1, day, day)
+                table = self._options_of("CALL", 0, 1, day, day)
                 if table.num_rows:
                     break
             else:
                 raise DhanError(
-                    "Dhan sent index prices but no Bank Nifty option prices, so the download "
-                    "would be empty. Do not pay for another month before Dhan explains this."
+                    f"Dhan sent index prices but no {self._index.name} option prices, so the "
+                    "download would be empty. Do not pay for another month before Dhan "
+                    "explains this."
                 )
         self._check_values(table)
-        wide = self._api.options("PUT", self._config.near_expiry_strikes, 1, *self._recent(table))
-        following = self._api.options("CALL", 0, 2, *self._recent(table))
+        wide = self._options_of("PUT", self._config.near_expiry_strikes, 1, *self._recent(table))
+        following = self._options_of("CALL", 0, 2, *self._recent(table))
         oldest = self._oldest_available(chunk)
         self._probe_file.parent.mkdir(parents=True, exist_ok=True)
         self._probe_file.write_text(
@@ -121,11 +128,11 @@ class History:
         yes = {True: "yes", False: "NO"}
         return "\n".join(
             [
-                "Dhan test download worked.",
-                f"  Oldest Bank Nifty option prices found: about {oldest:%B %Y}",
+                f"Dhan test download worked for {self._index.name}.",
+                f"  Oldest option prices found: about {oldest:%B %Y}",
                 f"  Days Dhan sends per request: {chunk}",
                 f"  Far strikes available: {yes[wide.num_rows > 0]}",
-                f"  Next month's expiry available: {yes[following.num_rows > 0]}",
+                f"  Following expiry available: {yes[following.num_rows > 0]}",
                 f"  Full download: about {calls:,} requests, at least {minutes:.0f} minutes",
             ]
         )
@@ -135,8 +142,10 @@ class History:
         day = max(days_in(table))
         return day, day
 
-    @staticmethod
-    def _check_values(table: pa.Table) -> None:
+    def _options_of(self, side: str, offset: int, code: int, start: date, end: date) -> pa.Table:
+        return self._api.options(self._index, side, offset, code, start, end)
+
+    def _check_values(self, table: pa.Table) -> None:
         for row in table.slice(0, 2000).to_pylist():
             moment = row["time"]
             day = moment.date()
@@ -146,7 +155,7 @@ class History:
             if row["strike"] and row["spot"] and abs(row["strike"] / row["spot"] - 1) > 0.02:
                 raise DhanError(
                     f"Dhan's at-the-money strike {row['strike']:.0f} is far from the index "
-                    f"at {row['spot']:.0f}, so this may not be Bank Nifty."
+                    f"at {row['spot']:.0f}, so this may not be {self._index.name}."
                 )
 
     def _oldest_available(self, chunk: int) -> date:
@@ -158,7 +167,7 @@ class History:
             if chunk == 1:
                 spans = list(chunks(*spans[0], 1))
             try:
-                return any(self._api.options("CALL", 0, 1, a, b).num_rows for a, b in spans)
+                return any(self._options_of("CALL", 0, 1, a, b).num_rows for a, b in spans)
             except DhanAccessError:
                 raise
             except DhanError:
@@ -225,7 +234,7 @@ class History:
         return "The download is complete."
 
     def _is_done(self, job: Job) -> bool:
-        path = job.path(self._root)
+        path = job.path(self._options)
         if not path.exists():
             return False
         # A month saved while it was still running must be fetched again once more days exist.
@@ -234,14 +243,14 @@ class History:
 
     def _download_job(self, job: Job, chunk: int) -> None:
         tables = [
-            self._api.options(job.side, job.offset, job.code, start, end)
+            self._options_of(job.side, job.offset, job.code, start, end)
             for start, end in chunks(job.start, job.end, chunk)
             if chunk > 1 or start.weekday() < 5 or start in self._weekend_sessions
         ]
-        self._save(tables, job.path(self._root), job.end)
+        self._save(tables, job.path(self._options), job.end)
 
     def _download_index(self) -> None:
-        for name, security_id in INDEXES.items():
+        for name, security_id in ((self._index.id, self._index.dhan_id), ("INDIAVIX", INDIA_VIX)):
             for start, end in month_spans(self._first, self._last):
                 path = self._root / "index" / name / f"{start:%Y-%m}.parquet"
                 if path.exists():
@@ -259,7 +268,7 @@ class History:
     # Step 3: regroup into real contracts, then check the result.
 
     def trading_days(self) -> list[date]:
-        pattern = self._root / "index" / "BANKNIFTY" / "*.parquet"
+        pattern = self._root / "index" / self._index.id / "*.parquet"
         with duckdb.connect() as db:
             db.execute("SET TimeZone = 'Asia/Kolkata'")
             query = "SELECT DISTINCT time::DATE FROM read_parquet(?) ORDER BY 1"
@@ -270,11 +279,11 @@ class History:
 
     def build(self) -> str:
         days = self.trading_days()
-        expiries = monthly_expiries(days)
-        out = self._root / "contracts"
+        dates = expiries(self._index, days)
+        out = self._contracts
         out.mkdir(parents=True, exist_ok=True)
         calendar_rows = [
-            {"day": day, "code": code, "expiry": expiry_for(day, code, expiries)}
+            {"day": day, "code": code, "expiry": expiry_for(day, code, dates)}
             for day in days
             for code in (1, 2)
         ]
@@ -292,7 +301,7 @@ class History:
                 files = [
                     str(path)
                     for month in sorted(months)
-                    for path in self._root.glob(f"options/expiry*/*/*/{month}.parquet")
+                    for path in self._options.glob(f"expiry*/*/*/{month}.parquet")
                 ]
                 if not files:
                     continue
@@ -328,11 +337,14 @@ class History:
                     written += count
                 else:
                     temporary.unlink()
-        return f"Built {written:,} one-minute prices into fixed contracts.\n{self.check()}"
+        return (
+            f"{self._index.name}: built {written:,} one-minute prices into fixed contracts.\n"
+            f"{self.check()}"
+        )
 
     def check(self) -> str:
         """Look for missing days and expiry dates that do not fit the prices."""
-        files = str(self._root / "contracts" / "*.parquet")
+        files = str(self._contracts / "*.parquet")
         days = self.trading_days()
         with duckdb.connect() as db:
             db.execute("SET TimeZone = 'Asia/Kolkata'")

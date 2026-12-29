@@ -5,9 +5,9 @@ from datetime import datetime, timedelta
 
 import duckdb
 
+from .indexes import INDEXES
 from .market import Session, from_ms
 from .storage import LiveStore
-from .upstox.recorder import INDEX_KEY
 
 MAX_SILENCE = timedelta(seconds=10)
 
@@ -83,10 +83,11 @@ def check_day(store: LiveStore, session: Session, until: datetime | None = None)
             return [from_ms(ms) for (ms,) in db.execute(query).fetchall()]
 
         # The index follows the shares, so it is only expected while they trade freely.
-        streams = (
-            ("the Bank Nifty index", f"key = '{INDEX_KEY}'", cash_end),
-            ("option prices", "kind IN ('CE', 'PE')", end),
-        )
+        streams = []
+        for index in INDEXES.values():
+            options = f"kind IN ('CE', 'PE') AND starts_with(symbol, '{index.id} ')"
+            streams.append((f"the {index.name} index", f"key = '{index.key}'", cash_end))
+            streams.append((f"{index.name} options", options, end))
         for name, condition, stream_end in streams:
             for a, b in find_gaps(arrivals(condition), session.start, stream_end):
                 report.gaps.append((name, a, b))
