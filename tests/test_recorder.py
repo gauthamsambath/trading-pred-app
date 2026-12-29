@@ -9,11 +9,11 @@ from fakes import NIFTY_SPOT, SPOT, TOKEN, FakeUpstox, fake_session
 from collector import cli, market
 from collector.config import Config, RecorderConfig
 from collector.dayreport import check_day
-from collector.indexes import NIFTY
+from collector.indexes import BANKNIFTY, NIFTY
 from collector.storage import LiveStore
 from collector.upstox import recorder as recorder_module
 from collector.upstox.api import UpstoxApi, UpstoxAuthError
-from collector.upstox.recorder import INDEX_KEY, Recorder
+from collector.upstox.recorder import Recorder
 
 
 @pytest.fixture(autouse=True)
@@ -72,7 +72,9 @@ def test_records_every_tick_and_merges_the_day(tmp_path):
         "bid_quantity_2, gamma FROM ticks WHERE kind = 'CE'",
     )
     assert row == [(900.5, 45_000, 0.13, 0.52, 900, 905, 60, 0)]
-    index = query(store, f"SELECT DISTINCT price, volume, iv FROM ticks WHERE key = '{INDEX_KEY}'")
+    index = query(
+        store, f"SELECT DISTINCT price, volume, iv FROM ticks WHERE key = '{BANKNIFTY.key}'"
+    )
     assert index == [(SPOT, None, None)]
     nifty = query(
         store,

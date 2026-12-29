@@ -52,7 +52,7 @@ const View = (() => {
   /* The paper window reads the option to trade from the part of its address after the #. */
   function openPaper(side) {
     const strike = side && (state.position?.strike ?? state.sides[side].strike);
-    window.open(`/paper${side ? `#${side}-${strike}-${Date.now()}` : ""}`, "paper", "popup,width=1080,height=820");
+    window.open(`/paper#${state.index.id}${side ? `-${side}-${strike}` : ""}-${Date.now()}`, "paper", "popup,width=1080,height=820");
   }
   $("openPaper").onclick = () => openPaper();
 
@@ -66,6 +66,18 @@ const View = (() => {
     }
     apps.forEach((name, n) => $("apps").children[n].setAttribute("aria-pressed", name === state.following));
   }
+
+  function drawIndexes() {
+    const box = $("index"), choices = state.indexes, i = state.index;
+    if (!box.options.length) box.append(...choices.map((c) => make("option", { value: c.id, textContent: c.name })));
+    if (document.activeElement !== box || state.position) box.value = i.id;
+    box.disabled = Boolean(state.position);
+    box.title = state.position ? "Sell the option you hold before changing the index." : "";
+    put($("chartName"), i.name);
+    const title = `${i.name} signals`;
+    if (document.title !== title) { document.title = title; close(); }
+  }
+  $("index").onchange = () => { close(); send({ type: "index", value: $("index").value }); $("index").blur(); };
 
   function field(id, label, input) {
     return make("div", {}, make("label", { htmlFor: id, textContent: label }), Object.assign(input, { id }));
@@ -203,7 +215,7 @@ const View = (() => {
     const cell = (value, className = "") => make("td", { textContent: value, className });
     const head = make("tr", {}, ...["Time", "Option", "Bought, sold", "Result"].map((t) => make("th", { textContent: t })));
     $("trades").replaceChildren(make("table", {}, make("tbody", {}, head, ...state.trades.map((t) => make("tr", {},
-      cell(`${t.from}–${t.to}`), cell(`${t.side === "call" ? "Call" : "Put"} ${number(t.strike)} × ${t.lots}`), cell(`${price(t.entry)}, ${price(t.exit)}`), cell(rupees(t.rupees), tone(t.rupees)))))));
+      cell(`${t.from}–${t.to}`), cell(`${t.name} ${t.side === "call" ? "Call" : "Put"} ${number(t.strike)} × ${t.lots}`), cell(`${price(t.entry)}, ${price(t.exit)}`), cell(rupees(t.rupees), tone(t.rupees)))))));
   }
 
   let pointer = null;
@@ -216,7 +228,7 @@ const View = (() => {
     const low = Math.min(...known), high = Math.max(...known), pad = Math.max((high - low) * 0.08, 5);
     const x = (n) => left + (n / 375) * (width - left - right);
     const y = (v) => top + ((high + pad - v) / (high - low + 2 * pad)) * (height - top - bottom);
-    const size = [50, 100, 200, 500, 1000].find((n) => (high - low + 2 * pad) / n <= 4) || 2000;
+    const size = [10, 20, 50, 100, 200, 500, 1000].find((n) => (high - low + 2 * pad) / n <= 4) || 2000;
     let out = "";
     for (let v = Math.ceil((low - pad) / size) * size; v < high + pad; v += size) out += `<line class="grid" x1="${left}" x2="${width - right}" y1="${y(v)}" y2="${y(v)}"/><text x="${width - right + 8}" y="${y(v) + 4}">${number(v)}</text>`;
     const start = state.index.start;
@@ -260,6 +272,7 @@ const View = (() => {
     $("source").classList.toggle("real", state.source.real);
     $("notice").hidden = !state.notice;
     put($("notice"), state.notice || "");
+    drawIndexes();
     drawApps();
     $("capitalForm").hidden = paper();
     drawDay();

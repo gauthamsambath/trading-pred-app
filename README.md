@@ -32,7 +32,7 @@ Nifty 50 and Bank Nifty are recorded together. What is recorded for each:
 
 Each option update has the price, five levels of buyers and sellers, volume, open interest, implied volatility and Greeks. If the index moves, new strikes are added and the old ones continue. On a Nifty 50 expiry day, both expiries get 20 strikes, because the app will trade the following week's contract that day.
 
-What differs between the two indexes is in `src\collector\indexes.py`: keys, strike steps, expiry rules, shares, and proposed stops and targets. The training engine and the signal screen still use Bank Nifty only.
+What differs between the two indexes is in `src\collector\indexes.py`: keys, strike steps, expiry rules, shares, and proposed stops and targets.
 
 ## Practice without an Upstox account
 
@@ -120,11 +120,12 @@ Your capital and lots are in `config.toml` under `[engine]`. The target, stop an
 
 Double-click `scripts\practice-app.bat` to try it on simulated prices at any hour. `scripts\open-app.bat` opens it on live Upstox prices during market hours. Closing the black window stops the app. Your trades and capital for the day are saved and come back when you open it again.
 
+- **Index:** choose Nifty 50 or Bank Nifty at the top left. The app opens on Nifty 50. Both are followed all the time, so changing is instant. While you hold an option the screen stays on its index. The daily loss limit counts trades in both together.
 - **Bars and line:** a bar is the confidence that the trade reaches its target before its stop. The line is the confidence needed right now, and it rises as the day's losses grow. BUY shows after two finished minutes in a row above the line.
+- **Strike:** each side shows the strike the backtest would buy: the first in-the-money one, or a cheaper one if that costs more than `max_premium`.
 - **Paper or Zerodha:** you trade somewhere else, and the screen follows. The switch at the top picks whose trades it shows. Each has its own capital, trades and daily limits, so paper losses never count against real money. The screen starts on Paper, unless you still have a Zerodha trade open from earlier that day.
 - **Paper:** trades you make in the paper trading window show here by themselves.
 - **Zerodha:** trade in the Zerodha app, then press **I bought this call** or **I bought this put** and save the price you paid. Reading these trades from Zerodha automatically comes later.
-- **Strike:** each side shows the strike the backtest would buy: the first in-the-money one, or a cheaper one if that costs more than `max_premium`.
 - **Your money:** a side stays off when one lot costs more than your capital for the day, less any losses so far.
 - **Keep the laptop plugged in with the lid open.** The app keeps the screen on, but Windows can still sleep on battery or with the lid closed, and prices stop while it sleeps.
 - **Holding:** the screen shows HOLD until the stop, the target or 3:10 pm. With simulated prices it also says SELL when the trend turns against you for a minute.

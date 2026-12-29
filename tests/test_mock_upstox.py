@@ -17,7 +17,7 @@ from collector.upstox import api as api_module
 from collector.upstox import recorder as recorder_module
 from collector.upstox.instruments import Universe
 from collector.upstox.proto import MarketDataFeedV3_pb2 as pb
-from collector.upstox.recorder import INDEX_KEY, subscribe_message
+from collector.upstox.recorder import subscribe_message
 from engine import pricing
 from engine.sources import RealSource
 from mock_upstox.contracts import SHARES, contracts_for, file_rows
@@ -26,6 +26,7 @@ from mock_upstox.server import MockUpstox
 from mock_upstox.simulator import START_PRICES, Simulator, value_option
 
 MORNING = market.at(date(2026, 12, 21), 9, 15)
+INDEX_KEY = BANKNIFTY.key
 BANK_NIFTY, START_PRICE = BANKNIFTY.key, START_PRICES["BANKNIFTY"]
 HEADERS = {"Authorization": f"Bearer {MOCK_TOKEN}"}
 

@@ -13,7 +13,6 @@ from google.protobuf.message import DecodeError
 
 from .. import market
 from ..config import Config
-from ..indexes import BANKNIFTY
 from ..storage import DEPTH, LiveStore
 from .api import UpstoxApi, UpstoxAuthError
 from .instruments import Instrument, Universe
@@ -21,7 +20,6 @@ from .proto import MarketDataFeedV3_pb2 as pb
 
 log = logging.getLogger("collector")
 
-INDEX_KEY = BANKNIFTY.key  # for the signal screen, until it can switch index
 MAX_BACKOFF = 30
 KEYS_PER_REQUEST = 100
 SAVE_AFTER_CLOSE = timedelta(minutes=1)

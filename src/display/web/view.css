@@ -35,6 +35,8 @@ input, select { width: 100%; padding: 0 10px; border: 1px solid var(--rule); bac
 
 header, .quote, .facts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
 header { justify-content: space-between; }
+.quote select { width: auto; font: 600 20px/1.2 var(--words); padding-right: 6px; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .quote b { font: 600 34px/1.1 var(--signs); }
 .facts { color: var(--soft); }
 .facts b { color: var(--ink); }
