@@ -11,9 +11,16 @@ from .indexes import Index
 
 IST = ZoneInfo("Asia/Kolkata")
 
-# From this day NSE trades derivatives until 15:40, and F&O shares stop continuous
-# trading at 15:15 for the closing auction.
-LATE_CLOSE_FROM = date(2026, 8, 3)
+# NSE's closing times on a normal day, newest first: the first day they applied, when derivatives
+# stop, and when F&O shares stop trading freely because their closing auction starts.
+# Checked on 29 December 2026 against the trades in Upstox's one-minute prices.
+CLOSING_TIMES = (
+    (date(2026, 12, 7), time(15, 45), time(15, 30)),
+    (date(2026, 8, 3), time(15, 40), time(15, 15)),
+    (date.min, time(15, 30), time(15, 30)),
+)
+# Index options stop earlier on the day they expire. Between August and December 2026 it was 15:40.
+EXPIRING_CLOSE = time(15, 30)
 # Weekly Nifty 50 options expired on Thursdays before this day, and on Tuesdays since.
 TUESDAY_EXPIRY_FROM = date(2025, 9, 1)
 
@@ -33,14 +40,17 @@ def at(day: date, hour: int, minute: int) -> datetime:
 
 
 def session_for(day: date, start: datetime | None = None, end: datetime | None = None) -> Session:
+    """Hours for `day`. `start` and `end` are what the broker says, if it was asked."""
     start = start or at(day, 9, 15)
-    end = end or at(day, 15, 30)
-    cash_end = end
-    if day >= LATE_CLOSE_FROM and at(day, 15, 30) <= end <= at(day, 15, 45):
-        # Upstox lists 15:45, five minutes after trading stops, and other calendars can still
-        # have the old 15:30, so apply the rule here.
-        end, cash_end = at(day, 15, 40), at(day, 15, 15)
-    return Session(day, start, end, cash_end)
+    _, usual_end, usual_cash_end = next(row for row in CLOSING_TIMES if row[0] <= day)
+    usual_end = datetime.combine(day, usual_end, IST)
+    if end is None:
+        end = usual_end
+    elif not at(day, 15, 30) <= end <= at(day, 16, 30):
+        return Session(day, start, end, end)  # a special session, such as Diwali evening
+    # A broker's calendar can lag behind a change, or be ahead of the table above. Recording a
+    # few minutes too long is harmless, and stopping early loses prices, so the later one wins.
+    return Session(day, start, max(end, usual_end), datetime.combine(day, usual_cash_end, IST))
 
 
 def now() -> datetime:

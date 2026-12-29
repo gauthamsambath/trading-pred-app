@@ -22,7 +22,7 @@ def parse(arguments: list[str] | None) -> argparse.Namespace:
     )
     hours = parser.add_mutually_exclusive_group()
     hours.add_argument(
-        "--real-hours", action="store_true", help="open 9:15 to 15:40 on weekdays only"
+        "--real-hours", action="store_true", help="open 9:15 to 15:45 on weekdays only"
     )
     hours.add_argument(
         "--close-after", type=float, metavar="MINUTES", help="close the market after this long"

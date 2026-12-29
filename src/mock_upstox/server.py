@@ -74,7 +74,7 @@ class MockUpstox:
         self._hours, self._port, self._step_seconds = hours, port, step_seconds
         self._clock = clock
         # A practice market can be open late, so its options expire at the end of the day.
-        expiry_time = time(23, 59, 59) if isinstance(hours, OpenNow) else time(15, 40)
+        expiry_time = time(23, 59, 59) if isinstance(hours, OpenNow) else market.EXPIRING_CLOSE
         self.simulator = Simulator(clock(), prices, seed, expiry_time)
         self.clients: set[Client] = set()
         self._codes: set[str] = set()

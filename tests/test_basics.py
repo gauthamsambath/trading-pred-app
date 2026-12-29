@@ -54,13 +54,22 @@ def test_index_definitions():
         assert index.max_premium * index.lot_size <= 20_000
 
 
-@pytest.mark.parametrize("minute", [30, 40, 45])  # Upstox listed 15:45 on 29 December 2026
-def test_late_close_applies_from_august_2026(minute):
-    before = market.session_for(date(2026, 7, 31))
-    after = market.session_for(date(2026, 8, 3), end=market.at(date(2026, 8, 3), 15, minute))
-    assert (before.end.hour, before.end.minute) == (15, 30)
-    assert (after.end.hour, after.end.minute) == (15, 40)
-    assert (after.cash_end.hour, after.cash_end.minute) == (15, 15)
+@pytest.mark.parametrize(
+    ("day", "broker_says", "options_end", "shares_end"),
+    [
+        (date(2026, 7, 31), None, "15:30", "15:30"),
+        (date(2026, 8, 3), None, "15:40", "15:15"),
+        (date(2026, 12, 4), "15:40", "15:40", "15:15"),
+        (date(2026, 12, 7), None, "15:45", "15:30"),
+        (date(2026, 12, 30), "15:45", "15:45", "15:30"),  # what Upstox really sends
+        (date(2026, 12, 30), "15:30", "15:45", "15:30"),  # a calendar that is out of date
+        (date(2027, 6, 1), "15:55", "15:55", "15:30"),  # a later change we do not know yet
+    ],
+)
+def test_closing_times(day, broker_says, options_end, shares_end):
+    end = market.at(day, *map(int, broker_says.split(":"))) if broker_says else None
+    session = market.session_for(day, end=end)
+    assert (f"{session.end:%H:%M}", f"{session.cash_end:%H:%M}") == (options_end, shares_end)
 
 
 def test_special_session_keeps_its_own_hours():
