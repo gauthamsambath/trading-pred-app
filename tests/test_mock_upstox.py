@@ -193,7 +193,7 @@ def test_opening_hours():
 
     assert RealHours().session(evening.date()) is None
     weekday = RealHours().session(date(2026, 12, 28))
-    assert f"{weekday.end:%H:%M} {weekday.cash_end:%H:%M}" == "15:40 15:15"
+    assert f"{weekday.end:%H:%M} {weekday.cash_end:%H:%M}" == "15:45 15:30"
 
 
 # Server
@@ -302,7 +302,7 @@ def test_candles_group_minutes_and_come_newest_first():
 
 
 def test_market_closes_and_shares_stop_first():
-    clock = [market.at(date(2026, 12, 21), 15, 14)]
+    clock = [market.at(date(2026, 12, 21), 15, 29)]
     server = MockUpstox(RealHours(), seed=1, clock=lambda: clock[0])
     call = server.simulator.in_the_money(BANKNIFTY, "CE")
     index = server.simulator.quotes[BANK_NIFTY]
@@ -314,9 +314,9 @@ def test_market_closes_and_shares_stop_first():
             server._tick()
         return index.price != before[0], call.bids != before[1]
 
-    assert prices_after(15, 14) == (True, True)
-    assert prices_after(15, 20) == (False, True)
-    assert prices_after(15, 41) == (False, False)
+    assert prices_after(15, 29) == (True, True)
+    assert prices_after(15, 44) == (False, True)
+    assert prices_after(15, 46) == (False, False)
 
 
 # The switch, and the recorder working against the server

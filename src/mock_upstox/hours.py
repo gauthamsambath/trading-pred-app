@@ -26,7 +26,7 @@ class OpenNow:
 
 
 class RealHours:
-    """9:15 to 15:40 on weekdays, with the shares stopping at 15:15. Holidays are not known."""
+    """NSE's hours on weekdays, with the shares stopping first. Holidays are not known."""
 
     def session(self, day: date) -> market.Session | None:
         return market.session_for(day) if day.weekday() < 5 else None
