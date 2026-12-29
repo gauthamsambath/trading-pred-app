@@ -1,8 +1,9 @@
 """Decides what the screen says: wait, buy, hold or sell. Places no orders.
 
 You trade in another app, and the screen follows those trades. The switch picks which app:
-paper trades arrive by themselves from the paper trading window, and Zerodha trades are typed
-in. Each has its own trades, capital and daily limits, so paper never affects real money.
+paper trades arrive by themselves from the paper trading window, and Zerodha trades from its
+official API, or typed in while that is not set up. Each has its own trades, capital and daily
+limits, so paper never affects real money.
 
 Every index is followed all the time, and one is on screen. The daily limits count the trades of
 all of them together, so changing the index never resets a loss.
@@ -23,6 +24,7 @@ from engine.pricing import CALL, PUT
 from engine.risk import CAUTION_AT, STOP_AT, DayRisk, Permission
 from paper.account import charges
 from paper.fills import BUY, Fill, TradeSource
+from zerodha.reader import Reader
 
 from . import practice
 from .board import Board
@@ -69,6 +71,7 @@ class Book:
     position: Position | None = None
     trades: list[dict] = field(default_factory=list)
     seen: int = 0  # fills already taken from the trading app
+    others: list[Position] = field(default_factory=list)  # held too, but not on screen
 
 
 @dataclass
@@ -101,6 +104,7 @@ class Desk:
         paper: TradeSource | None = None,
         untested: bool = True,
         record: Callable[[dict], None] = lambda row: None,
+        zerodha: Reader | None = None,
     ):
         """The first board is on screen at the start. `untested` lets the trend rule
         give signals for paper trades on live prices.
@@ -109,6 +113,7 @@ class Desk:
         self._chosen = boards[0].index.id
         self.mock = mock
         self._file, self._paper, self._untested, self._record = file, paper, untested, record
+        self._zerodha = zerodha
         self.books = {name: self._load(name) for name in (PAPER, ZERODHA)}
         self.following = PAPER if paper and not self.books[ZERODHA].position else ZERODHA
 
@@ -124,6 +129,11 @@ class Desk:
     def index(self) -> str:
         """What is on screen. While you hold an option it is always that option's index."""
         return self.position.index if self.position else self._chosen
+
+    @property
+    def _automatic(self) -> bool:
+        """Nothing is typed in for the app being followed."""
+        return self.following == PAPER or bool(self._zerodha and self._zerodha.linked)
 
     def _clear_signals(self) -> None:
         for live in self.live.values():
@@ -217,8 +227,15 @@ class Desk:
         self.follow()
         finished = {name: self._judge(live, now) for name, live in self.live.items()}
         for name, book in self.books.items():
-            if book.position:
-                self._watch(name, book.position, now)
+            for held in (book.position, *book.others):
+                if held:
+                    self._watch(name, held, now)
+            urgent = next((held for held in book.others if held.sell), None)
+            if urgent and not book.position.sell:
+                # The option that should be sold is the one to have on screen.
+                book.others[book.others.index(urgent)] = book.position
+                book.position = urgent
+                self._save(name)
         for name, live in self.live.items():
             self._note(live, now, finished[name])
 
@@ -289,49 +306,78 @@ class Desk:
     # Trades
 
     def follow(self) -> None:
-        """Take over what was bought and sold in the paper trading window."""
-        if not self._paper:
-            return
-        book, fills = self.books[PAPER], self._paper.fills
-        if len(fills) < book.seen:  # the paper account's file for today was removed
-            book.position, book.trades, book.seen = None, [], 0
-        changed = len(fills) > book.seen or book.capital != self._paper.opening
-        book.capital = self._paper.opening
-        for fill in fills[book.seen :]:
-            self._apply(book, fill)
-        book.seen = len(fills)
-        if changed:
-            self._save(PAPER)
+        """Take over what was bought and sold in the trading apps."""
+        if self._paper:
+            book = self.books[PAPER]
+            if book.capital != self._paper.opening:
+                book.capital = self._paper.opening
+                self._save(PAPER)
+            self._catch_up(PAPER, self._paper.fills)
+        if self._zerodha and self._zerodha.linked:
+            book = self.books[ZERODHA]
+            if not book.seen and (book.position or book.trades):
+                # Typed in before signing in. Zerodha's own record replaces it.
+                book.position, book.trades = None, []
+                self._save(ZERODHA)
+            self._catch_up(ZERODHA, self._zerodha.fills)
 
-    def _apply(self, book: Book, fill: Fill) -> None:
-        """The paper account holds one option at a time, so a sale always fits the position."""
-        side, held, live = fill.contract.side, book.position, self.live[fill.contract.index]
+    def _catch_up(self, name: str, fills: list[Fill]) -> None:
+        book = self.books[name]
+        if len(fills) < book.seen:  # the trading app's file for today was removed
+            book.position, book.others, book.trades, book.seen = None, [], [], 0
+        if len(fills) == book.seen:
+            return
+        for fill in fills[book.seen :]:
+            self._apply(name, fill)
+        book.seen = len(fills)
+        self._save(name)
+
+    def _apply(self, name: str, fill: Fill) -> None:
+        """Both apps report a sale only for something they reported as bought."""
+        book, contract = self.books[name], fill.contract
+        side, live = contract.side, self.live[contract.index]
         bar = live.board.bar(from_ms(fill.time_ms))
         signal = {"signal": live.shown[side], "confidence": self._score(live, side, bar)}
-        self._record({"type": "fill", "app": PAPER, **asdict(fill), **signal})
+        self._record({"type": "fill", "app": name, **asdict(fill), **signal})
+        wanted = (contract.index, side, contract.strike)
+        positions = [held for held in (book.position, *book.others) if held]
+        place = next(
+            (n for n, p in enumerate(positions) if (p.index, p.side, p.strike) == wanted), None
+        )
         if fill.action != BUY:
-            self._sold(PAPER, fill.price, fill.lots, fill.time_ms, fill.charges)
-        elif held:
+            left = self._sold(
+                name, positions[place], fill.price, fill.lots, fill.time_ms, fill.charges
+            )
+            positions[place : place + 1] = [left] if left else []
+        elif place is not None:
+            held = positions[place]
             lots = held.lots + fill.lots
             entry = (held.entry * held.lots + fill.price * fill.lots) / lots
             fees = held.fees + fill.charges
-            book.position = replace(
+            positions[place] = replace(
                 held, lots=lots, entry=entry, fees=fees, sell=None, bad_since_ms=None
             )
         else:
-            book.position = Position(
-                side, fill.contract.strike, fill.lots, fill.price, fill.time_ms, bar,
-                index=fill.contract.index, fees=fill.charges,
+            held = Position(
+                side, contract.strike, fill.lots, fill.price, fill.time_ms, bar,
+                index=contract.index, fees=fill.charges,
             )  # fmt: skip
-            if self.following == PAPER:
-                self._chosen = fill.contract.index  # stay there after it is sold
+            positions.append(held)
+            if self.following == name and len(positions) == 1:
+                self._chosen = contract.index  # stay there after it is sold
                 self._clear_signals()
+        book.position, book.others = (positions[0], positions[1:]) if positions else (None, [])
 
     def _sold(
-        self, name: str, price: float, lots: int, sold_ms: int, fee: float | None = None
-    ) -> None:
-        book = self.books[name]
-        held = book.position
+        self,
+        name: str,
+        held: Position,
+        price: float,
+        lots: int,
+        sold_ms: int,
+        fee: float | None = None,
+    ) -> Position | None:
+        """Record the trade, and return what is still held."""
         part = replace(held, lots=lots)
         if held.fees is not None:
             part.fees = held.fees * lots / held.lots
@@ -348,11 +394,11 @@ class Desk:
             "rupees": self._rupees(part, price, fee),
             "why": held.sell,
         }
-        book.trades.append(trade)
+        self.books[name].trades.append(trade)
         self._record({"type": "trade", "app": name, **trade})
         left = held.lots - lots
         fees = held.fees - part.fees if held.fees is not None else None
-        book.position = replace(held, lots=left, fees=fees) if left else None
+        return replace(held, lots=left, fees=fees) if left else None
 
     def act(self, action: dict, now: datetime) -> None:
         kind = action.get("type")
@@ -377,6 +423,8 @@ class Desk:
         held, now_ms, bar = book.position, int(now.timestamp() * 1000), board.bar(now)
         if kind == "capital":
             book.capital = self._positive(action.get("value"))
+        elif self._automatic:
+            raise CollectorError("Trades come from Zerodha by themselves now.")
         elif kind == "buy" and not held:
             side, strike, lots = action.get("side"), action.get("strike"), action.get("lots")
             if side not in SIDES or strike not in board.strikes:
@@ -394,9 +442,12 @@ class Desk:
         elif kind == "cancel" and held:
             book.position = None
         elif kind == "sell" and held:
-            self._sold(ZERODHA, self._positive(action.get("price")), held.lots, now_ms)
+            price = self._positive(action.get("price"))
+            book.position = self._sold(ZERODHA, held, price, held.lots, now_ms)
         else:
             raise CollectorError("That button no longer applies. The screen has been refreshed.")
+        if book.others and not book.position:
+            book.position = book.others.pop(0)
         self._save(ZERODHA)
 
     @staticmethod
@@ -477,6 +528,7 @@ class Desk:
             return Book(next(iter(self.live.values())).board.settings.capital)
         saved = json.loads(file.read_text(encoding="utf-8"))
         saved["position"] = Position(**saved["position"]) if saved["position"] else None
+        saved["others"] = [Position(**row) for row in saved.get("others", [])]
         return Book(**saved)
 
     # What the screen shows
@@ -485,6 +537,7 @@ class Desk:
         live = self.live[self.index]
         board, allowed, risk = live.board, self.permission(live), self.risk(live)
         line = allowed.line if allowed else None
+        book = self._book
         change = share = None
         if board.spot and board.previous_close:
             change = board.spot - board.previous_close
@@ -508,6 +561,9 @@ class Desk:
             },
             "following": self.following,
             "apps": [name for name in self.books if name == ZERODHA or self._paper],
+            "automatic": self._automatic,
+            "zerodha": self._zerodha_text(),
+            "others": [f"{self._name(p.index)} {p.side} {p.strike:,.0f}" for p in book.others],
             "notice": notice,
             "time": f"{now:%I:%M:%S %p}".lstrip("0").lower(),
             "indexes": [
@@ -542,6 +598,25 @@ class Desk:
                 for t in reversed(self.trades)
             ],
         }
+
+    def _zerodha_text(self) -> dict | None:
+        """The line under the header while the screen follows Zerodha."""
+        reader = self._zerodha
+        if self.following != ZERODHA or not reader:
+            return None
+        if not reader.signed_in:
+            text = "Sign in to Zerodha to show your trades here. This is needed once a day."
+        elif reader.trouble or not reader.linked:
+            text = reader.trouble or "Reading today’s trades from Zerodha."
+        else:
+            text = "Showing your trades from Zerodha."
+            if reader.left_out:
+                many = reader.left_out > 1
+                text += (
+                    f" {reader.left_out} other {'orders are' if many else 'order is'} not shown,"
+                    " such as shares, other expiries or options you sold first."
+                )
+        return {"sign_in": not reader.signed_in, "text": text}
 
     def _name(self, index: str) -> str:
         return self.live[index].board.index.name

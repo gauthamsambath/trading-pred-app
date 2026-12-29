@@ -17,7 +17,9 @@ from collector.config import CollectorError, Config
 from collector.upstox.api import open_upstox
 from engine import settings as engine_settings
 from paper.account import Account
+from paper.fills import Contract
 from paper.window import Window, depth_on
+from zerodha.reader import Reader
 
 from .board import Board
 from .desk import Desk
@@ -36,6 +38,14 @@ def open_window(url: str) -> None:
         if subprocess.run(command, capture_output=True).returncode == 0:
             return
     webbrowser.open(url)
+
+
+def known(boards: list[Board], index: str, side: str, strike: float, expiry: str):
+    """The contract, if one of the boards has live prices for it."""
+    for board in boards:
+        if (board.index.id, str(board.expiry)) == (index, expiry) and strike in board.strikes:
+            return Contract(index, side, strike, expiry, board.lot_size)
+    return None
 
 
 async def show(config: Config, window: bool) -> None:
@@ -58,6 +68,12 @@ async def show(config: Config, window: bool) -> None:
         config.live_dir / "paper", today, settings.capital, lambda c: depth_on(boards, c)
     )
     paper = Window(boards, account, config.mock)
+    zerodha = None
+    if config.zerodha_key and config.zerodha_secret and not config.mock:
+        zerodha = Reader(
+            config.home, config.live_dir / "zerodha", today, config.zerodha_key,
+            config.zerodha_secret, lambda *option: known(boards, *option),
+        )  # fmt: skip
     desk = Desk(
         boards,
         config.mock,
@@ -65,10 +81,13 @@ async def show(config: Config, window: bool) -> None:
         account,
         untested_signals(config.home),
         Recorder(config.live_dir / "signals" / f"{today}.jsonl"),
+        zerodha,
     )
-    screen = Screen(desk, paper)
+    screen = Screen(desk, paper, zerodha=zerodha)
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universes, boards).run())
+        if zerodha:
+            tasks.create_task(zerodha.run())
         tasks.create_task(screen.run(open_window if window else lambda url: None))
 
 

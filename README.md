@@ -73,6 +73,7 @@ Everything is in the `data` folder, as Parquet files that DuckDB and pandas can 
 | `data\live\contracts` | That day's contracts of both indexes, with lot size and expiry |
 | `data\live\events` | Connections, drops and reconnections |
 | `data\live\signals` | Every minute, signal and trade from the signal screen |
+| `data\live\zerodha` | Your Zerodha option trades, one file per day |
 | `data\live\paper` | The paper trading account, one file per day |
 | `data\mock\live` | Practice recordings with invented prices, in the same layout |
 | `data\history\options` | Dhan's data as downloaded, by distance from the money, with a folder for each index |
@@ -125,7 +126,7 @@ Double-click `scripts\practice-app.bat` to try it on simulated prices at any hou
 - **Strike:** each side shows the strike the backtest would buy: the first in-the-money one, or a cheaper one if that costs more than `max_premium`.
 - **Paper or Zerodha:** you trade somewhere else, and the screen follows. The switch at the top picks whose trades it shows. Each has its own capital, trades and daily limits, so paper losses never count against real money. The screen starts on Paper, unless you still have a Zerodha trade open from earlier that day.
 - **Paper:** trades you make in the paper trading window show here by themselves.
-- **Zerodha:** trade in the Zerodha app, then press **I bought this call** or **I bought this put** and save the price you paid. Reading these trades from Zerodha automatically comes later.
+- **Zerodha:** trade in the Zerodha app. Your option trades show here within a few seconds once you have [connected it](#connect-zerodha). Without that, press **I bought this call** or **I bought this put** and save the price you paid.
 - **Your money:** a side stays off when one lot costs more than your capital for the day, less any losses so far.
 - **Keep the laptop plugged in with the lid open.** The app keeps the screen on, but Windows can still sleep on battery or with the lid closed, and prices stop while it sleeps.
 - **Holding:** the screen shows HOLD until the stop, the target or 3:10 pm. With simulated prices it also says SELL when the trend turns against you for a minute.
@@ -133,6 +134,24 @@ Double-click `scripts\practice-app.bat` to try it on simulated prices at any hou
 - **The trend rule** is in `display.practice`. In practice, signals can start 5 minutes after the practice market opens, instead of at 9:30 am.
 
 Trades are kept in the `journal` folder beside the live recordings, one file per day for each of Paper and Zerodha.
+
+## Connect Zerodha
+
+This lets the signal screen read your own option trades. It uses Zerodha's official API, which is free for personal use, and only asks for the list of your orders. It never places, changes or cancels one.
+
+Once:
+
+1. Sign up at [developers.kite.trade](https://developers.kite.trade/signup), choose the free **Personal** plan and create an app with your Zerodha client ID.
+2. As the redirect URL, enter exactly `http://127.0.0.1:8770/zerodha`.
+3. Copy the API key and API secret into `secrets.toml` under `[zerodha]`. If that part is missing, copy it from `secrets.example.toml`.
+
+Each trading day: open the app with `scripts\open-app.bat`, switch to **Zerodha** and press **Sign in to Zerodha**. You sign in on Zerodha's own page, so this app never sees your password. Zerodha ends every sign-in at 6 am.
+
+- An order shows when it has finished filling. Charges are worked out by the app and can differ slightly from the contract note.
+- Only the expiry on the screen is followed. Shares, futures, other expiries and options you sold first are counted as not shown.
+- If you hold several options, one is on screen and the rest are listed. One that should be sold comes to the front.
+- Trades typed in earlier that day are replaced by Zerodha's record.
+- It is off on the practice market, where prices are invented.
 
 ## Paper trading
 

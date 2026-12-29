@@ -54,12 +54,17 @@ const View = (() => {
     const strike = side && (state.position?.strike ?? state.sides[side].strike);
     window.open(`/paper#${state.index.id}${side ? `-${side}-${strike}` : ""}-${Date.now()}`, "paper", "popup,width=1080,height=820");
   }
+  $("signIn").onclick = () => window.open("/zerodha/login");
   $("openPaper").onclick = () => openPaper();
 
   function drawApps() {
     const apps = state.apps || [];
     $("apps").hidden = apps.length < 2;
     $("openPaper").hidden = !paper();
+    const others = state.others?.length ? `Also holding: ${state.others.join(", ")}.` : "";
+    $("account").hidden = !state.zerodha && !others;
+    put($("account").firstElementChild, [state.zerodha?.text, others].filter(Boolean).join(" "));
+    $("signIn").hidden = !state.zerodha?.sign_in;
     document.body.dataset.following = state.following || "";
     if (!$("apps").children.length) {
       $("apps").append(...apps.map((name) => make("button", { type: "button", textContent: APPS[name], onclick: () => { close(); send({ type: "follow", value: name }); } })));
@@ -132,7 +137,7 @@ const View = (() => {
 
   function drawSide(side) {
     const s = state.sides[side], p = parts[side], held = state.position?.side === side ? state.position : null;
-    if (open[side] && (open[side] === "buy") !== !state.position) close();
+    if (open[side] && (state.automatic || (open[side] === "buy") !== !state.position)) close();
     $(side).dataset.status = s.status;
     put(p.name, `${side === "call" ? "Call" : "Put"} ${number(held ? held.strike : s.strike)}`);
     put(p.premium, `₹${price(held ? held.bid : s.price)}`);
@@ -150,9 +155,9 @@ const View = (() => {
         return make("li", {}, icon, make("span", { textContent: r.text }));
       }));
     }
-    p.main.hidden = Boolean(state.position && !held);
+    p.main.hidden = Boolean(state.position && !held) || (state.automatic && !paper());
     put(p.main, paper() ? `${held ? "Sell" : "Buy"} in paper trading` : held ? "I sold" : `I bought this ${side}`);
-    p.links.hidden = !held || paper();
+    p.links.hidden = !held || paper() || state.automatic;
   }
 
   function drawMiddle() {
@@ -205,11 +210,11 @@ const View = (() => {
   }
 
   function drawTrades() {
-    const text = JSON.stringify(state.trades);
+    const text = JSON.stringify([state.trades, state.following, state.automatic]);
     if ($("trades").dataset.text === text) return;
     $("trades").dataset.text = text;
     if (!state.trades.length) {
-      $("trades").replaceChildren(make("p", { textContent: paper() ? "None yet. Trades you finish in the paper trading window show here by themselves." : "None yet. Each trade you save shows here with its result after charges." }));
+      $("trades").replaceChildren(make("p", { textContent: paper() ? "None yet. Trades you finish in the paper trading window show here by themselves." : state.automatic ? "None yet. Trades you finish in Zerodha show here by themselves." : "None yet. Each trade you save shows here with its result after charges." }));
       return;
     }
     const cell = (value, className = "") => make("td", { textContent: value, className });

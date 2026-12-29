@@ -47,6 +47,8 @@ header { justify-content: space-between; }
 #apps button:first-child { border-radius: 6px 0 0 6px; margin: 0; }
 #apps button:last-child { border-radius: 0 6px 6px 0; }
 #apps [aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+#account { margin: 12px 0 0; padding: 10px 14px; border-radius: 6px; background: var(--panel); }
+#account button { margin-left: 8px; }
 #notice { margin: 12px 0 0; padding: 10px 14px; border-radius: 6px; background: var(--sell); color: #fff; font-weight: 600; }
 
 #day {
