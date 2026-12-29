@@ -1,22 +1,32 @@
-"""Decides what the screen says: wait, buy, hold or sell. Places no orders."""
+"""Decides what the screen says: wait, buy, hold or sell. Places no orders.
+
+You trade in another app, and the screen follows those trades. The switch picks which app:
+paper trades arrive by themselves from the paper trading window, and Zerodha trades are typed
+in. Each has its own trades, capital and daily limits, so paper never affects real money.
+"""
 
 import json
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from math import isfinite
 from pathlib import Path
 
 from collector.config import CollectorError
 from collector.market import from_ms
 from engine.costs import round_trip
-from engine.day import EXIT_BAR, LAST_SIGNAL, STEP
+from engine.day import EXIT_BAR, FIRST_SIGNAL, LAST_SIGNAL, STEP
 from engine.pricing import CALL, PUT
 from engine.risk import CAUTION_AT, STOP_AT, DayRisk, Permission
 from engine.settings import Settings
+from paper.account import charges
+from paper.fills import BUY, Fill, TradeSource
 
 from . import practice
 from .board import Board
 
 SIDES = {"call": CALL, "put": PUT}
+PAPER, ZERODHA = "paper", "zerodha"
 CLEARS_BELOW = 0.05  # BUY goes away once confidence is this far under the line
 PRACTICE_FIRST_BAR = 5  # practice sessions start at any hour, so do not wait 15 minutes
 TURNED_POINTS = 3  # sell early when holding is expected to lose this much
@@ -45,6 +55,18 @@ class Position:
     bar: int
     sell: str | None = None  # why it should be sold; stays until you sell
     bad_since_ms: int | None = None
+    index: str = "BANKNIFTY"
+    fees: float | None = None  # charges paid so far, when the trading app reports them
+
+
+@dataclass
+class Book:
+    """The day's trades in one trading app."""
+
+    capital: float
+    position: Position | None = None
+    trades: list[dict] = field(default_factory=list)
+    seen: int = 0  # fills already taken from the trading app
 
 
 def when(milliseconds: int) -> str:
@@ -52,17 +74,47 @@ def when(milliseconds: int) -> str:
 
 
 class Desk:
-    def __init__(self, board: Board, settings: Settings, lot_size: int, mock: bool, file: Path):
+    def __init__(
+        self,
+        board: Board,
+        settings: Settings,
+        lot_size: int,
+        mock: bool,
+        file: Path,
+        paper: TradeSource | None = None,
+        untested: bool = True,
+        record: Callable[[dict], None] = lambda row: None,
+    ):
+        """`untested` lets the trend rule give signals for paper trades on live prices."""
         self.board, self.settings, self.lot_size, self.mock = board, settings, lot_size, mock
-        self._file = file
+        self._file, self._paper, self._untested, self._record = file, paper, untested, record
         self._worst = lot_size * (settings.stop_points + 4 * settings.slippage_points)
-        self.position: Position | None = None
-        self.trades: list[dict] = []
-        self.capital = settings.capital
+        self.books = {name: self._load(name) for name in (PAPER, ZERODHA)}
+        self.following = PAPER if paper and not self.books[ZERODHA].position else ZERODHA
         self.buy = dict.fromkeys(SIDES, False)
         self._judged = -1  # last finished bar that was used for a signal
         self._readings = None
-        self._load()
+        self._shown = dict.fromkeys(SIDES, "OFF")
+
+    @property
+    def _book(self) -> Book:
+        return self.books[self.following]
+
+    @property
+    def position(self) -> Position | None:
+        return self._book.position
+
+    @property
+    def trades(self) -> list[dict]:
+        return self._book.trades
+
+    @property
+    def capital(self) -> float:
+        return self._book.capital
+
+    def _signals(self, name: str) -> bool:
+        """The trend rule is untested, so on live prices it may only guide paper trades."""
+        return self.mock or (name == PAPER and self._untested)
 
     # The day so far
 
@@ -101,10 +153,11 @@ class Desk:
             return f"You are holding a {self.position.side}. Sell it before the next trade."
         if self.permission() is None:
             return "The day’s loss limit is reached."
-        if not self.mock:
+        if not self._signals(self.following):
             return "No model has passed its tests yet, so there are no signals on real prices."
-        if bar < PRACTICE_FIRST_BAR:
-            left = PRACTICE_FIRST_BAR - bar
+        first = PRACTICE_FIRST_BAR if self.mock else FIRST_SIGNAL + 1
+        if bar < first:
+            left = first - bar
             return f"Watching the first prices. Signals can start in about {left} min."
         if bar > LAST_SIGNAL + 1:
             return "It is too late in the day for a new trade."
@@ -123,13 +176,17 @@ class Desk:
         return ""
 
     def _confidence(self, side: str, bar: int) -> float | None:
-        if not self.mock or self._readings is None or not 0 <= bar < len(self._readings["vix"]):
+        return self._score(side, bar) if self._signals(self.following) else None
+
+    def _score(self, side: str, bar: int) -> float | None:
+        if self._readings is None or not 0 <= bar < len(self._readings["vix"]):
             return None
         trend = practice.trend(self._readings, bar)
         return None if trend is None else practice.chance(trend if side == "call" else -trend)
 
     def update(self, now: datetime) -> None:
-        """Call this about once a second."""
+        """Call this about twice a second."""
+        self.follow()
         bar = self.board.bar(now)
         self._readings = self.board.readings() if self.board.spot else None
         allowed = self.permission()
@@ -145,11 +202,13 @@ class Desk:
                 pair = [self._confidence(side, b) for b in (bar - 2, bar - 1)]
                 if None not in pair and min(pair) >= allowed.line and live is not None:
                     self.buy[side] = live >= allowed.line - CLEARS_BELOW
-        self._judged = bar - 1
-        if self.position:
-            self._watch(self.position, now)
+        finished, self._judged = bar - 1 > self._judged, bar - 1
+        for name, book in self.books.items():
+            if book.position:
+                self._watch(name, book.position, now)
+        self._note(now, finished)
 
-    def _watch(self, held: Position, now: datetime) -> None:
+    def _watch(self, name: str, held: Position, now: datetime) -> None:
         quote = self.board.quote(SIDES[held.side], held.strike)
         if held.sell:
             return
@@ -162,7 +221,7 @@ class Desk:
                 reason = "stop"
             elif bid >= target:
                 reason = "target"
-            elif (chance := self._holding(held, bid, now)) is not None:
+            elif (chance := self._holding(name, held, bid, now)) is not None:
                 worth = chance * (target - bid) - (1 - chance) * (bid - stop)
                 now_ms = int(now.timestamp() * 1000)
                 if worth >= -TURNED_POINTS:
@@ -173,15 +232,15 @@ class Desk:
                     reason = reason or "turned"
         if reason:
             held.sell = reason
-            self._save()
+            self._save(name)
 
     def _levels(self, held: Position) -> tuple[float, float]:
         s = self.settings
         return max(held.entry - s.stop_points, 0.05), held.entry + s.target_points
 
-    def _holding(self, held: Position, bid: float, now: datetime) -> float | None:
+    def _holding(self, name: str, held: Position, bid: float, now: datetime) -> float | None:
         """Chance of reaching the target before the stop from here."""
-        if not self.mock or self._readings is None or not self.board.fresh(now):
+        if not self._signals(name) or self._readings is None or not self.board.fresh(now):
             return None
         bar = self.board.bar(now)
         trend = practice.trend(self._readings, bar) if bar < len(self._readings["vix"]) else None
@@ -191,13 +250,87 @@ class Desk:
         base = (bid - stop) / (target - stop)
         return practice.chance(trend if held.side == "call" else -trend, base)
 
-    # What the person does
+    # Trades
+
+    def follow(self) -> None:
+        """Take over what was bought and sold in the paper trading window."""
+        if not self._paper:
+            return
+        book, fills = self.books[PAPER], self._paper.fills
+        if len(fills) < book.seen:  # the paper account's file for today was removed
+            book.position, book.trades, book.seen = None, [], 0
+        changed = len(fills) > book.seen or book.capital != self._paper.opening
+        book.capital = self._paper.opening
+        for fill in fills[book.seen :]:
+            self._apply(book, fill)
+        book.seen = len(fills)
+        if changed:
+            self._save(PAPER)
+
+    def _apply(self, book: Book, fill: Fill) -> None:
+        """The paper account holds one option at a time, so a sale always fits the position."""
+        side, held, bar = fill.contract.side, book.position, self.board.bar(from_ms(fill.time_ms))
+        signal = {"signal": self._shown[side], "confidence": self._score(side, bar)}
+        self._record({"type": "fill", "app": PAPER, **asdict(fill), **signal})
+        if fill.action != BUY:
+            self._sold(PAPER, fill.price, fill.lots, fill.time_ms, fill.charges)
+        elif held:
+            lots = held.lots + fill.lots
+            entry = (held.entry * held.lots + fill.price * fill.lots) / lots
+            fees = held.fees + fill.charges
+            book.position = replace(
+                held, lots=lots, entry=entry, fees=fees, sell=None, bad_since_ms=None
+            )
+        else:
+            book.position = Position(
+                side, fill.contract.strike, fill.lots, fill.price, fill.time_ms, bar,
+                index=fill.contract.index, fees=fill.charges,
+            )  # fmt: skip
+            if self.following == PAPER:
+                self.buy = dict.fromkeys(SIDES, False)
+
+    def _sold(
+        self, name: str, price: float, lots: int, sold_ms: int, fee: float | None = None
+    ) -> None:
+        book = self.books[name]
+        held = book.position
+        part = replace(held, lots=lots)
+        if held.fees is not None:
+            part.fees = held.fees * lots / held.lots
+        trade = {
+            "index": held.index,
+            "side": held.side,
+            "strike": held.strike,
+            "lots": lots,
+            "entry": held.entry,
+            "exit": price,
+            "bought_ms": held.bought_ms,
+            "sold_ms": sold_ms,
+            "bars": [held.bar, self.board.bar(from_ms(sold_ms))],
+            "rupees": self._rupees(part, price, fee),
+            "why": held.sell,
+        }
+        book.trades.append(trade)
+        self._record({"type": "trade", "app": name, **trade})
+        left = held.lots - lots
+        fees = held.fees - part.fees if held.fees is not None else None
+        book.position = replace(held, lots=left, fees=fees) if left else None
 
     def act(self, action: dict, now: datetime) -> None:
-        kind, held = action.get("type"), self.position
-        now_ms, bar = int(now.timestamp() * 1000), self.board.bar(now)
+        kind = action.get("type")
+        if kind == "follow":
+            name = action.get("value")
+            if name not in self.books or (name == PAPER and not self._paper):
+                raise CollectorError("That trading app is not available.")
+            self.following = name
+            self.buy = dict.fromkeys(SIDES, False)
+            return
+        if self.following == PAPER:
+            raise CollectorError("Paper trades are made in the paper trading window.")
+        book = self._book
+        held, now_ms, bar = book.position, int(now.timestamp() * 1000), self.board.bar(now)
         if kind == "capital":
-            self.capital = self._positive(action.get("value"))
+            book.capital = self._positive(action.get("value"))
         elif kind == "buy" and not held:
             side, strike, lots = action.get("side"), action.get("strike"), action.get("lots")
             if side not in SIDES or strike not in self.board.strikes:
@@ -205,32 +338,18 @@ class Desk:
             if type(lots) is not int or lots < 1:
                 raise CollectorError("Lots must be a whole number, 1 or more.")
             price = self._positive(action.get("price"))
-            self.position = Position(side, float(strike), lots, price, now_ms, bar)
+            book.position = Position(side, float(strike), lots, price, now_ms, bar)
             self.buy = dict.fromkeys(SIDES, False)
         elif kind == "amend" and held:
             price = self._positive(action.get("price"))
-            self.position = replace(held, entry=price, sell=None, bad_since_ms=None)
+            book.position = replace(held, entry=price, sell=None, bad_since_ms=None)
         elif kind == "cancel" and held:
-            self.position = None
+            book.position = None
         elif kind == "sell" and held:
-            price = self._positive(action.get("price"))
-            trade = {
-                "side": held.side,
-                "strike": held.strike,
-                "lots": held.lots,
-                "entry": held.entry,
-                "exit": price,
-                "bought_ms": held.bought_ms,
-                "sold_ms": now_ms,
-                "bars": [held.bar, bar],
-                "rupees": self._rupees(held, price),
-                "why": held.sell,
-            }
-            self.trades.append(trade)
-            self.position = None
+            self._sold(ZERODHA, self._positive(action.get("price")), held.lots, now_ms)
         else:
             raise CollectorError("That button no longer applies. The screen has been refreshed.")
-        self._save()
+        self._save(ZERODHA)
 
     @staticmethod
     def _positive(value) -> float:
@@ -238,25 +357,77 @@ class Desk:
             raise CollectorError("Enter a number above zero.")
         return float(value)
 
-    def _rupees(self, held: Position, price: float) -> float:
+    def _rupees(self, held: Position, price: float, fee: float | None = None) -> float:
         units = held.lots * self.lot_size
-        return float((price - held.entry) * units - round_trip(held.entry, price, units))
+        if held.fees is None:
+            costs = round_trip(held.entry, price, units)
+        else:
+            costs = held.fees + (charges("sell", price, units) if fee is None else fee)
+        return float((price - held.entry) * units - costs)
+
+    # What the training engine can learn from: every minute and signal, whether traded or not
+
+    def _note(self, now: datetime, finished: bool) -> None:
+        if self.board.spot is None:
+            return
+        line = allowed.line if (allowed := self.permission()) else None
+        shown = {side: self._side(side, line, now)["status"] for side in SIDES}
+        changed = [side for side in SIDES if shown[side] != self._shown[side]]
+        if not changed and not finished:
+            return
+        bar = self.board.bar(now)
+        row = {
+            "type": "minute" if finished else "signal",
+            "time_ms": int(now.timestamp() * 1000),
+            "bar": bar,
+            "following": self.following,
+            "rule": "trend, untested",
+            "spot": self.board.spot,
+            "vix": self.board.vix,
+            "line": line,
+            "changed": changed,
+        }
+        # A minute row holds the inputs of the minute that just ended, which are now final.
+        at = bar - 1 if finished else bar
+        if self._readings is not None and 0 <= at < len(self._readings["vix"]):
+            row["inputs"] = {
+                name: float(values[at]) if isfinite(values[at]) else None
+                for name, values in self._readings.items()
+            }
+        for side, number in SIDES.items():
+            strike = self.board.strike(number)
+            quote = self.board.quote(number, strike) if strike else None
+            row[side] = {
+                "strike": strike,
+                "shown": shown[side],
+                "before": self._shown[side],
+                "confidence": self._score(side, at),
+                "price": quote.price if quote else None,
+                "bids": quote.bids if quote else [],
+                "asks": quote.asks if quote else [],
+            }
+        self._shown = shown
+        self._record(row)
 
     # Kept on disk, so closing the window by mistake loses nothing
 
-    def _save(self) -> None:
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        held = asdict(self.position) if self.position else None
-        values = {"capital": self.capital, "position": held, "trades": self.trades}
-        temporary = self._file.with_suffix(".tmp")
-        temporary.write_text(json.dumps(values, indent=1), encoding="utf-8")
-        temporary.replace(self._file)
+    def _path(self, name: str) -> Path:
+        return self._file.with_name(f"{self._file.stem}-{name}.json")
 
-    def _load(self) -> None:
-        if self._file.exists():
-            saved = json.loads(self._file.read_text(encoding="utf-8"))
-            self.capital, self.trades = saved["capital"], saved["trades"]
-            self.position = Position(**saved["position"]) if saved["position"] else None
+    def _save(self, name: str) -> None:
+        file = self._path(name)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = file.with_suffix(".tmp")
+        temporary.write_text(json.dumps(asdict(self.books[name]), indent=1), encoding="utf-8")
+        temporary.replace(file)
+
+    def _load(self, name: str) -> Book:
+        file = self._path(name)
+        if not file.exists():
+            return Book(self.settings.capital)
+        saved = json.loads(file.read_text(encoding="utf-8"))
+        saved["position"] = Position(**saved["position"]) if saved["position"] else None
+        return Book(**saved)
 
     # What the screen shows
 
@@ -281,8 +452,10 @@ class Desk:
         return {
             "source": {
                 "real": not self.mock,
-                "text": "Simulated prices and signals" if self.mock else "Live Upstox prices",
+                "text": self._label(),
             },
+            "following": self.following,
+            "apps": [name for name in self.books if name == ZERODHA or self._paper],
             "notice": notice,
             "time": f"{now:%I:%M:%S %p}".lstrip("0").lower(),
             "index": {
@@ -308,6 +481,13 @@ class Desk:
             ],
         }
 
+    def _label(self) -> str:
+        if self.mock:
+            return "Simulated prices and signals"
+        if self._signals(self.following):
+            return "Live Upstox prices, untested signals"
+        return "Live Upstox prices"
+
     def _rule(self, risk: DayRisk, allowed: Permission | None) -> dict:
         down = round(-risk.result / risk.capital, 9)
         if down >= STOP_AT:
@@ -330,7 +510,9 @@ class Desk:
 
     def _reasons(self, side: str, now: datetime) -> list[dict]:
         bar = self.board.bar(now)
-        if not self.mock or self._readings is None or not 0 <= bar < len(self._readings["vix"]):
+        if not self._signals(self.following) or self._readings is None:
+            return []
+        if not 0 <= bar < len(self._readings["vix"]):
             return []
         return practice.reasons(self._readings, bar, 1 if side == "call" else -1)
 
@@ -368,7 +550,7 @@ class Desk:
 
     def _hold_text(self, held: Position, now: datetime) -> str:
         quote = self.board.quote(SIDES[held.side], held.strike)
-        chance = self._holding(held, quote.sell_at, now) if quote else None
+        chance = self._holding(self.following, held, quote.sell_at, now) if quote else None
         if chance is None:
             return "Neither your target nor your stop has been reached."
         stop, target = self._levels(held)

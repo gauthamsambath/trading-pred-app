@@ -17,13 +17,18 @@ from collector.config import CollectorError, Config
 from collector.indexes import BANKNIFTY
 from collector.upstox.api import open_upstox
 from engine import settings as engine_settings
+from paper.account import Account
+from paper.window import Window, depth_on
 
 from .board import Board
 from .desk import Desk
 from .feed import Feed, earlier_today
+from .record import Recorder, untested_signals
 from .server import PORT, Screen
 
 log = logging.getLogger("display")
+
+INDEX = "BANKNIFTY"
 
 
 def open_window(url: str) -> None:
@@ -49,7 +54,21 @@ async def show(config: Config, window: bool) -> None:
     board = Board(session, options, settings)
     await earlier_today(api, board)
     file = config.live_dir / "journal" / f"{today}.json"
-    screen = Screen(Desk(board, settings, universe.lot_size, config.mock, file))
+    account = Account(
+        config.live_dir / "paper", today, settings.capital, lambda c: depth_on(board, c, INDEX)
+    )
+    paper = Window(board, account, INDEX, universe.lot_size, config.mock)
+    desk = Desk(
+        board,
+        settings,
+        universe.lot_size,
+        config.mock,
+        file,
+        account,
+        untested_signals(config.home),
+        Recorder(config.live_dir / "signals" / f"{today}.jsonl"),
+    )
+    screen = Screen(desk, paper)
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universe, board).run())
         tasks.create_task(screen.run(open_window if window else lambda url: None))

@@ -15,6 +15,8 @@ const View = (() => {
   const rupees = (value) => `${Math.round(value) === 0 ? "" : value < 0 ? "−" : "+"}₹${number(Math.abs(Math.round(value)))}`;
   const share = (value, digits = 1) => `${value < 0 ? "−" : "+"}${number(Math.abs(value), digits)}%`;
   const tone = (value) => (value > 0 ? "gain" : value < 0 ? "loss" : "");
+  const APPS = { paper: "Paper", zerodha: "Zerodha" };
+  const paper = () => state.following === "paper";
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
   function make(tag, props = {}, ...children) {
@@ -38,13 +40,31 @@ const View = (() => {
       ticket: null,
     });
     p.word.setAttribute("aria-live", "assertive");
-    p.main.onclick = () => ticket(side, state.position ? "sell" : "buy");
+    p.main.onclick = () => paper() ? openPaper(state.position ? null : side) : ticket(side, state.position ? "sell" : "buy");
     p.links.append(
       make("button", { type: "button", textContent: "Change price paid", onclick: () => ticket(side, "amend") }),
       make("button", { type: "button", textContent: "I didn’t buy", onclick: () => send({ type: "cancel" }) }),
     );
     p.act.append(p.main, p.links);
     $(side).append(make("div", { className: "top" }, p.name, p.premium), p.word, p.why, p.pnl, p.reasons, p.act);
+  }
+
+  /* The paper window reads the option to trade from the part of its address after the #. */
+  function openPaper(side) {
+    const strike = side && (state.position?.strike ?? state.sides[side].strike);
+    window.open(`/paper${side ? `#${side}-${strike}-${Date.now()}` : ""}`, "paper", "popup,width=1080,height=820");
+  }
+  $("openPaper").onclick = () => openPaper();
+
+  function drawApps() {
+    const apps = state.apps || [];
+    $("apps").hidden = apps.length < 2;
+    $("openPaper").hidden = !paper();
+    document.body.dataset.following = state.following || "";
+    if (!$("apps").children.length) {
+      $("apps").append(...apps.map((name) => make("button", { type: "button", textContent: APPS[name], onclick: () => { close(); send({ type: "follow", value: name }); } })));
+    }
+    apps.forEach((name, n) => $("apps").children[n].setAttribute("aria-pressed", name === state.following));
   }
 
   function field(id, label, input) {
@@ -119,8 +139,8 @@ const View = (() => {
       }));
     }
     p.main.hidden = Boolean(state.position && !held);
-    put(p.main, held ? "I sold" : `I bought this ${side}`);
-    p.links.hidden = !held;
+    put(p.main, paper() ? `${held ? "Sell" : "Buy"} in paper trading` : held ? "I sold" : `I bought this ${side}`);
+    p.links.hidden = !held || paper();
   }
 
   function drawMiddle() {
@@ -177,7 +197,7 @@ const View = (() => {
     if ($("trades").dataset.text === text) return;
     $("trades").dataset.text = text;
     if (!state.trades.length) {
-      $("trades").replaceChildren(make("p", { textContent: "None yet. Each trade you save shows here with its result after charges." }));
+      $("trades").replaceChildren(make("p", { textContent: paper() ? "None yet. Trades you finish in the paper trading window show here by themselves." : "None yet. Each trade you save shows here with its result after charges." }));
       return;
     }
     const cell = (value, className = "") => make("td", { textContent: value, className });
@@ -240,6 +260,8 @@ const View = (() => {
     $("source").classList.toggle("real", state.source.real);
     $("notice").hidden = !state.notice;
     put($("notice"), state.notice || "");
+    drawApps();
+    $("capitalForm").hidden = paper();
     drawDay();
     SIDES.forEach(drawSide);
     drawMiddle();

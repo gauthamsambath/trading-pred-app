@@ -57,6 +57,7 @@ class Market:
         for key, (is_put, strike) in self.board._places.items():
             price = 800 + (strike - spot if is_put else spot - strike) / 2
             quote = {"bid_price_1": price - spread / 2, "ask_price_1": price + spread / 2}
+            quote |= {"bid_quantity_1": 300, "ask_quantity_1": 300}
             rows.append({"key": key, "price": price, "previous_close": None} | quote)
         self.board.update(rows, now)
         self.desk.update(now)
@@ -262,7 +263,7 @@ async def _from_the_feed_to_the_window(tmp_path):
         port = 8779
         tasks = [
             asyncio.create_task(Feed(api, universe, board).run()),
-            asyncio.create_task(Screen(desk, port).run(ready.set_result)),
+            asyncio.create_task(Screen(desk, port=port).run(ready.set_result)),
         ]
         try:
             url = await ready

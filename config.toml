@@ -20,6 +20,12 @@ next_expiry_strikes = 3
 requests_per_second = 4
 workers = 4
 
+[display]
+# No model has passed its tests yet, so paper trading on live prices is guided by a simple
+# trend rule that has never been proven. Set this to false to turn those signals off.
+# They never show while the screen follows Zerodha on live prices.
+untested_signals_in_paper = true
+
 [engine]
 # Your trading capital for the day in rupees. The 5% and 10% loss steps are measured on this.
 capital = 20000
