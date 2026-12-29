@@ -69,15 +69,16 @@ async def trade_once() -> None:
         await paper.send(json.dumps({"type": "sell"} | order))
         state = await until(signals, lambda s: s["trades"])
         assert state["position"] is None
-        account = await until(paper, lambda s: s["holding"] is None and not s["waiting"])
+        account = await until(paper, lambda s: [o["state"] for o in s["orders"]] == ["filled"] * 2)
         assert state["day"]["result"] < 0
         assert state["day"]["result"] == pytest.approx(account["account"]["result"])
 
 
 def affordable(state: dict, cash: float) -> float | None:
+    """With room to spare, because the price moves before the order fills."""
     rows = [r for r in state["chain"] if r["call"] and r["call"]["ask"]]
     return next(
-        (r["strike"] for r in rows if r["call"]["ask"] * state["lot_size"] < cash - 100), None
+        (r["strike"] for r in rows if r["call"]["ask"] * state["lot_size"] < 0.9 * cash), None
     )
 
 

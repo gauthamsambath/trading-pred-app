@@ -24,6 +24,7 @@ from engine.pricing import CALL, PUT
 from engine.risk import CAUTION_AT, STOP_AT, DayRisk, Permission
 from paper.account import charges
 from paper.fills import BUY, Fill, TradeSource
+from paper.fills import SELL as SOLD
 from zerodha.reader import Reader
 
 from . import practice
@@ -114,7 +115,8 @@ class Desk:
         self.mock = mock
         self._file, self._paper, self._untested, self._record = file, paper, untested, record
         self._zerodha = zerodha
-        self.books = {name: self._load(name) for name in (PAPER, ZERODHA)}
+        self.books = {name: self._load(self._path(name)) for name in (PAPER, ZERODHA)}
+        self._finish_earlier()
         self.following = PAPER if paper and not self.books[ZERODHA].position else ZERODHA
 
     @property
@@ -378,6 +380,38 @@ class Desk:
         fee: float | None = None,
     ) -> Position | None:
         """Record the trade, and return what is still held."""
+        trade, left = self._trade(held, price, lots, sold_ms, fee)
+        self.books[name].trades.append(trade)
+        self._record({"type": "trade", "app": name, **trade})
+        return left
+
+    def _finish_earlier(self) -> None:
+        """Add the sale of a paper option that was still held when the app closed on an earlier
+        day to that day's journal, so that the training engine sees the whole trade.
+        """
+        if not self._paper or not self._paper.earlier:
+            return
+        day, fills = self._paper.earlier
+        file = self._file.with_name(f"{day}-{PAPER}.json")
+        if not file.exists():
+            return
+        book = self._load(file)
+        held, rest = book.position, fills[book.seen :]
+        if held is None or [fill.action for fill in rest] != [SOLD]:
+            return
+        fill = rest[0]
+        trade, book.position = self._trade(held, fill.price, fill.lots, fill.time_ms, fill.charges)
+        book.trades.append(trade)
+        book.seen = len(fills)
+        self._write(file, book)
+
+    def _trade(
+        self, held: Position, price: float, lots: int, sold_ms: int, fee: float | None
+    ) -> tuple[dict, Position | None]:
+        """The finished trade, and what is still held."""
+        bar = self.live[held.index].board.bar
+        # Counted from the purchase, because the board only knows today's session.
+        minutes = bar(from_ms(sold_ms)) - bar(from_ms(held.bought_ms))
         part = replace(held, lots=lots)
         if held.fees is not None:
             part.fees = held.fees * lots / held.lots
@@ -390,15 +424,13 @@ class Desk:
             "exit": price,
             "bought_ms": held.bought_ms,
             "sold_ms": sold_ms,
-            "bars": [held.bar, self.live[held.index].board.bar(from_ms(sold_ms))],
+            "bars": [held.bar, held.bar + minutes],
             "rupees": self._rupees(part, price, fee),
             "why": held.sell,
         }
-        self.books[name].trades.append(trade)
-        self._record({"type": "trade", "app": name, **trade})
         left = held.lots - lots
         fees = held.fees - part.fees if held.fees is not None else None
-        return replace(held, lots=left, fees=fees) if left else None
+        return trade, replace(held, lots=left, fees=fees) if left else None
 
     def act(self, action: dict, now: datetime) -> None:
         kind = action.get("type")
@@ -516,14 +548,16 @@ class Desk:
         return self._file.with_name(f"{self._file.stem}-{name}.json")
 
     def _save(self, name: str) -> None:
-        file = self._path(name)
+        self._write(self._path(name), self.books[name])
+
+    @staticmethod
+    def _write(file: Path, book: Book) -> None:
         file.parent.mkdir(parents=True, exist_ok=True)
         temporary = file.with_suffix(".tmp")
-        temporary.write_text(json.dumps(asdict(self.books[name]), indent=1), encoding="utf-8")
+        temporary.write_text(json.dumps(asdict(book), indent=1), encoding="utf-8")
         temporary.replace(file)
 
-    def _load(self, name: str) -> Book:
-        file = self._path(name)
+    def _load(self, file: Path) -> Book:
         if not file.exists():
             return Book(next(iter(self.live.values())).board.settings.capital)
         saved = json.loads(file.read_text(encoding="utf-8"))

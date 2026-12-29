@@ -266,3 +266,26 @@ def test_one_paper_account_trades_both_indexes(tmp_path):
     assert m.desk.index == "BANKNIFTY"
     every = [json.loads(line) for line in m.record.open()]
     assert {r["index"] for r in every if r["type"] == "minute"} == {"NIFTY", "BANKNIFTY"}
+
+
+def test_a_trade_left_open_when_the_app_closed_is_finished_the_next_day(tmp_path):
+    m = Both(tmp_path, capital=80_000)
+    m.file = tmp_path / f"{DAY}.json"
+    m.desk = Desk(m.boards(), True, m.file, m.account)
+    m.walk(10, 0, SPOT)
+    m.order("buy")
+    m.walk(20, -5, SPOT)  # and the app is closed here
+
+    journal = tmp_path / f"{DAY}-paper.json"
+    assert json.loads(journal.read_text())["position"]
+    tomorrow = DAY + timedelta(days=1)
+    for _ in range(2):  # opening the app twice must not add the sale twice
+        account = Account(tmp_path / "paper", tomorrow, 80_000, lambda c: None)
+        desk = Desk(m.boards(), True, tmp_path / f"{tomorrow}.json", account)
+        desk.follow()
+        assert desk.position is None and desk.trades == []
+        saved = json.loads(journal.read_text())
+        (trade,) = saved["trades"]
+        assert saved["position"] is None
+        assert trade["rupees"] == pytest.approx(account.opening - 80_000)
+        assert trade["bars"] in ([10, 19], [10, 20])
