@@ -1,5 +1,6 @@
 """Command line entry point: `display`."""
 
+import argparse
 import asyncio
 import logging
 import os
@@ -34,7 +35,7 @@ def open_window(url: str) -> None:
     webbrowser.open(url)
 
 
-async def show(config: Config) -> None:
+async def show(config: Config, window: bool) -> None:
     api, today = open_upstox(config), market.now().date()
     session = await find_session(api, today)
     if session is None:
@@ -50,10 +51,15 @@ async def show(config: Config) -> None:
     screen = Screen(Desk(board, settings, universe.lot_size, config.mock, file))
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universe, board).run())
-        tasks.create_task(screen.run(open_window))
+        tasks.create_task(screen.run(open_window if window else lambda url: None))
 
 
-def main() -> int:
+def main(arguments: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="display", description="The call and put signal screen")
+    parser.add_argument(
+        "--no-window", action="store_true", help="serve the page, but do not open it"
+    )
+    options = parser.parse_args(arguments)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
     for name in ("httpx", "httpcore", "websockets"):
         logging.getLogger(name).setLevel(logging.WARNING)
@@ -61,7 +67,7 @@ def main() -> int:
     try:
         config = collector_config.load()
         with keep_awake(screen=True):
-            asyncio.run(show(config))
+            asyncio.run(show(config, window=not options.no_window))
     except* CollectorError as group:
         print(f"\nStopped: {group.exceptions[0]}", file=sys.stderr)
     except* httpx.HTTPError as group:

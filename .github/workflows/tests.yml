@@ -26,3 +26,35 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+
+  # Double-click the practice app on a real Windows computer and photograph the screen.
+  windows-app:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install uv
+      - run: uv sync --locked --no-dev --extra engine
+      - name: Open the app and photograph it
+        shell: pwsh
+        run: |
+          Start-Process scripts\practice-app.bat
+          $page = "http://127.0.0.1:8770/"
+          foreach ($try in 1..60) {
+            try { $status = (Invoke-WebRequest $page -TimeoutSec 5).StatusCode; break }
+            catch { Start-Sleep 1 }
+          }
+          if ($status -ne 200) { throw "The app did not start" }
+          Start-Sleep 5
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          $options = "--headless", "--window-size=1280,1000", "--timeout=8000",
+            "--user-data-dir=$env:RUNNER_TEMP\edge", "--screenshot=$env:RUNNER_TEMP\app.png", $page
+          Start-Process $edge $options -Wait
+          if (-not (Test-Path "$env:RUNNER_TEMP\app.png")) { throw "No picture was taken" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-app
+          path: ${{ runner.temp }}\app.png
