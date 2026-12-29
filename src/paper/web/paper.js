@@ -17,7 +17,7 @@
   }
 
   function pick(side, strike) {
-    picked = { side, strike };
+    picked = { index: state.id, side, strike };
     if (limit) $("price").value = (quote()?.ask ?? 0).toFixed(2);
     draw();
   }
@@ -41,13 +41,23 @@
     const lots = typed("lots"), price = typed("price");
     if (!Number.isInteger(lots) || lots < 1) return say("Lots must be a whole number, 1 or more.");
     if (limit && !(price > 0)) return say("Enter a limit price above zero.");
-    if (picked) send({ type: "buy", ...picked, lots, limit: limit ? price : null });
+    if (picked) send({ type: "buy", side: picked.side, strike: picked.strike, lots, limit: limit ? price : null });
   };
   $("sellAll").onclick = () => {
     const h = state.holding;
     if (h) send({ type: "sell", side: h.side, strike: h.strike, lots: h.lots, limit: null });
   };
   $("reset").onsubmit = (event) => { event.preventDefault(); send({ type: "reset", value: typed("start") }); };
+
+  function indexes() {
+    const box = $("index"), busy = Boolean(state.holding || state.waiting);
+    if (!box.options.length) box.append(...state.indexes.map((c) => make("option", { value: c.id, textContent: c.name })));
+    if (document.activeElement !== box || busy) box.value = state.id;
+    box.disabled = busy;
+    box.title = busy ? "Sell what you hold and cancel waiting orders before changing the index." : "";
+    if (picked && picked.index !== state.id) picked = null;
+  }
+  $("index").onchange = () => { send({ type: "index", value: $("index").value }); $("index").blur(); };
 
   function chain() {
     const body = $("chain").tBodies[0];
@@ -79,7 +89,7 @@
     $("orders").dataset.text = text;
     if (!state.orders.length) { $("orders").replaceChildren(make("p", { textContent: "None yet." })); return; }
     $("orders").replaceChildren(make("table", {}, make("tbody", {}, ...state.orders.map((o) => {
-      const what = make("td", { textContent: `${o.action === "buy" ? "Buy" : "Sell"} ${title(o.side, o.strike)} × ${o.lots}` });
+      const what = make("td", { textContent: `${o.action === "buy" ? "Buy" : "Sell"} ${o.index} ${title(o.side, o.strike)} × ${o.lots}` });
       if (o.note) what.append(make("small", { textContent: o.note }));
       const end = make("td", { textContent: o.state === "filled" ? `₹${number(o.price, 2)}` : o.state === "cancelled" ? "Cancelled" : o.limit ? `Waiting for ₹${number(o.limit, 2)} ` : "Filling… " });
       if (o.state === "waiting") end.append(make("button", { type: "button", textContent: "Cancel", onclick: () => send({ type: "cancel" }) }));
@@ -90,6 +100,7 @@
   function draw() {
     if (!state) return;
     const a = state.account, h = state.holding, q = quote();
+    indexes();
     put($("spot"), number(state.index, 2));
     put($("expiry"), `Options expiring ${state.expiry}`);
     put($("clock"), state.time);
@@ -118,9 +129,23 @@
     orders();
   }
 
+  /* The signal screen passes on what to trade as #index-side-strike. It is used once, and only
+     after the app has moved this window to that index. */
+  let asked = null;
   function fromAddress() {
-    const [side, strike] = location.hash.slice(1).split("-");
-    if (["call", "put"].includes(side) && Number(strike)) pick(side, Number(strike));
+    const [index, side, strike] = location.hash.slice(1).split("-");
+    asked = index ? { index, side, strike: Number(strike) } : null;
+    if (asked && state) ask();
+  }
+  function ask() {
+    const { index, side, strike } = asked;
+    if (state.id !== index) {
+      if (state.holding || state.waiting) asked = null;
+      else if (!asked.sent && state.indexes.some((c) => c.id === index)) { asked.sent = true; send({ type: "index", value: index }); }
+      return;
+    }
+    asked = null;
+    if (["call", "put"].includes(side) && state.chain.some((row) => row.strike === strike)) pick(side, strike);
   }
   window.addEventListener("hashchange", fromAddress);
 
@@ -131,6 +156,7 @@
       if (message.problem) return say(message.problem);
       state = message;
       draw();
+      if (asked) ask();
     };
     socket.onclose = () => { say("The app has stopped, so this window is frozen. Start the app again."); problemUntil = Infinity; setTimeout(connect, 2000); };
     socket.onopen = () => { problemUntil = 0; };

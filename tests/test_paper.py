@@ -4,7 +4,7 @@ import json
 from datetime import timedelta
 
 import pytest
-from test_display import DAY, SPOT, START, Market
+from test_display import DAY, SPOT, START, TwoIndexes
 
 from collector.config import CollectorError
 from display.desk import Desk
@@ -127,20 +127,20 @@ def test_a_restart_and_the_next_day_keep_the_money(tmp_path):
     assert "still held" in tomorrow.note
 
 
-class Both(Market):
+class Both(TwoIndexes):
     """The signal screen and the paper window on the same prices."""
 
     def __init__(self, folder, mock=True, untested=True, capital=50_000):
-        super().__init__(folder, mock, capital)
+        super().__init__(folder, mock=mock, capital=capital)
         self.record = folder / "signals.jsonl"
-        self.account = Account(
-            folder / "paper", DAY, capital, lambda c: depth_on(self.board, c, "BANKNIFTY")
-        )
-        self.paper = Window(self.board, self.account, "BANKNIFTY", 30, mock)
+        self.account = Account(folder / "paper", DAY, capital, lambda c: depth_on(self.boards(), c))
+        self.paper = Window(self.boards(), self.account, mock)
         self.desk = Desk(
-            self.board, self.settings, 30, mock, self.file, self.account, untested,
-            Recorder(self.record),
+            self.boards(), mock, self.file, self.account, untested, Recorder(self.record)
         )  # fmt: skip
+
+    def boards(self):
+        return [self.board, self.nifty]
 
     def tick(self, minutes, spot, spread=1.0):
         super().tick(minutes, spot, spread)
@@ -155,7 +155,8 @@ class Both(Market):
         return self.tick(self.time + 0.05, self.spot)
 
     def rows(self, kind):
-        return [r for r in map(json.loads, self.record.open()) if r["type"] == kind]
+        rows = map(json.loads, self.record.open())
+        return [r for r in rows if r["type"] == kind and r.get("index") != "NIFTY"]
 
 
 def test_the_screen_follows_paper_trades_by_itself(tmp_path):
@@ -173,7 +174,7 @@ def test_the_screen_follows_paper_trades_by_itself(tmp_path):
     assert state["day"]["result"] == pytest.approx(m.account.cash - 80_000)
     assert m.rows("fill")[0]["signal"] == "BUY"
     # A restart must not count the same trades twice.
-    again = Desk(m.board, m.settings, 30, True, m.file, m.account)
+    again = Desk(m.boards(), True, m.file, m.account)
     again.follow()
     assert again.trades == m.desk.trades and again.position is None
 
@@ -205,7 +206,7 @@ def test_untested_signals_on_live_prices_are_for_paper_only(tmp_path):
     call = state["sides"]["call"]
     assert (call["status"], call["confidence"], call["reasons"]) == ("OFF", None, [])
     m.walk(34, 15, m.spot)
-    assert not any(m.desk.buy.values())
+    assert not any(any(live.buy.values()) for live in m.desk.live.values())
 
 
 def test_untested_signals_can_be_switched_off(tmp_path):
@@ -234,3 +235,27 @@ def test_what_is_held_is_sold_before_the_close(tmp_path):
     state = m.tick(CLOSE_BAR, SPOT)
     assert state["position"] is None and state["trades"][0]["why"] == "time"
     assert m.account.orders[-1].note.startswith("Sold automatically")
+
+
+def test_one_paper_account_trades_both_indexes(tmp_path):
+    m = Both(tmp_path)
+    m.walk(8, 0, SPOT)
+    now = START + timedelta(minutes=m.time)
+    assert m.paper.snapshot(now)["name"] == "Bank Nifty"
+    m.paper.act({"type": "index", "value": "NIFTY"}, now)
+    shown = m.paper.snapshot(now)
+    assert (shown["name"], shown["lot_size"], shown["expiry"]) == ("Nifty 50", 65, "5 Jan 2027")
+    state = m.order("buy", strike=25_400.0)
+    # The signal screen was on Bank Nifty, and moves to what was bought.
+    assert state["index"]["id"] == "NIFTY" and state["sides"]["call"]["status"] == "HOLD"
+    with pytest.raises(CollectorError, match="before changing"):
+        m.paper.act({"type": "index", "value": "BANKNIFTY"}, now)
+    state = m.order("sell", strike=25_400.0)
+    assert m.account.holding is None and state["index"]["id"] == "NIFTY"
+    assert state["day"]["result"] == pytest.approx(m.account.cash - 50_000)
+    assert m.account.fills[0].contract.lot_size == 65
+    m.act(type="index", value="BANKNIFTY")
+    m.walk(12, 0, SPOT)
+    assert m.desk.index == "BANKNIFTY"
+    every = [json.loads(line) for line in m.record.open()]
+    assert {r["index"] for r in every if r["type"] == "minute"} == {"NIFTY", "BANKNIFTY"}

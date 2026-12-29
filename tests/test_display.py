@@ -8,15 +8,15 @@ import httpx
 import numpy as np
 import pytest
 import websockets
-from fakes import TOKEN, FakeUpstox, fake_session
+from fakes import NIFTY_SPOT, TOKEN, FakeUpstox, fake_session
+from fakes import SPOT as FAKE_SPOT
 
 from collector import market
 from collector.config import CollectorError, RecorderConfig
-from collector.indexes import BANKNIFTY
+from collector.indexes import BANKNIFTY, INDEXES, NIFTY, VIX_KEY
 from collector.upstox.api import UpstoxApi
 from collector.upstox.instruments import Instrument, Universe
-from collector.upstox.recorder import INDEX_KEY
-from display.board import VIX_KEY, Board
+from display.board import Board
 from display.desk import Desk
 from display.feed import Feed, earlier_today
 from display.server import Screen
@@ -45,13 +45,13 @@ class Market:
         )
         self.board = Board(market.session_for(DAY), options, self.settings)
         self.file = folder / "journal.json"
-        self.desk = Desk(self.board, self.settings, 30, mock, self.file)
+        self.desk = Desk([self.board], mock, self.file)
         self.time = 0.0
 
     def tick(self, minutes: float, spot: float, spread: float = 1.0) -> dict:
         now = moment(minutes)
         rows = [
-            {"key": INDEX_KEY, "price": spot, "previous_close": SPOT},
+            {"key": BANKNIFTY.key, "price": spot, "previous_close": SPOT},
             {"key": VIX_KEY, "price": 13.0, "previous_close": 13.0},
         ]
         for key, (is_put, strike) in self.board._places.items():
@@ -217,7 +217,7 @@ def test_a_restart_keeps_the_trade_and_the_day(tmp_path):
     m.act(type="capital", value=80_000)
     m.act(type="buy", side="put", strike=63_600.0, price=790.0, lots=2)
     before = m.desk.snapshot(moment(m.time))
-    after = Desk(m.board, m.settings, 30, True, m.file).snapshot(moment(m.time))
+    after = Desk([m.board], True, m.file).snapshot(moment(m.time))
     for name in ("position", "trades"):
         without = {"reasons"}
         a, b = before[name], after[name]
@@ -225,6 +225,93 @@ def test_a_restart_keeps_the_trade_and_the_day(tmp_path):
             a, b = ({k: v for k, v in x.items() if k not in without} for x in (a, b))
         assert a == b
     assert after["day"]["capital"] == 80_000
+
+
+class TwoIndexes(Market):
+    """Bank Nifty as in `Market`, with a Nifty 50 board whose prices stand still unless told."""
+
+    def __init__(self, folder, **options):
+        super().__init__(folder, **options)
+        settings = Settings(
+            capital=self.settings.capital, index=NIFTY, target_points=18, stop_points=12,
+            slippage_points=1, max_premium=275,
+        )  # fmt: skip
+        contracts = [
+            Instrument(f"N{kind}{strike}{expiry}", "", kind, expiry, strike, 65)
+            for expiry in (DAY, date(2027, 1, 5))
+            for strike in np.arange(25_000.0, 25_800.0, 50).tolist()
+            for kind in ("CE", "PE")
+        ]
+        self.nifty = Board(market.session_for(DAY), contracts, settings)
+        self.desk = Desk([self.nifty, self.board], True, self.file)
+        self.nifty_spot = 25_410.0
+
+    def tick(self, minutes, spot, spread=1.0):
+        rows = [{"key": NIFTY.key, "price": self.nifty_spot, "previous_close": 25_400.0}]
+        for key, (is_put, strike) in self.nifty._places.items():
+            away = strike - self.nifty_spot if is_put else self.nifty_spot - strike
+            price = max(5.0, 150 + away / 2)
+            quote = {"bid_price_1": price, "ask_price_1": price}
+            quote |= {"bid_quantity_1": 650, "ask_quantity_1": 650}
+            rows.append({"key": key, "price": price} | quote)
+        self.nifty.update(rows, moment(minutes))
+        return super().tick(minutes, spot, spread)
+
+
+def test_the_dropdown_changes_everything_on_screen(tmp_path):
+    m = TwoIndexes(tmp_path)
+    m.walk(10, 0, SPOT)
+    state = m.walk(24, 15, SPOT)
+    assert [i["name"] for i in state["indexes"]] == ["Nifty 50", "Bank Nifty"]
+    assert (state["index"]["id"], state["index"]["price"]) == ("NIFTY", 25_410)
+    chain = [row["strike"] for row in state["sides"]["call"]["chain"]]
+    assert np.diff(chain).tolist() == [50] * 6
+    assert state["sides"]["call"]["status"] != "BUY"
+    # The other index was followed all along, so its signal is there at once.
+    state = m.act(type="index", value="BANKNIFTY")
+    assert state["index"]["name"] == "Bank Nifty"
+    assert state["sides"]["call"]["status"] == "BUY"
+    with pytest.raises(CollectorError):
+        m.act(type="index", value="SENSEX")
+
+
+def test_nifty_uses_its_own_lot_size_stop_and_next_contract_on_expiry_day(tmp_path):
+    m = TwoIndexes(tmp_path)
+    assert m.nifty.expiry == date(2027, 1, 5)  # another contract expires today
+    m.walk(8, 0, SPOT)
+    state = m.act(type="buy", side="call", strike=25_400.0, price=155.0, lots=1)
+    position = state["position"]
+    assert (position["stop"], position["target"]) == (143, 173)
+    state = m.act(type="sell", price=143.0)
+    assert -900 < state["trades"][0]["rupees"] < -65 * 12  # charges come on top
+    assert state["trades"][0]["name"] == "Nifty 50"
+
+
+def test_the_index_cannot_change_while_holding(tmp_path):
+    m = TwoIndexes(tmp_path)
+    m.walk(8, 0, SPOT)
+    m.act(type="buy", side="call", strike=25_400.0, price=155.0, lots=1)
+    with pytest.raises(CollectorError, match="before changing the index"):
+        m.act(type="index", value="BANKNIFTY")
+    m.nifty_spot -= 60
+    state = m.tick(m.time + 0.1, m.spot)
+    assert state["index"]["id"] == "NIFTY" and state["sides"]["call"]["status"] == "SELL"
+    again = Desk([m.board, m.nifty], True, m.file)  # after a restart too
+    assert again.index == "NIFTY"
+
+
+def test_a_loss_in_one_index_counts_in_the_other(tmp_path):
+    m = TwoIndexes(tmp_path, capital=20_000)
+    m.walk(8, 0, SPOT)
+    for _ in range(2):
+        m.act(type="buy", side="call", strike=25_400.0, price=155.0, lots=1)
+        state = m.act(type="sell", price=137.0)
+    result = state["day"]["result"]
+    assert result < -2000
+    state = m.act(type="index", value="BANKNIFTY")
+    assert state["day"]["result"] == result and state["day"]["line"] is None
+    assert state["index"]["marks"] == [] and len(state["trades"]) == 2
+    assert "loss limit" in state["sides"]["call"]["why"]
 
 
 @pytest.mark.parametrize(
@@ -253,16 +340,19 @@ async def _from_the_feed_to_the_window(tmp_path):
     today = market.now().date()
     async with FakeUpstox(today).running() as fake:
         api = UpstoxApi(TOKEN, fake.url, f"{fake.url}/NSE.json.gz")
-        universe = Universe(await api.instruments(), today, RecorderConfig(), BANKNIFTY)
-        board = Board(
-            fake_session(60), [c for c in universe.contracts if c.kind != "FUT"], Settings()
-        )
-        await earlier_today(api, board)  # this server has none, which must not matter
-        desk = Desk(board, Settings(), universe.lot_size, True, tmp_path / "day.json")
+        rows, session = await api.instruments(), fake_session(60)
+        universes = [Universe(rows, today, RecorderConfig(), i) for i in INDEXES.values()]
+        boards = []
+        for universe in universes:
+            options = [c for c in universe.contracts if c.kind != "FUT"]
+            boards.append(Board(session, options, Settings(index=universe.index)))
+            # This server has no earlier prices, which must not matter.
+            await earlier_today(api, boards[-1])
+        desk = Desk(boards, True, tmp_path / "day.json")
         ready = asyncio.get_running_loop().create_future()
         port = 8779
         tasks = [
-            asyncio.create_task(Feed(api, universe, board).run()),
+            asyncio.create_task(Feed(api, universes, boards).run()),
             asyncio.create_task(Screen(desk, port=port).run(ready.set_result)),
         ]
         try:
@@ -278,6 +368,12 @@ async def _from_the_feed_to_the_window(tmp_path):
                 state = json.loads(await window.recv())
                 while not (state["index"]["price"] and state["sides"]["call"]["price"]):
                     state = json.loads(await window.recv())
+                assert state["index"]["id"] == "NIFTY"
+                assert state["index"]["price"] == NIFTY_SPOT
+                await window.send(json.dumps({"type": "index", "value": "BANKNIFTY"}))
+                while not (state["index"]["id"] == "BANKNIFTY" and state["sides"]["call"]["price"]):
+                    state = json.loads(await window.recv())
+                assert state["index"]["price"] == FAKE_SPOT
                 strike = state["sides"]["call"]["strike"]
                 buy = {"type": "buy", "side": "call", "strike": strike, "price": 901, "lots": 1}
                 await window.send(json.dumps(buy))

@@ -1,4 +1,4 @@
-"""Keep the board up to date from the Upstox feed, reconnecting whenever it drops."""
+"""Keep the boards up to date from the Upstox feed, reconnecting whenever it drops."""
 
 import asyncio
 import logging
@@ -8,18 +8,18 @@ import websockets
 from google.protobuf.message import DecodeError
 
 from collector import market
+from collector.indexes import VIX_KEY
 from collector.upstox.api import UpstoxApi, UpstoxAuthError
 from collector.upstox.instruments import Instrument, Universe
 from collector.upstox.proto import MarketDataFeedV3_pb2 as pb
 from collector.upstox.recorder import (
-    INDEX_KEY,
     KEYS_PER_REQUEST,
     MAX_BACKOFF,
     subscribe_message,
     tick_rows,
 )
 
-from .board import VIX_KEY, Board
+from .board import Board
 
 log = logging.getLogger("display")
 
@@ -27,13 +27,16 @@ QUIET_SECONDS = 20
 
 
 class Feed:
-    def __init__(self, api: UpstoxApi, universe: Universe, board: Board):
-        self._api, self._universe, self._board = api, universe, board
-        self._known = {i.key: i for i in universe.base if i.key in (INDEX_KEY, VIX_KEY)}
+    def __init__(self, api: UpstoxApi, universes: list[Universe], boards: list[Board]):
+        """The two lists go together: one universe and one board for each index."""
+        self._api, self._pairs = api, list(zip(universes, boards, strict=True))
+        self._session = boards[0].session
+        wanted = {VIX_KEY, *(board.index.key for board in boards)}
+        self._known = {i.key: i for u in universes for i in u.base if i.key in wanted}
 
     async def run(self) -> None:
         failures = 0
-        while market.now() < self._board.session.end:
+        while market.now() < self._session.end:
             try:
                 await self._connect()
                 failures = 0
@@ -48,8 +51,8 @@ class Feed:
             ) as error:
                 # Only the type: the text can contain the one-time feed address.
                 log.info("The price feed dropped (%s), reconnecting", type(error).__name__)
-            seen = self._board.spot_seen
-            recent = seen and (market.now() - seen).total_seconds() < 60
+            seen = [board.spot_seen for _, board in self._pairs if board.spot_seen]
+            recent = seen and (market.now() - max(seen)).total_seconds() < 60
             failures = 1 if recent else failures + 1
             await asyncio.sleep(min(MAX_BACKOFF, 2 ** (failures - 1)))
 
@@ -60,8 +63,8 @@ class Feed:
             log.info("Connected to the price feed")
             subscribed: set[str] = set()
             await self._subscribe(socket, list(self._known.values()), subscribed)
-            while (now := market.now()) < self._board.session.end:
-                quiet = QUIET_SECONDS if now >= self._board.session.start else 120
+            while (now := market.now()) < self._session.end:
+                quiet = QUIET_SECONDS if now >= self._session.start else 120
                 async with asyncio.timeout(quiet):
                     data = await socket.recv()
                 try:
@@ -70,11 +73,13 @@ class Feed:
                     continue
                 now = market.now()
                 rows = list(tick_rows(message, int(now.timestamp() * 1000), self._known))
-                self._board.update(rows, now)
-                if any(row["key"] == INDEX_KEY for row in rows) and self._board.spot:
-                    options = self._universe.options_around(self._board.spot)
-                    near = [o for o in options if o.expiry == self._board.expiry]
-                    await self._subscribe(socket, near, subscribed)
+                keys = {row["key"] for row in rows}
+                for universe, board in self._pairs:
+                    board.update(rows, now)
+                    if board.index.key in keys and board.spot:
+                        options = universe.options_around(board.spot)
+                        near = [o for o in options if o.expiry == board.expiry]
+                        await self._subscribe(socket, near, subscribed)
 
     async def _subscribe(self, socket, instruments: list[Instrument], subscribed: set[str]):
         new = [i for i in instruments if i.key not in subscribed]
@@ -88,7 +93,7 @@ class Feed:
 async def earlier_today(api: UpstoxApi, board: Board) -> None:
     """Fill in the index from this morning when the app is opened during the day."""
     try:
-        candles = await api.candles_today(INDEX_KEY)
+        candles = await api.candles_today(board.index.key)
     except (httpx.HTTPError, KeyError, ValueError) as error:
         log.warning("Earlier prices could not be read (%s)", type(error).__name__)
         return

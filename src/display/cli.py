@@ -14,7 +14,6 @@ from collector import config as collector_config
 from collector import market
 from collector.cli import find_session, keep_awake, load_universes
 from collector.config import CollectorError, Config
-from collector.indexes import BANKNIFTY
 from collector.upstox.api import open_upstox
 from engine import settings as engine_settings
 from paper.account import Account
@@ -27,8 +26,6 @@ from .record import Recorder, untested_signals
 from .server import PORT, Screen
 
 log = logging.getLogger("display")
-
-INDEX = "BANKNIFTY"
 
 
 def open_window(url: str) -> None:
@@ -48,20 +45,21 @@ async def show(config: Config, window: bool) -> None:
         raise CollectorError("The market is closed today, so there are no prices to show.")
     if market.now() >= session.end:
         raise CollectorError("The market has closed for today.")
-    universe = (await load_universes(api, config, today, session.end))[BANKNIFTY.id]
-    options = [c for c in universe.contracts if c.kind != "FUT"]
-    settings = engine_settings.load(config.home, BANKNIFTY)
-    board = Board(session, options, settings)
-    await earlier_today(api, board)
+    # The first index, Nifty 50, is on screen when the app opens.
+    universes = list((await load_universes(api, config, today, session.end)).values())
+    boards = []
+    for universe in universes:
+        options = [c for c in universe.contracts if c.kind != "FUT"]
+        settings = engine_settings.load(config.home, universe.index)
+        boards.append(Board(session, options, settings))
+        await earlier_today(api, boards[-1])
     file = config.live_dir / "journal" / f"{today}.json"
     account = Account(
-        config.live_dir / "paper", today, settings.capital, lambda c: depth_on(board, c, INDEX)
+        config.live_dir / "paper", today, settings.capital, lambda c: depth_on(boards, c)
     )
-    paper = Window(board, account, INDEX, universe.lot_size, config.mock)
+    paper = Window(boards, account, config.mock)
     desk = Desk(
-        board,
-        settings,
-        universe.lot_size,
+        boards,
         config.mock,
         file,
         account,
@@ -70,7 +68,7 @@ async def show(config: Config, window: bool) -> None:
     )
     screen = Screen(desk, paper)
     async with asyncio.TaskGroup() as tasks:
-        tasks.create_task(Feed(api, universe, board).run())
+        tasks.create_task(Feed(api, universes, boards).run())
         tasks.create_task(screen.run(open_window if window else lambda url: None))
 
 

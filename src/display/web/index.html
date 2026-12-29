@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bank Nifty signals</title>
+<title>Option signals</title>
 <link rel="stylesheet" href="view.css">
 </head>
 <body>
 <header>
-  <div class="quote"><h1>Bank Nifty</h1><b id="spot">–</b><span id="move"></span></div>
+  <div class="quote"><h1><label for="index" class="unseen">Index</label><select id="index"></select></h1><b id="spot">–</b><span id="move"></span></div>
   <div class="facts"><div id="apps" role="group" aria-label="Whose trades to follow" hidden></div><button id="openPaper" type="button" hidden>Open paper trading</button><span>India VIX <b id="vix">–</b></span><span id="clock"></span><strong id="source" class="tag"></strong></div>
 </header>
 <p id="notice" role="alert" hidden></p>
@@ -45,8 +45,8 @@
 
 <section id="lower">
   <figure>
-    <figcaption>Bank Nifty today <span id="hover"></span></figcaption>
-    <svg id="chart" role="img" aria-label="Bank Nifty price by minute today"></svg>
+    <figcaption><span id="chartName"></span> today <span id="hover"></span></figcaption>
+    <svg id="chart" role="img" aria-label="Index price by minute today"></svg>
   </figure>
   <div>
     <h2>Trades today</h2>

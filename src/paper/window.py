@@ -18,20 +18,28 @@ AUTOMATIC = "Sold automatically before the close"
 
 
 class Window:
-    def __init__(self, board: Board, account: Account, index: str, lot_size: int, mock: bool):
-        self._board, self.account, self._mock = board, account, mock
-        self._index, self._lot_size = index, lot_size
+    def __init__(self, boards: list[Board], account: Account, mock: bool):
+        """One account trades every index. The first board is on screen at the start."""
+        self._boards = {board.index.id: board for board in boards}
+        self._chosen = boards[0].index.id
+        self.account, self._mock = account, mock
+
+    @property
+    def _board(self) -> Board:
+        """What is on screen. While an option is held or ordered it is always that index."""
+        busy = self.account.holding or self.account.waiting
+        return self._boards[busy.contract.index if busy else self._chosen]
 
     def _contract(self, side: str, strike: float) -> Contract:
-        expiry = str(self._board.expiry)
-        return Contract(self._index, side, float(strike), expiry, self._lot_size)
+        board = self._board
+        return Contract(board.index.id, side, float(strike), str(board.expiry), board.lot_size)
 
     def update(self, now: datetime) -> None:
         if self._board.bar(now) >= CLOSE_BAR:
             if self.account.holding or self.account.waiting:
                 self.account.close_out(now, AUTOMATIC)
         else:
-            self.account.update(now, lambda contract: self._board.fresh(now))
+            self.account.update(now, lambda contract: self._boards[contract.index].fresh(now))
 
     def act(self, action: dict, now: datetime) -> None:
         kind = action.get("type")
@@ -39,6 +47,15 @@ class Window:
             self.account.cancel(now)
         elif kind == "reset":
             self.account.reset(action.get("value"), now)
+        elif kind == "index":
+            name = action.get("value")
+            if name not in self._boards:
+                raise CollectorError("That index is not available.")
+            if name != self._board.index.id and (self.account.holding or self.account.waiting):
+                raise CollectorError(
+                    "Sell what you hold and cancel waiting orders before changing the index."
+                )
+            self._chosen = name
         elif kind in (BUY, SELL):
             side, strike = action.get("side"), action.get("strike")
             if side not in SIDES or strike not in self._board.strikes:
@@ -48,6 +65,7 @@ class Window:
             if kind == BUY and self._board.bar(now) >= EXIT_BAR:
                 raise CollectorError("It is too late in the day to buy.")
             limit = action.get("limit")
+            self._chosen = self._board.index.id  # stay there after it is sold
             self.account.place(kind, self._contract(side, strike), action.get("lots"), limit, now)
         else:
             raise CollectorError("That button no longer applies.")
@@ -57,7 +75,7 @@ class Window:
         value, held = account.cash, None
         if holding := account.holding:
             contract, units = holding.contract, holding.lots * holding.contract.lot_size
-            depth = depth_on(board, contract, self._index)
+            depth = depth_on([board], contract)
             bid = walk(depth.bids, units) if depth and depth.bids else holding.price
             value += bid * units - charges(SELL, bid, units)
             paid = holding.price * units + charges(BUY, holding.price, units)
@@ -78,10 +96,12 @@ class Window:
             "notice": notice,
             "note": account.note,
             "time": f"{now:%I:%M:%S %p}".lstrip("0").lower(),
-            "name": self._index,
+            "id": board.index.id,
+            "name": board.index.name,
+            "indexes": [{"id": k, "name": b.index.name} for k, b in self._boards.items()],
             "expiry": f"{board.expiry:%d %b %Y}".lstrip("0"),
             "index": board.spot,
-            "lot_size": self._lot_size,
+            "lot_size": board.lot_size,
             "account": {
                 "opening": account.opening,
                 "cash": account.cash,
@@ -95,6 +115,7 @@ class Window:
                 {
                     "time": f"{from_ms(o.placed_ms):%I:%M:%S}".lstrip("0"),
                     "action": o.action,
+                    "index": self._boards[o.contract.index].index.name,
                     "side": o.contract.side,
                     "strike": o.contract.strike,
                     "lots": o.lots,
@@ -128,9 +149,10 @@ class Window:
         return rows
 
 
-def depth_on(board: Board, contract: Contract, index: str) -> Depth | None:
-    """Live prices for a contract, if this board follows it."""
-    if contract.index != index or contract.expiry != str(board.expiry):
-        return None
-    quote = board.quote(SIDES[contract.side], contract.strike)
-    return Depth(quote.bids, quote.asks) if quote else None
+def depth_on(boards: list[Board], contract: Contract) -> Depth | None:
+    """Live prices for a contract, if one of these boards follows it."""
+    for board in boards:
+        if (contract.index, contract.expiry) == (board.index.id, str(board.expiry)):
+            quote = board.quote(SIDES[contract.side], contract.strike)
+            return Depth(quote.bids, quote.asks) if quote else None
+    return None

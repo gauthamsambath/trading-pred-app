@@ -76,7 +76,9 @@ async def trade_once() -> None:
 
 def affordable(state: dict, cash: float) -> float | None:
     rows = [r for r in state["chain"] if r["call"] and r["call"]["ask"]]
-    return next((r["strike"] for r in rows if r["call"]["ask"] * 30 < cash - 100), None)
+    return next(
+        (r["strike"] for r in rows if r["call"]["ask"] * state["lot_size"] < cash - 100), None
+    )
 
 
 def test_buy_hold_and_sell_in_the_running_app(tmp_path):

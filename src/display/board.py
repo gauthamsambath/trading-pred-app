@@ -5,15 +5,14 @@ from datetime import date, datetime
 
 import numpy as np
 
-from collector.market import Session
+from collector.indexes import VIX_KEY
+from collector.market import Session, trading_expiry
 from collector.upstox.instruments import Instrument
-from collector.upstox.recorder import INDEX_KEY
 from engine.day import MINUTES, Day, Past, empty_options, strike_grid
 from engine.features import NAMES, choose_strikes, features
 from engine.pricing import CALL, PUT
 from engine.settings import Settings
 
-VIX_KEY = "NSE_INDEX|India VIX"
 STALE_SECONDS = 15
 
 
@@ -46,9 +45,12 @@ class Board:
 
     def __init__(self, session: Session, options: list[Instrument], settings: Settings):
         self.session = session
-        self.expiry: date = min(o.expiry for o in options)
+        self.settings, self.index = settings, settings.index
+        expiries = sorted({o.expiry for o in options})
+        self.expiry: date = trading_expiry(self.index, session.day, expiries)
         chain = [o for o in options if o.expiry == self.expiry]
         self._places = {o.key: (o.kind == "PE", o.strike) for o in chain}
+        self.lot_size: int = chain[0].lot_size
         self.strikes = sorted({o.strike for o in chain})
         self._quotes: dict[tuple[bool, float], Quote] = {}
         self.spot: float | None = None
@@ -57,8 +59,7 @@ class Board:
         self.vix: float | None = None
         self._spot = np.full((MINUTES, 4), np.nan)
         self._vix = np.full(MINUTES, np.nan)
-        self._settings = settings
-        self._grid = strike_grid(self.strikes[0], self.strikes[-1], settings.index.step)
+        self._grid = strike_grid(self.strikes[0], self.strikes[-1], self.index.step)
         self._options = empty_options(len(self._grid))
         self._choice: dict[int, tuple[float, bool]] | None = None
 
@@ -67,12 +68,12 @@ class Board:
 
     def update(self, rows: list[dict], now: datetime) -> None:
         self._choice = None
-        step = self._settings.index.step
+        step = self.index.step
         for row in rows:
             price, key = row["price"], row["key"]
             if not price:
                 continue
-            if key == INDEX_KEY:
+            if key == self.index.key:
                 self.spot, self.spot_seen = price, now
                 self.previous_close = row["previous_close"] or self.previous_close
                 self.add_index(self.bar(now), price, price, price, price)
@@ -120,14 +121,14 @@ class Board:
     def _choose(self) -> dict[int, tuple[float, bool]] | None:
         known = np.flatnonzero(np.isfinite(self._spot[:, 3]))
         if self._choice is None and len(known):
-            strikes, allowed = choose_strikes(self._day(), self._settings)
+            strikes, allowed = choose_strikes(self._day(), self.settings)
             bar = known[-1]
             self._choice = {s: (float(strikes[s, bar]), bool(allowed[s, bar])) for s in (CALL, PUT)}
         return self._choice
 
     def _day(self) -> Day:
         day, expiry = self.session.day, self.expiry
-        step = self._settings.index.step
+        step = self.index.step
         return Day(day, expiry, self._spot, self._vix, self._grid, self._options, step=step)
 
     def fresh(self, now: datetime) -> bool:
