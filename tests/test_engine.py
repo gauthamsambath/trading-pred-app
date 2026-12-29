@@ -21,6 +21,7 @@ from engine.features import NAMES, features, itm_strike
 from engine.models import Model, Recipe, train
 from engine.outcomes import STOP, TARGET, TIME, outcomes
 from engine.pricing import CALL, PUT, implied_vol, price
+from engine.replay import replay_day
 from engine.report import render, verdict
 from engine.risk import DayRisk
 from engine.samples import SampleStore
@@ -30,6 +31,7 @@ from engine.stats import deflated_sharpe, longest_losing_run
 
 QUICK = [Recipe("Weighted sum", "linear", {"shrink": 300.0})]
 TODAY = date(2026, 12, 28)
+RICH = Settings(capital=50_000)  # enough to buy any option in the practice market
 
 
 # Costs and prices
@@ -160,6 +162,21 @@ def test_the_line_rises_with_losses_and_eases_after_wins():
     assert DayRisk(50_000, 1, 1_140).permission(0.6).line == pytest.approx(0.62)
 
 
+def test_options_the_cash_cannot_buy_are_skipped(tmp_path):
+    (day,) = SampleStore(tmp_path, Settings()).build(PracticeSource(1))
+    day.paid[:] = 700.0  # 21,000 rupees a lot
+    day.net[:], day.reason[:] = -30.0, STOP
+    sure = np.full(day.net.shape, 0.99)
+    assert replay_day(day, sure, 0.4, Settings(capital=20_000)) == []
+    assert replay_day(day, sure, 0.4, Settings(capital=50_000, lots=5))[0].lots == 2
+    day.paid[PUT, 100:] = 600.0
+    first = replay_day(day, sure, 0.4, Settings(capital=20_000))[0]
+    assert first.side == PUT and first.signal_bar == 100 + 14
+    # Losses shrink the cash: 900 rupees down, 640 no longer fits.
+    day.paid[:] = 640.0
+    assert len(replay_day(day, sure, 0.4, Settings(capital=20_000))) == 1
+
+
 def test_one_exception_after_ten_percent():
     risk = DayRisk(500_000, 5, 1_140)
     risk.record(-50_000)
@@ -198,7 +215,7 @@ def planted(tmp_path_factory):
     folder = tmp_path_factory.mktemp("planted")
     source = PracticeSource(330, edge=0.15)
     source.can_go_live = True
-    engine = Engine(source, folder, Settings(), date(2025, 4, 1), QUICK)
+    engine = Engine(source, folder, RICH, date(2025, 4, 1), QUICK)
     return engine, engine.run()
 
 
@@ -232,7 +249,7 @@ def test_the_trial_model_goes_live_only_after_new_days(planted, tmp_path):
 
 
 def test_nothing_is_found_in_random_prices(tmp_path):
-    engine = Engine(PracticeSource(330), tmp_path, Settings(), TODAY, QUICK)
+    engine = Engine(PracticeSource(330), tmp_path, RICH, TODAY, QUICK)
     evening = engine.run()
     assert not evening.best.passed and evening.trial is None
     assert sum(t.rupees for t in evening.simple["random trades"]) < 0  # costs always hurt

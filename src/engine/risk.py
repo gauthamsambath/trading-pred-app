@@ -48,6 +48,15 @@ class DayRisk:
             line = NORMAL + 2 * loss
         return Permission(max(line, break_even + ABOVE_BREAK_EVEN), lots)
 
+    @property
+    def cash(self) -> float:
+        """Money that can buy options now. Today's profit is not counted, to stay careful."""
+        return self.capital + min(self.result, 0.0)
+
+    def lots_that_fit(self, premium: float, lot_size: int, lots: int) -> int:
+        """How many of `lots` the cash can buy. An option is paid for in full."""
+        return min(lots, int(self.cash // (premium * lot_size)))
+
     def record(self, rupees: float) -> None:
         if -self.result / self.capital >= STOP_AT - 1e-9:
             self.exception_used = True
