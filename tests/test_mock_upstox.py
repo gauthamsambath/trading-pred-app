@@ -372,7 +372,7 @@ def test_recorder_saves_a_practice_day_away_from_real_data(monkeypatch, tmp_path
     assert found[1] > 10
     assert found[2] > 0
     assert not (tmp_path / "data" / "live").exists()
-    assert RealSource(tmp_path / "data").items() == []
+    assert RealSource(tmp_path / "data", BANKNIFTY).items() == []
 
 
 def test_subscribe_message_of_the_recorder_is_accepted():

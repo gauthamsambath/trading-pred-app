@@ -15,7 +15,7 @@ from pathlib import Path
 from collector.config import CollectorError
 from collector.market import from_ms
 from engine.costs import round_trip
-from engine.day import EXIT_BAR, FIRST_SIGNAL, LAST_SIGNAL, STEP
+from engine.day import EXIT_BAR, FIRST_SIGNAL, LAST_SIGNAL
 from engine.pricing import CALL, PUT
 from engine.risk import CAUTION_AT, STOP_AT, DayRisk, Permission
 from engine.settings import Settings
@@ -535,7 +535,9 @@ class Desk:
             status, why = "WAIT", "Above the line. BUY shows if it holds for two full minutes."
         else:
             status, why = "WAIT", f"Confidence is below the {line * 100:.0f}% it needs."
-        near = [] if strike is None else [strike + n * STEP for n in range(-3, 4)]
+        near = (
+            [] if strike is None else [strike + n * self.settings.index.step for n in range(-3, 4)]
+        )
         chain = [(k, self.board.quote(number, k)) for k in near]
         return {
             "status": status,

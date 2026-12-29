@@ -59,8 +59,8 @@ def outcomes(
     wait = 1 + settings.delay_minutes
     spot = day.spot[:, 3]
     for side in (0, 1):
-        wanted = itm_strike(side, spot) if strikes is None else strikes[side]
-        columns = column(day.strikes, wanted)
+        wanted = itm_strike(side, spot, day.step) if strikes is None else strikes[side]
+        columns = column(day.strikes, wanted, day.step)
         paths: dict[int, tuple] = {}
         for bar in range(FIRST_SIGNAL, LAST_SIGNAL + 1):
             place = columns[bar]

@@ -13,7 +13,7 @@ from collector.config import CollectorError
 
 from . import gate
 from .features import NAMES
-from .holding import HoldModel, HoldProof, cached_hold, prove, train_hold
+from .holding import HoldModel, HoldProof, Lessons, cached_hold, prove, train_hold
 from .models import GAP_DAYS, RECIPES, Model, Recipe, train
 from .replay import Trade, daily_rupees, opening_range_trades, random_trades, replay_day
 from .samples import DaySamples, SampleStore
@@ -123,7 +123,8 @@ class Engine:
         plan = folds(len(samples))
         tested = samples[plan[0][1].start :]
         digests = [s.digest for s in samples]
-        holds = self._walk_holds(samples, digests, plan)
+        lessons = Lessons(self.settings)
+        holds = self._walk_holds(samples, digests, plan, lessons)
         blocks = [(h, samples[future]) for h, (_, future) in zip(holds, plan, strict=True)]
         proof = prove(blocks, self.settings)
         usable = holds if proof.proven else [None] * len(plan)
@@ -159,7 +160,7 @@ class Engine:
         )  # fmt: skip
         newest = train(evening.best.recipe, samples[-MAX_TRAIN_DAYS:], self.settings.trade_key)
         if proof.proven:
-            newest.hold = train_hold(samples[-MAX_TRAIN_DAYS:], self.settings)
+            newest.hold = train_hold(samples[-MAX_TRAIN_DAYS:], lessons)
         evening.importance = newest.scorer.importance()
         newest.save(self.folder / "newest.json")
         if self.source.can_go_live:
@@ -168,13 +169,13 @@ class Engine:
         self.registry.save()
         return evening
 
-    def _walk_holds(self, samples, digests, plan) -> list[HoldModel]:
+    def _walk_holds(self, samples, digests, plan, lessons) -> list[HoldModel]:
         """The early SELL model for every test block, trained only on earlier days."""
         folder = self.folder / "folds"
         folder.mkdir(parents=True, exist_ok=True)
         found, used = [], set()
         for number, (past, _) in enumerate(plan, 1):
-            model, path = cached_hold(folder, samples[past], digests[past], self.settings)
+            model, path = cached_hold(folder, samples[past], digests[past], self.settings, lessons)
             found.append(model)
             used.add(path)
             log.info("Early SELL: trained block %s of %s", number, len(plan))

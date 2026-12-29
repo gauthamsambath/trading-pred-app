@@ -29,18 +29,30 @@ untested_signals_in_paper = true
 [engine]
 # Your trading capital for the day in rupees. The 5% and 10% loss steps are measured on this.
 capital = 20000
-# Lots bought at full size, and units in one lot.
+# Lots bought at full size.
 lots = 1
-lot_size = 30
+# Whole minutes you need to act after a signal.
+delay_minutes = 1
+
+# Each index has its own trade rules, because their options move by different amounts.
+[engine.NIFTY]
+# Units in one lot.
+lot_size = 65
 # Sell this many premium points above or below the price paid.
-target_points = 39
-stop_points = 26
+target_points = 18
+stop_points = 12
 # Buy the first in-the-money option up to this premium. If it costs more, buy the nearest cheaper
 # strike that still moves at least min_delta points for each point of the index. If there is none,
 # there is no trade. Raise the premium limit if you raise your capital.
-max_premium = 600
+max_premium = 275
 min_delta = 0.45
 # Points lost to the buy/sell spread on each side. The history has no quotes, so this is assumed.
+slippage_points = 1
+
+[engine.BANKNIFTY]
+lot_size = 30
+target_points = 39
+stop_points = 26
+max_premium = 600
+min_delta = 0.45
 slippage_points = 2
-# Whole minutes you need to act after a signal.
-delay_minutes = 1

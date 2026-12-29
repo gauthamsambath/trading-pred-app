@@ -63,7 +63,10 @@ def replay_day(
         net, net_wide = float(day.net[side, at]), float(day.net_wide[side, at])
         exit_bar, reason = int(day.exit_bar[side, at]), int(day.reason[side, at])
         held = held_minutes(day, side, at, settings) if hold else None
-        if held is not None and (sell := first_sell(hold.gain(held.inputs), held.bars)) >= 0:
+        if (
+            held is not None
+            and (sell := first_sell(hold.gain(held.inputs), held.bars, settings.stop_points)) >= 0
+        ):
             net, net_wide = float(held.net_now[sell]), float(held.net_now_wide[sell])
             exit_bar, reason = int(held.sold_bar[sell]), TURNED
         rupees = net * units

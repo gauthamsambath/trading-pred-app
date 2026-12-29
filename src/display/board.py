@@ -8,7 +8,7 @@ import numpy as np
 from collector.market import Session
 from collector.upstox.instruments import Instrument
 from collector.upstox.recorder import INDEX_KEY
-from engine.day import MINUTES, STEP, Day, Past, empty_options, strike_grid
+from engine.day import MINUTES, Day, Past, empty_options, strike_grid
 from engine.features import NAMES, choose_strikes, features
 from engine.pricing import CALL, PUT
 from engine.settings import Settings
@@ -58,7 +58,7 @@ class Board:
         self._spot = np.full((MINUTES, 4), np.nan)
         self._vix = np.full(MINUTES, np.nan)
         self._settings = settings
-        self._grid = strike_grid(self.strikes[0], self.strikes[-1])
+        self._grid = strike_grid(self.strikes[0], self.strikes[-1], settings.index.step)
         self._options = empty_options(len(self._grid))
         self._choice: dict[int, tuple[float, bool]] | None = None
 
@@ -67,6 +67,7 @@ class Board:
 
     def update(self, rows: list[dict], now: datetime) -> None:
         self._choice = None
+        step = self._settings.index.step
         for row in rows:
             price, key = row["price"], row["key"]
             if not price:
@@ -90,8 +91,8 @@ class Board:
                 )
                 self._quotes[self._places[key]] = quote
                 is_put, strike = self._places[key]
-                if 0 <= self.bar(now) < MINUTES and strike % STEP == 0:
-                    place = round((strike - self._grid[0]) / STEP)
+                if 0 <= self.bar(now) < MINUTES and strike % step == 0:
+                    place = round((strike - self._grid[0]) / step)
                     side = PUT if is_put else CALL
                     self._options["close"][side, self.bar(now), place] = price
 
@@ -126,7 +127,8 @@ class Board:
 
     def _day(self) -> Day:
         day, expiry = self.session.day, self.expiry
-        return Day(day, expiry, self._spot, self._vix, self._grid, self._options)
+        step = self._settings.index.step
+        return Day(day, expiry, self._spot, self._vix, self._grid, self._options, step=step)
 
     def fresh(self, now: datetime) -> bool:
         seen = self.spot_seen

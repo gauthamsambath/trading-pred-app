@@ -85,7 +85,7 @@ Dhan does not send expiry dates. They are worked out from NSE's expiry-day rules
 
 ## Train and backtest
 
-Double-click `scripts\train-now.bat`. It fetches index prices, trains, tests and opens a one-page report. The first run trains on every past month and takes a while. Later runs only work on what is new.
+Double-click `scripts\train-now.bat`. It fetches index prices, trains, tests and opens a one-page report. The first run trains on every past month and takes a while. Later runs only work on what is new. Nifty 50 and Bank Nifty are trained one after the other, each on its own prices, with its own report. To train only one, run `uv run --extra engine engine train --index NIFTY`.
 
 To run it by itself at 4:15 pm each day, right-click `scripts\train-every-evening.ps1` and choose **Run with PowerShell**.
 
@@ -93,12 +93,12 @@ The engine picks the best data it has:
 
 | Data | When | What the result means |
 |---|---|---|
-| Estimated | Until 312 days of option prices are stored | Real Bank Nifty and India VIX prices from Upstox (free, from 2022, no token needed), with option prices worked out by formula. Shows whether direction was predictable. No model can go live from this. |
+| Estimated | Until 312 days of option prices are stored | Real index and India VIX prices from Upstox (free, from 2022, no token needed), with option prices worked out by formula. Shows whether direction was predictable. No model can go live from this. |
 | Real | After the Dhan download | Real option prices. Only these can put a model on the meters. |
 
 ### What it does
 
-1. For each minute from 9:30 am to 2:30 pm, it works out what buying a call or put would have made. It picks the first in-the-money strike up to ₹600 a unit, or else the nearest cheaper strike with a delta of at least 0.45. This includes all charges, slippage, one minute for you to act, the stop, the target and the 3:10 pm exit.
+1. For each minute from 9:30 am to 2:30 pm, it works out what buying a call or put would have made. It picks the first in-the-money strike up to a price limit (₹275 a unit for Nifty 50, ₹600 for Bank Nifty), or else the nearest cheaper strike with a delta of at least 0.45. This includes all charges, slippage, one minute for you to act, the stop, the target and the 3:10 pm exit.
 2. It trains three methods on past days only, then tests each on the next month, and repeats this through the whole history.
 3. It replays those unseen days with the daily loss rules: 55% confidence to trade, more after losses, half size at 5% down, and a stop at 10%.
 4. It learns when holding is no longer worth its risk, and would show SELL before the stop or target. This is switched on only if it clearly improves trades on unseen days. The report says whether it did.
@@ -110,11 +110,11 @@ If nothing passes, the meters should stay neutral.
 ### What it does not do yet
 
 - **Heavyweight shares, order book and event days:** these are not used, because the history does not contain them. The recorder is saving the shares and order book for later.
-- **Estimated prices are too smooth:** real options can move before the index does, and Bank Nifty volatility is assumed to be 1.2 times India VIX. Treat good estimated results with suspicion.
+- **Estimated prices are too smooth:** real options can move before the index does, and volatility is assumed: India VIX for Nifty 50, and 1.2 times that for Bank Nifty. Treat good estimated results with suspicion.
 
-Trades that your capital cannot pay for are left out of the backtest. An option is paid for in full, so ₹20,000 buys one lot only when the premium is ₹666 or less.
+Trades that your capital cannot pay for are left out of the backtest. An option is paid for in full, so ₹20,000 buys one lot of Nifty 50 only when the premium is ₹307 or less, and one lot of Bank Nifty up to ₹666.
 
-Your capital, lots, target and stop are in `config.toml` under `[engine]`. Changing the target, stop, slippage or delay starts the training again.
+Your capital and lots are in `config.toml` under `[engine]`. The target, stop and price limit are under `[engine.NIFTY]` and `[engine.BANKNIFTY]`. On a Nifty 50 expiry day the engine uses the following week's options. Changing the target, stop, slippage or delay starts the training again.
 
 ## The signal screen
 

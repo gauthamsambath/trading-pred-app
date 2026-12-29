@@ -12,6 +12,7 @@ from collector import config as collector_config
 from collector import market
 from collector.cli import keep_awake
 from collector.config import CollectorError, Config
+from collector.indexes import INDEXES, Index, find
 from collector.storage import SingleInstance
 
 from . import settings as engine_settings
@@ -45,8 +46,8 @@ def refresh_index(config: Config) -> None:
     print(upstox_index.download(config.upstox_token, config.history_dir, today))
 
 
-def choose_source(wanted: str, data: Path):
-    real = RealSource(data)
+def choose_source(wanted: str, data: Path, index: Index):
+    real = RealSource(data, index)
     if wanted == "real":
         return real
     count = len(real.items())
@@ -54,32 +55,34 @@ def choose_source(wanted: str, data: Path):
         return real
     if wanted == "auto":
         print(
-            f"Real option prices: {count} of the {NEEDED} days needed. Until then the engine "
-            "uses real index prices with estimated option prices."
+            f"{index.name}, real option prices: {count} of the {NEEDED} days needed. Until then "
+            "the engine uses real index prices with estimated option prices."
         )
-    return EstimatedSource(data)
+    return EstimatedSource(data, index)
 
 
-def train(config: Config, wanted: str, show: bool) -> None:
-    source = choose_source(wanted, config.home / "data")
-    settings = engine_settings.load(config.home)
-    folder = config.home / "data" / "engine" / source.name
+def train(config: Config, index: Index, wanted: str, show: bool) -> None:
+    settings = engine_settings.load(config.home, index)
+    source = choose_source(wanted, config.home / "data", index)
+    folder = config.home / "data" / "engine" / index.id / source.name
     evening = Engine(source, folder, settings, market.now().date()).run()
     path = folder / "reports" / f"{evening.days[-1].date}.html"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render(evening), encoding="utf-8")
-    print(f"\n{verdict(evening)}\nReport: {path}")
+    print(f"\n{index.name}: {verdict(evening)}\nReport: {path}")
     if show:
         webbrowser.open(path.as_uri())
 
 
 def status(config: Config) -> None:
     data = config.home / "data"
-    print(f"Days with real option prices: {len(RealSource(data).items())} of {NEEDED} needed")
-    print(f"Days with index prices: {len(EstimatedSource(data).items())}")
-    registry = Registry(data / "engine" / "real")
-    print(f"Live model: {registry.live['name'] if registry.live else 'none, meters neutral'}")
-    print(f"On paper trial: {registry.trial['name'] if registry.trial else 'none'}")
+    for index in INDEXES.values():
+        registry = Registry(data / "engine" / index.id / "real")
+        print(index.name)
+        print(f"  Days with real option prices: {len(RealSource(data, index).items())} of {NEEDED}")
+        print(f"  Days with index prices: {len(EstimatedSource(data, index).items())}")
+        print(f"  Live model: {registry.live['name'] if registry.live else 'none, meters neutral'}")
+        print(f"  On paper trial: {registry.trial['name'] if registry.trial else 'none'}")
 
 
 def parse(arguments: list[str] | None) -> argparse.Namespace:
@@ -89,6 +92,7 @@ def parse(arguments: list[str] | None) -> argparse.Namespace:
     alone = commands.add_parser("train", help="train and test on the data already stored")
     alone.add_argument("--data", choices=["auto", "real", "estimated"], default="auto")
     for command in (evening, alone):
+        command.add_argument("--index", type=str.upper, choices=[*INDEXES], help="default: both")
         command.add_argument("--open", action="store_true", help="show the report when done")
     commands.add_parser("download-index", help="fetch free index history from Upstox")
     commands.add_parser("status", help="show how much data there is and which model is live")
@@ -108,7 +112,15 @@ def run(options: argparse.Namespace, config: Config) -> None:
                 refresh_index(config)
             except CollectorError as error:
                 log.warning("Index prices were not refreshed: %s", error)
-        train(config, getattr(options, "data", "auto"), options.open)
+        chosen = [find(options.index)] if options.index else INDEXES.values()
+        problems = []
+        for index in chosen:
+            try:
+                train(config, index, getattr(options, "data", "auto"), options.open)
+            except CollectorError as error:  # the other index can still be trained
+                problems.append(f"{index.name}: {error}")
+        if problems:
+            raise CollectorError("\n".join(problems))
 
 
 def _one_at_a_time(config: Config):

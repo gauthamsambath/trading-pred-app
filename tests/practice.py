@@ -5,9 +5,10 @@ from datetime import date, timedelta
 
 import numpy as np
 
+from collector.indexes import BANKNIFTY
 from collector.market import monthly_expiries
 from engine.day import MINUTES, Day
-from engine.sources import VOL_OVER_VIX, Item, formula_day
+from engine.sources import Item, formula_day
 
 
 class PracticeSource:
@@ -44,7 +45,7 @@ class PracticeSource:
         n = self._order[item.date]
         random = np.random.default_rng([self._seed, n])
         vix_level, start = self._levels[0][n], self._levels[1][n]
-        vol = np.full(MINUTES, vix_level / 100 * VOL_OVER_VIX)
+        vol = np.full(MINUTES, vix_level / 100 * BANKNIFTY.vol_over_vix)
         sigma = vol[0] / np.sqrt(252 * 375)
         parts = 6
         shocks = random.normal(0, sigma / np.sqrt(parts), (MINUTES, parts))
@@ -58,4 +59,4 @@ class PracticeSource:
         )
         vix = vix_level + np.cumsum(random.normal(0, 0.01, MINUTES))
         expiry = self._expiries[bisect_left(self._expiries, item.date)]
-        return formula_day(item.date, expiry, spot, vix, vol, item.stamp)
+        return formula_day(item.date, expiry, spot, vix, vol, item.stamp, BANKNIFTY.step)

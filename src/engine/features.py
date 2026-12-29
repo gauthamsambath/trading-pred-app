@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .day import MINUTES, OPEN_MINUTE, STEP, Day, Past, fill_forward
+from .day import MINUTES, OPEN_MINUTE, Day, Past, fill_forward
 from .pricing import CALL, PUT, delta, implied_vol, theta_per_hour
 from .settings import Settings
 
@@ -54,17 +54,17 @@ def rolling_sum(values: np.ndarray, minutes: int) -> np.ndarray:
     return out
 
 
-def itm_strike(side: int, spot: np.ndarray) -> np.ndarray:
+def itm_strike(side: int, spot: np.ndarray, step: int) -> np.ndarray:
     """The first in-the-money strike."""
     if side == CALL:
-        return np.ceil(spot / STEP) * STEP - STEP
-    return np.floor(spot / STEP) * STEP + STEP
+        return np.ceil(spot / step) * step - step
+    return np.floor(spot / step) * step + step
 
 
-def column(strikes: np.ndarray, wanted: np.ndarray) -> np.ndarray:
+def column(strikes: np.ndarray, wanted: np.ndarray, step: int) -> np.ndarray:
     """Position of each wanted strike, or -1 when it is not in the data."""
     with np.errstate(invalid="ignore"):
-        place = np.where(np.isfinite(wanted), (wanted - strikes[0]) / STEP, -1).astype(int)
+        place = np.where(np.isfinite(wanted), (wanted - strikes[0]) / step, -1).astype(int)
     return np.where((place >= 0) & (place < len(strikes)), place, -1)
 
 
@@ -103,16 +103,16 @@ def choose_strikes(day: Day, settings: Settings) -> tuple[np.ndarray, np.ndarray
     chain = read_chain(day)
     strikes, allowed = np.empty((2, MINUTES)), np.zeros((2, MINUTES), bool)
     for side in (CALL, PUT):
-        first = itm_strike(side, chain.spot)
+        first = itm_strike(side, chain.spot, day.step)
         strikes[side] = first
         waiting = np.isfinite(first)
-        for step in range(CHEAPER_STRIKES + 1):
-            strike = first + (1 if side == CALL else -1) * step * STEP
-            premium = pick(chain.close[side], column(day.strikes, strike))
+        for away in range(CHEAPER_STRIKES + 1):
+            strike = first + (1 if side == CALL else -1) * away * day.step
+            premium = pick(chain.close[side], column(day.strikes, strike, day.step))
             with np.errstate(all="ignore"):
                 cheap = waiting & (premium <= settings.max_premium)
                 moves = np.abs(delta(side, chain.forward, strike, chain.years, chain.vol))
-                fits = cheap & ((step == 0) | (moves >= settings.min_delta))
+                fits = cheap & ((away == 0) | (moves >= settings.min_delta))
             strikes[side] = np.where(fits, strike, strikes[side])
             allowed[side] |= fits
             waiting &= ~cheap  # even cheaper strikes move less, so stop at the first
@@ -131,18 +131,18 @@ def _read_chain(day: Day) -> Chain:
     years = day.years_left()
     close = fill_forward(day.options["close"].astype(float), STALE, axis=1)
 
-    middle = np.round(spot / STEP) * STEP
+    middle = np.round(spot / day.step) * day.step
     forwards = []
     for offset in range(-2, 3):
-        strike = middle + offset * STEP
-        at_strike = column(day.strikes, strike)
+        strike = middle + offset * day.step
+        at_strike = column(day.strikes, strike, day.step)
         forwards.append(strike + pick(close[CALL], at_strike) - pick(close[PUT], at_strike))
     forward = np.nanmedian(forwards, axis=0)
     forward = np.where(np.isfinite(forward), forward, spot)
 
     def vol_at(side, offset):
-        strike = middle + offset * STEP
-        premium = pick(close[side], column(day.strikes, strike))
+        strike = middle + offset * day.step
+        premium = pick(close[side], column(day.strikes, strike, day.step))
         return implied_vol(side, premium, forward, strike, years)
 
     vol = np.nanmean([vol_at(CALL, 0), vol_at(PUT, 0)], axis=0)
@@ -201,7 +201,7 @@ def _features(day: Day, past: Past, strikes: np.ndarray | None) -> np.ndarray:
     )
 
     # Positioning, on the strikes near the money right now.
-    near = np.abs(day.strikes[None, :] - middle[:, None]) <= CHAIN * STEP
+    near = np.abs(day.strikes[None, :] - middle[:, None]) <= CHAIN * day.step
     oi = np.where(near, fill_forward(day.options["oi"].astype(float), 15, axis=1), np.nan)
     whole_oi = fill_forward(day.options["oi"].astype(float), 15, axis=1)
     earlier = np.stack([lag(whole_oi[side], 30) for side in (CALL, PUT)])
@@ -217,8 +217,8 @@ def _features(day: Day, past: Past, strikes: np.ndarray | None) -> np.ndarray:
     rows = []
     for side in (CALL, PUT):
         way = 1.0 if side == CALL else -1.0
-        strike = itm_strike(side, spot) if strikes is None else strikes[side]
-        premium = pick(close[side], column(day.strikes, strike))
+        strike = itm_strike(side, spot, day.step) if strikes is None else strikes[side]
+        premium = pick(close[side], column(day.strikes, strike, day.step))
         values = {
             "is_call": ones * (side == CALL),
             **{f"move_{n}m": way * scaled(path - lag(path, n), n) for n in (1, 5, 15, 30, 60)},

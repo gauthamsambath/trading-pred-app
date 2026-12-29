@@ -50,7 +50,7 @@ async def show(config: Config, window: bool) -> None:
         raise CollectorError("The market has closed for today.")
     universe = (await load_universes(api, config, today, session.end))[BANKNIFTY.id]
     options = [c for c in universe.contracts if c.kind != "FUT"]
-    settings = engine_settings.load(config.home)
+    settings = engine_settings.load(config.home, BANKNIFTY)
     board = Board(session, options, settings)
     await earlier_today(api, board)
     file = config.live_dir / "journal" / f"{today}.json"

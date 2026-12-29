@@ -22,7 +22,7 @@ from .samples import DaySamples
 from .settings import Settings
 
 VERSION = 1
-SELL_BELOW = -3.0  # points; smaller differences are not worth acting on
+SELL_BELOW = -0.1  # share of the stop; smaller differences are not worth acting on
 INPUTS = (*NAMES, "progress", "gain_so_far", "minutes_held")
 ENTRY_EVERY = 15  # learn from one possible purchase in fifteen minutes on each side
 STATE_EVERY = 3  # and look at every third minute while it is held
@@ -103,35 +103,47 @@ def held_minutes(day: DaySamples, side: int, at: int, settings: Settings) -> Hel
     )
 
 
-def first_sell(values: np.ndarray, bars: np.ndarray) -> int:
+def first_sell(gains: np.ndarray, bars: np.ndarray, stop_points: float) -> int:
     """Position of the first minute that confirms the one before it, or -1.
 
     Like BUY, SELL needs a full minute, so one odd reading does nothing.
     """
-    low = values <= SELL_BELOW
+    low = gains <= SELL_BELOW * stop_points
     confirmed = low[1:] & low[:-1] & (np.diff(bars) == 1)
     return int(confirmed.argmax()) + 1 if confirmed.any() else -1
 
 
-def sampled_trades(days: list[DaySamples], settings: Settings):
-    """Possible trades spread over every day: (day number, side, signal bar, held minutes)."""
-    for number, day in enumerate(days):
-        usable = day.usable
-        for at in range(number % ENTRY_EVERY, day.net.shape[1], ENTRY_EVERY):
-            for side in (0, 1):
-                if usable[side, at]:
-                    held = held_minutes(day, side, at, settings)
-                    if held is not None:
-                        yield number, side, at, held
+def sampled_trades(day: DaySamples, settings: Settings):
+    """Possible trades spread over the day: (side, signal bar, held minutes)."""
+    usable = day.usable
+    for at in range(day.date.toordinal() % ENTRY_EVERY, day.net.shape[1], ENTRY_EVERY):
+        for side in (0, 1):
+            if usable[side, at]:
+                held = held_minutes(day, side, at, settings)
+                if held is not None:
+                    yield side, at, held
 
 
-def _rows(days: list[DaySamples], settings: Settings):
-    inputs, gains = [], []
-    for number, side, at, held in sampled_trades(days, settings):
-        rows = slice(number % STATE_EVERY, None, STATE_EVERY)
-        inputs.append(held.inputs[rows])
-        gains.append(float(days[number].net[side, at]) - held.net_now[rows])
-    return np.concatenate(inputs), np.concatenate(gains)
+class Lessons:
+    """What each day teaches about holding. Worked out once, because every block reuses it."""
+
+    def __init__(self, settings: Settings):
+        self._settings = settings
+        self._known: dict = {}
+
+    def rows(self, days: list[DaySamples]) -> tuple[np.ndarray, np.ndarray]:
+        pairs = [self._day(day) for day in days]
+        return np.concatenate([x for x, _ in pairs]), np.concatenate([g for _, g in pairs])
+
+    def _day(self, day: DaySamples) -> tuple[np.ndarray, np.ndarray]:
+        if day.date not in self._known:
+            inputs, gains = [np.empty((0, len(INPUTS)), np.float32)], [np.empty(0)]
+            rows = slice(day.date.toordinal() % STATE_EVERY, None, STATE_EVERY)
+            for side, at, held in sampled_trades(day, self._settings):
+                inputs.append(held.inputs[rows])
+                gains.append(float(day.net[side, at]) - held.net_now[rows])
+            self._known[day.date] = np.concatenate(inputs), np.concatenate(gains)
+        return self._known[day.date]
 
 
 def _fit(x: np.ndarray, gain: np.ndarray) -> lgb.Booster:
@@ -168,15 +180,15 @@ class HoldModel:
         return cls(lgb.Booster(model_str=state["trees"]), state["slope"], state["shift"])
 
 
-def train_hold(days: list[DaySamples], settings: Settings) -> HoldModel:
+def train_hold(days: list[DaySamples], lessons: Lessons) -> HoldModel:
     """Learn from `days`, then shrink the estimates to what held up on later days."""
     guesses, truths = [], []
     size = len(days) // (INNER_FOLDS + 2)
     for fold in range(INNER_FOLDS):
         start = len(days) - (INNER_FOLDS - fold) * size
         stop = start + size if fold < INNER_FOLDS - 1 else len(days)
-        booster = _fit(*_rows(days[: start - GAP_DAYS], settings))
-        x, gain = _rows(days[start:stop], settings)
+        booster = _fit(*lessons.rows(days[: start - GAP_DAYS]))
+        x, gain = lessons.rows(days[start:stop])
         guesses.append(booster.predict(x))
         truths.append(gain)
     guess, truth = np.concatenate(guesses), np.concatenate(truths)
@@ -185,16 +197,22 @@ def train_hold(days: list[DaySamples], settings: Settings) -> HoldModel:
     slope = float((centred * truth).sum() / spread) if spread > 0 else 0.0
     slope = min(max(slope, 0.0), 1.0)  # no skill on later days means no opinion
     shift = float(truth.mean() - slope * guess.mean())
-    return HoldModel(_fit(*_rows(days, settings)), slope, shift)
+    return HoldModel(_fit(*lessons.rows(days)), slope, shift)
 
 
-def cached_hold(folder: Path, days: list[DaySamples], digests: list[str], settings: Settings):
+def cached_hold(
+    folder: Path,
+    days: list[DaySamples],
+    digests: list[str],
+    settings: Settings,
+    lessons: Lessons,
+):
     """Train, or read back the same training from an earlier evening. Returns (model, file)."""
     text = "|".join([str(VERSION), str(FEATURES), settings.trade_key, *digests])
     path = folder / f"hold-{hashlib.sha256(text.encode()).hexdigest()[:20]}.json"
     if path.exists():
         return HoldModel.from_state(json.loads(path.read_text(encoding="utf-8"))), path
-    model = train_hold(days, settings)
+    model = train_hold(days, lessons)
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(model.state()), encoding="utf-8")
     temporary.replace(path)
@@ -220,7 +238,9 @@ def prove(blocks: list[tuple[HoldModel, list[DaySamples]]], settings: Settings) 
     """Each block has a model and the later days it had not seen."""
     improvement, waiting, early = [], [], 0
     for model, days in blocks:
-        trades = list(sampled_trades(days, settings))
+        trades = [
+            (n, *trade) for n, day in enumerate(days) for trade in sampled_trades(day, settings)
+        ]
         if not trades:
             continue
         values = model.gain(np.concatenate([held.inputs for *_, held in trades]))
@@ -229,7 +249,7 @@ def prove(blocks: list[tuple[HoldModel, list[DaySamples]]], settings: Settings) 
         for (number, side, at, held), part in zip(trades, np.split(values, ends[:-1]), strict=True):
             wait = float(days[number].net[side, at])
             waiting.append(wait)
-            sell = first_sell(part, held.bars)
+            sell = first_sell(part, held.bars, settings.stop_points)
             if sell >= 0:
                 early += 1
                 per_day[number] += float(held.net_now[sell]) - wait
