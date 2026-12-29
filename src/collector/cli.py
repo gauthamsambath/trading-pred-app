@@ -7,7 +7,7 @@ import logging
 import os
 import sys
 from collections.abc import Iterator
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from logging.handlers import RotatingFileHandler
 
 import httpx
@@ -24,6 +24,7 @@ from .indexes import INDEXES
 from .storage import LiveStore, SingleInstance, write_parquet
 from .upstox.api import UpstoxApi, UpstoxAuthError, open_upstox
 from .upstox.instruments import Universe
+from .upstox.option_history import DAY_IS_COMPLETE, OptionHistory
 from .upstox.proto import MarketDataFeedV3_pb2 as pb
 from .upstox.recorder import Recorder, subscribe_message
 
@@ -185,6 +186,15 @@ async def check(config: Config, day: date) -> bool:
     return report.complete
 
 
+def save_options(config: Config) -> None:
+    """Keep the real one-minute prices of options that will expire soon."""
+    if config.mock:
+        raise CollectorError("Option history is only saved from real Upstox prices.")
+    # The contract file and these prices are public, so no token is sent.
+    instruments = asyncio.run(UpstoxApi("").instruments())
+    print(OptionHistory(config.history_dir, market.now()).save(instruments))
+
+
 def dhan_histories(config: Config, online: bool) -> list[History]:
     api = None
     if online:
@@ -219,6 +229,7 @@ def parse(arguments: list[str] | None) -> argparse.Namespace:
     commands.add_parser("record", help="record today's live prices until the market closes")
     day = commands.add_parser("check", help="look for gaps in a recorded day")
     day.add_argument("day", nargs="?", type=date.fromisoformat, help="YYYY-MM-DD, default today")
+    commands.add_parser("save-options", help="save real option prices before they expire")
     commands.add_parser("test-dhan", help="small test download that shows what Dhan offers")
     commands.add_parser("download-history", help="download the option history, or resume it")
     commands.add_parser("build-history", help="regroup the downloaded history by contract")
@@ -231,6 +242,12 @@ def run(options: argparse.Namespace, config: Config) -> int:
     elif options.command == "record":
         with SingleInstance(config.live_dir / "recorder.lock"), keep_awake():
             asyncio.run(record(config))
+            if not config.mock and market.now().time() >= time(*DAY_IS_COMPLETE):
+                log.info("Saving the day's one-minute option prices. This takes a few minutes.")
+                save_options(config)
+    elif options.command == "save-options":
+        with keep_awake():
+            save_options(config)
     elif options.command == "check":
         return 0 if asyncio.run(check(config, options.day or market.now().date())) else 1
     elif options.command == "test-dhan":
