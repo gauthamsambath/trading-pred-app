@@ -6,6 +6,8 @@ from datetime import date
 import numpy as np
 
 from .day import FIRST_SIGNAL
+from .holding import HoldModel, first_sell, held_minutes
+from .outcomes import TURNED
 from .risk import DayRisk
 from .samples import DaySamples
 from .settings import Settings
@@ -18,7 +20,7 @@ class Trade:
     signal_bar: int
     exit_bar: int
     confidence: float
-    won: bool  # the target came before the stop
+    won: bool  # the target came before the stop, or would have after an early sale
     reason: int
     lots: int
     rupees: float
@@ -26,15 +28,20 @@ class Trade:
 
 
 def replay_day(
-    day: DaySamples, confidence: np.ndarray, break_even: float, settings: Settings
+    day: DaySamples,
+    confidence: np.ndarray,
+    break_even: float,
+    settings: Settings,
+    hold: HoldModel | None = None,
 ) -> list[Trade]:
-    """`confidence` is (side, bar). One position at a time."""
+    """`confidence` is (side, bar). One position at a time. `hold` turns on early SELL."""
     worst = settings.lot_size * (settings.stop_points + 4 * settings.slippage_points)
     risk = DayRisk(settings.capital, settings.lots, worst)
     trades: list[Trade] = []
     # BUY needs a full minute above the line, so take the weaker of two readings in a row.
     steady = np.minimum(confidence[:, 1:], confidence[:, :-1])
-    steady = np.where(np.isfinite(day.net[:, 1:]) & np.isfinite(steady), steady, -1.0)
+    can_buy = np.isfinite(day.net[:, 1:]) & day.allowed[:, 1:]
+    steady = np.where(can_buy & np.isfinite(steady), steady, -1.0)
     price_of_lot = np.nan_to_num(day.paid[:, 1:], nan=np.inf) * settings.lot_size
     bar = 0
     while bar < steady.shape[1]:
@@ -53,18 +60,24 @@ def replay_day(
         at = bar + 1
         lots = risk.lots_that_fit(float(day.paid[side, at]), settings.lot_size, allowed.lots)
         units = lots * settings.lot_size
-        rupees = float(day.net[side, at]) * units
+        net, net_wide = float(day.net[side, at]), float(day.net_wide[side, at])
+        exit_bar, reason = int(day.exit_bar[side, at]), int(day.reason[side, at])
+        held = held_minutes(day, side, at, settings) if hold else None
+        if held is not None and (sell := first_sell(hold.gain(held.inputs), held.bars)) >= 0:
+            net, net_wide = float(held.net_now[sell]), float(held.net_now_wide[sell])
+            exit_bar, reason = int(held.sold_bar[sell]), TURNED
+        rupees = net * units
         trade = Trade(
             day.date,
             side,
             at + FIRST_SIGNAL,
-            int(day.exit_bar[side, at]),
+            exit_bar,
             confident,
             bool(day.won[side, at]),
-            int(day.reason[side, at]),
+            reason,
             lots,
             rupees,
-            float(day.net_wide[side, at]) * units,
+            net_wide * units,
         )
         trades.append(trade)
         risk.record(rupees)

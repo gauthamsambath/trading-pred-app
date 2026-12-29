@@ -45,9 +45,9 @@ async def show(config: Config, window: bool) -> None:
         raise CollectorError("The market has closed for today.")
     universe = (await load_universes(api, config, today, session.end))[BANKNIFTY.id]
     options = [c for c in universe.contracts if c.kind != "FUT"]
-    board = Board(session, options)
-    await earlier_today(api, board)
     settings = engine_settings.load(config.home)
+    board = Board(session, options, settings)
+    await earlier_today(api, board)
     file = config.live_dir / "journal" / f"{today}.json"
     screen = Screen(Desk(board, settings, universe.lot_size, config.mock, file))
     async with asyncio.TaskGroup() as tasks:

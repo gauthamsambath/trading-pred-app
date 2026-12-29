@@ -7,15 +7,18 @@ market is moving the way this option needs".
 """
 
 import warnings
+from dataclasses import dataclass
 
 import numpy as np
 
 from .day import MINUTES, OPEN_MINUTE, STEP, Day, Past, fill_forward
 from .pricing import CALL, PUT, delta, implied_vol, theta_per_hour
+from .settings import Settings
 
 VERSION = 1
 STALE = 5  # minutes a price stays usable when nothing newer arrives
 OPENING_RANGE = 15
+CHEAPER_STRIKES = 15  # how far to look for an affordable option
 CHAIN = 10  # strikes each side used for open interest and volume
 MINUTES_A_YEAR = 252 * 375
 
@@ -71,22 +74,63 @@ def pick(table: np.ndarray, columns: np.ndarray) -> np.ndarray:
     return np.where(columns >= 0, values, np.nan)
 
 
-def features(day: Day, past: Past) -> np.ndarray:
-    """Array of (side, minute, feature)."""
+@dataclass
+class Chain:
+    """The option chain at the end of each minute."""
+
+    spot: np.ndarray
+    close: np.ndarray  # (side, minute, strike), repeated for a few minutes when nothing trades
+    middle: np.ndarray  # strike nearest to the index
+    forward: np.ndarray
+    vol: np.ndarray
+    skew: np.ndarray
+    years: np.ndarray
+
+
+def read_chain(day: Day) -> Chain:
+    with warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return _read_chain(day)
+
+
+def choose_strikes(day: Day, settings: Settings) -> tuple[np.ndarray, np.ndarray]:
+    """The strike to buy at each minute, and whether it may be bought. Both (side, minute).
+
+    The first in-the-money strike, or the nearest cheaper one when that costs too much. Where
+    no strike fits, the first in-the-money one is still returned, so the model can learn from
+    those minutes without trading them.
+    """
+    chain = read_chain(day)
+    strikes, allowed = np.empty((2, MINUTES)), np.zeros((2, MINUTES), bool)
+    for side in (CALL, PUT):
+        first = itm_strike(side, chain.spot)
+        strikes[side] = first
+        waiting = np.isfinite(first)
+        for step in range(CHEAPER_STRIKES + 1):
+            strike = first + (1 if side == CALL else -1) * step * STEP
+            premium = pick(chain.close[side], column(day.strikes, strike))
+            with np.errstate(all="ignore"):
+                cheap = waiting & (premium <= settings.max_premium)
+                moves = np.abs(delta(side, chain.forward, strike, chain.years, chain.vol))
+                fits = cheap & ((step == 0) | (moves >= settings.min_delta))
+            strikes[side] = np.where(fits, strike, strikes[side])
+            allowed[side] |= fits
+            waiting &= ~cheap  # even cheaper strikes move less, so stop at the first
+    return strikes, allowed
+
+
+def features(day: Day, past: Past, strikes: np.ndarray | None = None) -> np.ndarray:
+    """Array of (side, minute, feature). `strikes` defaults to the first in-the-money ones."""
     with warnings.catch_warnings(), np.errstate(all="ignore"):
         warnings.simplefilter("ignore", RuntimeWarning)  # minutes with no data become NaN
-        return _features(day, past)
+        return _features(day, past, strikes)
 
 
-def _features(day: Day, past: Past) -> np.ndarray:
-    minutes = np.arange(MINUTES)
-    known = np.isfinite(day.spot[:, 3])
+def _read_chain(day: Day) -> Chain:
     spot = fill_forward(day.spot[:, 3].astype(float), STALE)
-    vix = fill_forward(day.vix.astype(float), 30)
     years = day.years_left()
     close = fill_forward(day.options["close"].astype(float), STALE, axis=1)
 
-    # The option chain: forward price, implied volatility and skew.
     middle = np.round(spot / STEP) * STEP
     forwards = []
     for offset in range(-2, 3):
@@ -103,6 +147,16 @@ def _features(day: Day, past: Past) -> np.ndarray:
 
     vol = np.nanmean([vol_at(CALL, 0), vol_at(PUT, 0)], axis=0)
     skew = (vol_at(PUT, -3) - vol_at(CALL, 3)) / vol
+    return Chain(spot, close, middle, forward, vol, skew, years)
+
+
+def _features(day: Day, past: Past, strikes: np.ndarray | None) -> np.ndarray:
+    minutes = np.arange(MINUTES)
+    known = np.isfinite(day.spot[:, 3])
+    vix = fill_forward(day.vix.astype(float), 30)
+    chain = _read_chain(day)
+    spot, close, middle, years = chain.spot, chain.close, chain.middle, chain.years
+    forward, vol, skew = chain.forward, chain.vol, chain.skew
     premium_to_spot = (forward / spot - 1) * 1e4
 
     # The index. Moves are divided by the size expected from implied volatility.
@@ -163,7 +217,7 @@ def _features(day: Day, past: Past) -> np.ndarray:
     rows = []
     for side in (CALL, PUT):
         way = 1.0 if side == CALL else -1.0
-        strike = itm_strike(side, spot)
+        strike = itm_strike(side, spot) if strikes is None else strikes[side]
         premium = pick(close[side], column(day.strikes, strike))
         values = {
             "is_call": ones * (side == CALL),

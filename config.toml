@@ -27,8 +27,13 @@ capital = 20000
 lots = 1
 lot_size = 30
 # Sell this many premium points above or below the price paid.
-target_points = 45
-stop_points = 30
+target_points = 39
+stop_points = 26
+# Buy the first in-the-money option up to this premium. If it costs more, buy the nearest cheaper
+# strike that still moves at least min_delta points for each point of the index. If there is none,
+# there is no trade. Raise the premium limit if you raise your capital.
+max_premium = 600
+min_delta = 0.45
 # Points lost to the buy/sell spread on each side. The history has no quotes, so this is assumed.
 slippage_points = 2
 # Whole minutes you need to act after a signal.

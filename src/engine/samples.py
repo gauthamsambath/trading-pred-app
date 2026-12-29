@@ -8,18 +8,19 @@ from pathlib import Path
 
 import numpy as np
 
-from .day import FIRST_SIGNAL, LAST_SIGNAL, DaySummary, Past
-from .features import VERSION, features
+from .day import EXIT_BAR, FIRST_SIGNAL, LAST_SIGNAL, DaySummary, Past
+from .features import VERSION, choose_strikes, features
 from .outcomes import outcomes
 from .settings import Settings
 from .sources import Item
 
 log = logging.getLogger("engine")
 
-LAYOUT = 2  # goes up when the saved arrays change
+LAYOUT = 4  # goes up when the saved arrays change
 
 BARS = np.arange(FIRST_SIGNAL, LAST_SIGNAL + 1)
 WINDOW = slice(FIRST_SIGNAL, LAST_SIGNAL + 1)
+AFTER = slice(LAST_SIGNAL + 1, EXIT_BAR)
 
 
 @dataclass
@@ -34,9 +35,24 @@ class DaySamples:
     exit_bar: np.ndarray
     reason: np.ndarray
     paid: np.ndarray
+    allowed: np.ndarray  # an option within the price limit was found
     lost_sight: np.ndarray
     summary: tuple
     half_spread: float  # typical measured half spread, NaN without quotes
+    # For the early SELL signal. The three price arrays are (side, minute, contract).
+    x_after: np.ndarray  # features after the last buying time, while a trade can still be open
+    price_at_entry: np.ndarray
+    touch: np.ndarray
+    contract: np.ndarray
+    price: np.ndarray
+    now_price: np.ndarray
+    now_price_wide: np.ndarray
+    now_bar: np.ndarray
+
+    @property
+    def x_all(self) -> np.ndarray:
+        """Features from the first signal bar until 15:10."""
+        return np.concatenate([self.x, self.x_after], axis=1)
 
     @property
     def usable(self) -> np.ndarray:
@@ -89,23 +105,26 @@ class SampleStore:
             # Remember that the day is unusable, so it is not loaded every evening.
             none = np.empty((2, 0))
             return DaySamples(
-                item.date, np.empty((2, 0, 0)), none, none, none, none, none, none, none, (), np.nan
+                item.date, np.empty((2, 0, 0)), *(none,) * 8, (), np.nan, *(none,) * 8
             )
-        normal = outcomes(day, self._settings)
-        wide = outcomes(day, self._settings, slippage_times=2)
+        strikes, allowed = choose_strikes(day, self._settings)
+        normal = outcomes(day, self._settings, 1, strikes)
+        wide = outcomes(day, self._settings, 2, strikes)
         summary = past.after(day).days[-1]
         spread = np.nan
         if day.half_spread is not None and np.isfinite(day.half_spread).any():
             spread = float(np.nanmedian(day.half_spread))
+        table = features(day, past, strikes)
         return DaySamples(
             item.date,
-            features(day, past)[:, WINDOW],
+            table[:, WINDOW],
             normal.net[:, WINDOW],
             wide.net[:, WINDOW],
             normal.won[:, WINDOW],
             normal.exit_bar[:, WINDOW],
             normal.reason[:, WINDOW],
             normal.paid[:, WINDOW],
+            allowed[:, WINDOW],
             normal.lost_sight[:, WINDOW],
             (
                 summary.date.toordinal(),
@@ -116,6 +135,14 @@ class SampleStore:
                 summary.vix,
             ),
             spread,
+            table[:, AFTER],
+            normal.price_at_entry[:, WINDOW],
+            normal.touch[:, WINDOW],
+            normal.contract[:, WINDOW],
+            normal.price,
+            normal.now_price,
+            wide.now_price,
+            normal.now_bar,
         )
 
     @staticmethod
