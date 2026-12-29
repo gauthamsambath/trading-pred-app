@@ -54,6 +54,12 @@ The environment variable `UPSTOX_SOURCE` chooses where prices come from:
 
 What is realistic: contract names, lot size, expiry days, share keys, the message format, the limit of two connections, and options that follow the index, volatility and time. What is not: the price level, and any pattern you think you see. The moves are random, so profit in practice says nothing about real trading. It does not know NSE holidays or imitate the closing auction, and it takes no orders.
 
+## Save real option prices every day
+
+Upstox gives real one-minute prices of options that have not expired yet, for free. After the close, `record-today.bat` saves them by itself, which takes a few minutes. If you did not record that day, double-click `scripts\save-option-prices.bat` in the evening instead. Once a contract has expired, its prices may no longer be available, so run one of them at least every few days, and always on the evening of an expiry.
+
+It keeps the two nearest expiries of each index, plus any that expire within 16 days, up to 40 days back, for strikes near the money. The training engine uses these days as real option prices.
+
 ## Download option history
 
 This needs a Dhan account with the paid Data API plan.
@@ -81,6 +87,7 @@ Everything is in the `data` folder, as Parquet files that DuckDB and pandas can 
 | `data\replay` | Days opened in the replay, and the pretend trades made there. The training engine never reads this |
 | `data\history\options` | Dhan's data as downloaded, by distance from the money, with a folder for each index |
 | `data\history\contracts` | The same prices regrouped by real strike, with a folder for each index and one file per expiry |
+| `data\history\upstox_contracts` | Real one-minute option prices from Upstox, in the same layout |
 | `data\history\index` | One-minute Nifty 50, Bank Nifty and India VIX from Dhan |
 | `data\history\upstox_index` | The same from Upstox, which is free |
 | `data\engine` | Training results, models and reports, kept apart for real and estimated data |
