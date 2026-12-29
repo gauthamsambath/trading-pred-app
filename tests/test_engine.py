@@ -17,7 +17,7 @@ from engine import cli, upstox_index
 from engine.costs import round_trip
 from engine.day import EXIT_BAR, MINUTES, Day, Past, empty_options
 from engine.evening import PAPER_DAYS, Engine, Registry, folds
-from engine.features import NAMES, features, itm_strike
+from engine.features import NAMES, choose_strikes, features, itm_strike
 from engine.holding import first_sell, held_minutes, train_hold
 from engine.models import Model, Recipe, train
 from engine.outcomes import STOP, TARGET, TIME, TURNED, outcomes
@@ -32,7 +32,8 @@ from engine.stats import deflated_sharpe, longest_losing_run
 
 QUICK = [Recipe("Weighted sum", "linear", {"shrink": 300.0})]
 TODAY = date(2026, 12, 28)
-RICH = Settings(capital=50_000)  # enough to buy any option in the practice market
+WIDE = {"target_points": 45, "stop_points": 30, "max_premium": 5_000}
+RICH = Settings(capital=50_000, **WIDE)  # enough to buy any option in the practice market
 
 
 # Costs and prices
@@ -74,7 +75,7 @@ def set_bar(day: Day, bar: int, **values):
 
 
 def test_target_is_sold_after_the_delay_at_the_price_found_then():
-    day, settings = flat_day(), Settings()
+    day, settings = flat_day(), RICH
     # Signal on bar 20, bought at the open of bar 22 for 502 with slippage. Target is 547.
     set_bar(day, 30, high=560.0)
     set_bar(day, 32, open=540.0)
@@ -165,6 +166,7 @@ def test_the_line_rises_with_losses_and_eases_after_wins():
 
 def test_options_the_cash_cannot_buy_are_skipped(tmp_path):
     (day,) = SampleStore(tmp_path, Settings()).build(PracticeSource(1))
+    day.allowed[:] = True
     day.paid[:] = 700.0  # 21,000 rupees a lot
     day.net[:], day.reason[:] = -30.0, STOP
     sure = np.full(day.net.shape, 0.99)
@@ -185,6 +187,35 @@ def test_one_exception_after_ten_percent():
     risk.record(1_000)
     risk.record(-1_000)
     assert risk.permission(0.4) is None
+
+
+# Strike rule
+
+
+def test_a_cheaper_strike_is_chosen_when_the_usual_one_costs_too_much():
+    source = PracticeSource(20)
+    day = [source.load(item) for item in source.items()][13]  # about a week before expiry
+    spot = day.spot[100, 3]
+    usual = [itm_strike(side, np.array([spot]))[0] for side in (CALL, PUT)]
+    strikes, allowed = choose_strikes(day, Settings(max_premium=5_000))
+    assert strikes[:, 100].tolist() == usual and allowed[:, 100].all()
+
+    place = [int(np.flatnonzero(day.strikes == k)[0]) for k in usual]
+    limits = [float(day.options["close"][side, 100, place[side]]) - 1 for side in (CALL, PUT)]
+    for side, way in ((CALL, 1), (PUT, -1)):
+        loose = Settings(max_premium=limits[side], min_delta=0.3)
+        strikes, allowed = choose_strikes(day, loose)
+        assert strikes[side, 100] == usual[side] + way * 100 and allowed[side, 100]
+        strikes, allowed = choose_strikes(day, replace(loose, min_delta=0.95))
+        assert strikes[side, 100] == usual[side] and not allowed[side, 100]
+
+
+def test_an_option_outside_the_strike_rule_is_never_bought(tmp_path):
+    (day,) = SampleStore(tmp_path, RICH).build(PracticeSource(1))
+    sure = np.full(day.net.shape, 0.99)
+    assert replay_day(day, sure, 0.4, RICH)
+    day.allowed[:] = False
+    assert replay_day(day, sure, 0.4, RICH) == []
 
 
 # Early SELL

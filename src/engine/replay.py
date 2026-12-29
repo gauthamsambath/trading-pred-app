@@ -40,7 +40,8 @@ def replay_day(
     trades: list[Trade] = []
     # BUY needs a full minute above the line, so take the weaker of two readings in a row.
     steady = np.minimum(confidence[:, 1:], confidence[:, :-1])
-    steady = np.where(np.isfinite(day.net[:, 1:]) & np.isfinite(steady), steady, -1.0)
+    can_buy = np.isfinite(day.net[:, 1:]) & day.allowed[:, 1:]
+    steady = np.where(can_buy & np.isfinite(steady), steady, -1.0)
     price_of_lot = np.nan_to_num(day.paid[:, 1:], nan=np.inf) * settings.lot_size
     bar = 0
     while bar < steady.shape[1]:

@@ -14,14 +14,18 @@ class Settings:
     capital: float = 20_000
     lots: int = 1
     lot_size: int = 30
-    target_points: float = 45
-    stop_points: float = 30
+    target_points: float = 39
+    stop_points: float = 26
+    max_premium: float = 600
+    min_delta: float = 0.45
     slippage_points: float = 2
     delay_minutes: int = 1
 
     def __post_init__(self):
         for name, value in asdict(self).items():
-            if value < 0 or (value == 0 and name not in ("slippage_points", "delay_minutes")):
+            if value < 0 or (
+                value == 0 and name not in ("slippage_points", "delay_minutes", "min_delta")
+            ):
                 raise CollectorError(f"In config.toml, {name} under [engine] must be above zero.")
 
     @property

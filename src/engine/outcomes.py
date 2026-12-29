@@ -35,7 +35,13 @@ class Outcomes:
     now_bar: np.ndarray  # and the bar in which that sale happens, or -1
 
 
-def outcomes(day: Day, settings: Settings, slippage_times: float = 1.0) -> Outcomes:
+def outcomes(
+    day: Day,
+    settings: Settings,
+    slippage_times: float = 1.0,
+    strikes: np.ndarray | None = None,
+) -> Outcomes:
+    """`strikes` is (side, minute) and defaults to the first in-the-money ones."""
     shape = (2, MINUTES)
     result = Outcomes(
         np.full(shape, np.nan, np.float32),
@@ -53,7 +59,8 @@ def outcomes(day: Day, settings: Settings, slippage_times: float = 1.0) -> Outco
     wait = 1 + settings.delay_minutes
     spot = day.spot[:, 3]
     for side in (0, 1):
-        columns = column(day.strikes, itm_strike(side, spot))
+        wanted = itm_strike(side, spot) if strikes is None else strikes[side]
+        columns = column(day.strikes, wanted)
         paths: dict[int, tuple] = {}
         for bar in range(FIRST_SIGNAL, LAST_SIGNAL + 1):
             place = columns[bar]

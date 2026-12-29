@@ -9,14 +9,14 @@ from pathlib import Path
 import numpy as np
 
 from .day import EXIT_BAR, FIRST_SIGNAL, LAST_SIGNAL, DaySummary, Past
-from .features import VERSION, features
+from .features import VERSION, choose_strikes, features
 from .outcomes import outcomes
 from .settings import Settings
 from .sources import Item
 
 log = logging.getLogger("engine")
 
-LAYOUT = 3  # goes up when the saved arrays change
+LAYOUT = 4  # goes up when the saved arrays change
 
 BARS = np.arange(FIRST_SIGNAL, LAST_SIGNAL + 1)
 WINDOW = slice(FIRST_SIGNAL, LAST_SIGNAL + 1)
@@ -35,6 +35,7 @@ class DaySamples:
     exit_bar: np.ndarray
     reason: np.ndarray
     paid: np.ndarray
+    allowed: np.ndarray  # an option within the price limit was found
     lost_sight: np.ndarray
     summary: tuple
     half_spread: float  # typical measured half spread, NaN without quotes
@@ -104,15 +105,16 @@ class SampleStore:
             # Remember that the day is unusable, so it is not loaded every evening.
             none = np.empty((2, 0))
             return DaySamples(
-                item.date, np.empty((2, 0, 0)), *(none,) * 7, (), np.nan, *(none,) * 8
+                item.date, np.empty((2, 0, 0)), *(none,) * 8, (), np.nan, *(none,) * 8
             )
-        normal = outcomes(day, self._settings)
-        wide = outcomes(day, self._settings, slippage_times=2)
+        strikes, allowed = choose_strikes(day, self._settings)
+        normal = outcomes(day, self._settings, 1, strikes)
+        wide = outcomes(day, self._settings, 2, strikes)
         summary = past.after(day).days[-1]
         spread = np.nan
         if day.half_spread is not None and np.isfinite(day.half_spread).any():
             spread = float(np.nanmedian(day.half_spread))
-        table = features(day, past)
+        table = features(day, past, strikes)
         return DaySamples(
             item.date,
             table[:, WINDOW],
@@ -122,6 +124,7 @@ class SampleStore:
             normal.exit_bar[:, WINDOW],
             normal.reason[:, WINDOW],
             normal.paid[:, WINDOW],
+            allowed[:, WINDOW],
             normal.lost_sight[:, WINDOW],
             (
                 summary.date.toordinal(),

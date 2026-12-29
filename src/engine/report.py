@@ -106,17 +106,17 @@ def _groups(result: RecipeResult, label) -> list[list]:
 def _capital(evening: Evening) -> str:
     """What the capital can buy, and how much of it one losing trade takes."""
     settings = evening.settings
-    premium = settings.capital / settings.lot_size
-    paid = np.concatenate([d.paid[np.isfinite(d.net)] for d in evening.tested])
-    fits = np.mean(paid <= premium)
-    some = np.mean([(d.paid <= premium).any() for d in evening.tested])
+    most = min(settings.capital / settings.lot_size, settings.max_premium)
+    fits = np.concatenate([d.allowed[np.isfinite(d.net)] for d in evening.tested]).mean()
+    some = np.mean([d.allowed.any() for d in evening.tested])
     lost = np.concatenate([d.net[d.reason == STOP] for d in evening.tested])
     loss = -float(lost.mean()) * settings.lot_size if len(lost) else 0.0
     return (
         f"<h2>What {money(settings.capital)} allows</h2>"
-        f"<p>It buys one lot at a premium of up to ₹{premium:,.0f}. The first in-the-money option "
-        f"was that cheap in {fits:.0%} of unseen minutes, and at some point on {some:.0%} of "
-        f"days. Trades it could not pay for are left out below. A trade that hits its stop loses "
+        f"<p>The engine buys the first in-the-money option up to ₹{most:,.0f} a unit, or else the "
+        f"nearest cheaper strike with a delta of at least {settings.min_delta:g}. It found one in "
+        f"{fits:.0%} of unseen minutes, and at some point on {some:.0%} of "
+        f"days. Trades that did not fit are left out below. A trade that hits its stop loses "
         f"about {money(loss)} on one lot after costs, which is {loss / settings.capital:.1%} of "
         "the capital.</p>"
     )

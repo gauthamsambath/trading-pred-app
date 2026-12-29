@@ -94,7 +94,7 @@ The engine picks the best data it has:
 
 ### What it does
 
-1. For each minute from 9:30 am to 2:30 pm, it works out what buying the first in-the-money call or put would have made. This includes all charges, slippage, one minute for you to act, the stop, the target and the 3:10 pm exit.
+1. For each minute from 9:30 am to 2:30 pm, it works out what buying a call or put would have made. It picks the first in-the-money strike up to ₹600 a unit, or else the nearest cheaper strike with a delta of at least 0.45. This includes all charges, slippage, one minute for you to act, the stop, the target and the 3:10 pm exit.
 2. It trains three methods on past days only, then tests each on the next month, and repeats this through the whole history.
 3. It replays those unseen days with the daily loss rules: 55% confidence to trade, more after losses, half size at 5% down, and a stop at 10%.
 4. It learns when holding is no longer worth its risk, and would show SELL before the stop or target. This is switched on only if it clearly improves trades on unseen days. The report says whether it did.
