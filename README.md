@@ -2,7 +2,7 @@
 
 Desktop app for Nifty 50 and Bank Nifty intraday options. Live call and put meters show buy, hold or sell signals, backed by daily model training and backtesting on historical data.
 
-**Built so far: the data collector, the training engine, the signal screen, a paper trading window and a practice market.** The collector records live prices from Upstox and downloads past option prices from Dhan. The engine trains on that data every evening, backtests on days it has not seen, and decides whether a model is good enough. The screen shows wait, buy, hold or sell for a call and a put. Paper trades use pretend money at live prices. Nothing here can place a real order.
+**Built so far: the data collector, the training engine, the signal screen, a paper trading window, a practice market and a replay of past days.** The collector records live prices from Upstox and downloads past option prices from Dhan. The engine trains on that data every evening, backtests on days it has not seen, and decides whether a model is good enough. The screen shows wait, buy, hold or sell for a call and a put. Paper trades use pretend money at live prices. Nothing here can place a real order.
 
 To see how the parts fit together, open `docs\architecture.html` in a browser.
 
@@ -78,6 +78,7 @@ Everything is in the `data` folder, as Parquet files that DuckDB and pandas can 
 | `data\live\zerodha` | Your Zerodha option trades, one file per day |
 | `data\live\paper` | The paper trading account, one file per day |
 | `data\mock\live` | Practice recordings with invented prices, in the same layout |
+| `data\replay` | Days opened in the replay, and the pretend trades made there. The training engine never reads this |
 | `data\history\options` | Dhan's data as downloaded, by distance from the money, with a folder for each index |
 | `data\history\contracts` | The same prices regrouped by real strike, with a folder for each index and one file per expiry |
 | `data\history\index` | One-minute Nifty 50, Bank Nifty and India VIX from Dhan |
@@ -185,6 +186,29 @@ Every minute, signal and trade goes into `data\live\signals`, one file per day w
 | `signal` | The same, at the moment a side changes, such as WAIT to BUY |
 | `fill` | Each paper order that filled: price, charges, when you pressed the button, and what the screen showed |
 | `trade` | Each finished trade, paper or Zerodha: prices, result after charges, and why the screen said to sell |
+
+## Replay a past day
+
+Double-click `scripts\replay-day.bat` to trade a past market day as if it were live. It needs no account, and opens beside the live app in a window of its own.
+
+1. Pick a date and press **Open day**, or press **Random day**. It starts at 9:15 am with a fresh paper account.
+2. Press **Play** and choose a speed from 1× to 60×. At 60× a whole day takes about six and a half minutes. You can pause at any moment, and pick an option while paused. The order fills when you press **Play**.
+3. The signals and paper trading work as on a live day, and see only what had happened up to that moment.
+
+The line under the buttons says which prices are real:
+
+| Prices | When |
+|---|---|
+| Real ticks and quotes | Days your own recorder saved in full |
+| Real index and option prices for each minute | Recent days, while Upstox still lists the contracts traded that day |
+| Real index and India VIX, estimated options | Older days, back to January 2022 |
+
+- **Inside a minute:** one-minute prices give the open, high, low and close. The path between them, and the gap between buyers and sellers, are filled in, so do not read anything into moves of a few seconds.
+- **Expired contracts:** Upstox removes a contract from its list after it expires. A day opened before that keeps its real option prices for good. Nifty 50 contracts expire weekly, so open a day within the week if you want to keep it.
+- **Lot sizes** of older days are today's, because that is what you would trade now.
+- **Signals** come from the same simple trend rule as on live prices, which is untested.
+- **New days** are not fetched between 9:00 am and 3:45 pm on weekdays, so that live prices are never disturbed. Days you have opened before still work.
+- **Training:** nothing from a replay is used for training. The engine already has these days.
 
 ## For developers
 

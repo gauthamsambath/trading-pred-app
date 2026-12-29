@@ -79,7 +79,7 @@ const View = (() => {
     box.disabled = Boolean(state.position);
     box.title = state.position ? "Sell the option you hold before changing the index." : "";
     put($("chartName"), i.name);
-    const title = `${i.name} signals`;
+    const title = `${state.replay ? "Replay: " : ""}${i.name} signals`;
     if (document.title !== title) { document.title = title; close(); }
   }
   $("index").onchange = () => { close(); send({ type: "index", value: $("index").value }); $("index").blur(); };

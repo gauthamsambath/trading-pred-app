@@ -13,15 +13,17 @@
       if (message.problem) { say(message.problem); problemUntil = Date.now() + 5000; return; }
       if (Date.now() < problemUntil) message.notice ||= notice.textContent;
       View.render(message);
+      Replay.draw(message.replay, send);
     };
     socket.onclose = () => {
       say("The app has stopped, so this screen is frozen. Start the app again.");
       setTimeout(connect, 2000);
     };
   }
-  View.onAction((action) => {
+  function send(action) {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(action));
     else say("Not saved, because the app is not running. Start it and try again.");
-  });
+  }
+  View.onAction(send);
   connect();
 }
