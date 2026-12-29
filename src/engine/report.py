@@ -8,6 +8,7 @@ import numpy as np
 from .day import clock
 from .evening import Evening, RecipeResult
 from .gate import conditions, money
+from .journal import APPS, Lived
 from .outcomes import STOP, TARGET, TIME, TURNED
 from .replay import Trade, daily_rupees
 from .stats import deepest_fall, shuffled_falls, shuffled_losing_runs
@@ -147,6 +148,34 @@ def _early_sell(evening: Evening) -> str:
     )
 
 
+def _own_trades(evening: Evening) -> str:
+    """What you traded yourself, and how much of it the models could learn from."""
+    title = "<h2>Your own trades</h2>"
+    if not evening.own:
+        return title + (
+            "<p>None yet. Trades you make on live prices, on paper or at Zerodha, are saved by the "
+            "signal screen and will show here.</p>"
+        )
+    rows = []
+    for app, name in APPS.items():
+        made = [t.rupees for t in evening.own if t.app == app]
+        if made:
+            won = f"{np.mean([r > 0 for r in made]):.0%}"
+            total = sum(made)
+            rows.append([name, len(made), won, money(total / len(made)), money(total)])
+    lived, days = Lived(evening.own, evening.settings), {d.date: d for d in evening.days}
+    learned = sum(
+        t.date in days and lived.lesson(days[t.date], t)[1] is not None for t in evening.own
+    )
+    return (
+        title
+        + _table(["App", "Trades", "In profit", "Per trade", "Total"], rows, {1, 2, 3, 4})
+        + f"<p>After charges. The models can learn from {learned} of these {len(evening.own)}. The "
+        "rest were bought outside the hours for signals, or on a day whose prices are not stored "
+        "yet. Your trades never count in the checks above.</p>"
+    )
+
+
 def render(evening: Evening) -> str:
     settings, best = evening.settings, evening.best
     first, last = evening.tested[0].date, evening.tested[-1].date
@@ -223,6 +252,7 @@ def render(evening: Evening) -> str:
             f"than {run:.0f}.</p>"
         )
 
+    parts.append(_own_trades(evening))
     parts.append("<h2>What the best method pays attention to</h2>")
     rows = [
         [WORDS.get(name, name.replace("_", " ").capitalize()), f"{share:.0%}"]
