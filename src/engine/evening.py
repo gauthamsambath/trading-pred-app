@@ -13,6 +13,7 @@ from collector.config import CollectorError
 
 from . import gate
 from .features import NAMES
+from .holding import HoldModel, HoldProof, cached_hold, prove, train_hold
 from .models import GAP_DAYS, RECIPES, Model, Recipe, train
 from .replay import Trade, daily_rupees, opening_range_trades, random_trades, replay_day
 from .samples import DaySamples, SampleStore
@@ -55,6 +56,7 @@ class Evening:
     news: list[str]
     live: dict | None
     trial: dict | None
+    early_sell: HoldProof
 
     @property
     def best(self) -> RecipeResult:
@@ -121,7 +123,11 @@ class Engine:
         plan = folds(len(samples))
         tested = samples[plan[0][1].start :]
         digests = [s.digest for s in samples]
-        results = [self._walk(recipe, samples, digests, plan) for recipe in self.recipes]
+        holds = self._walk_holds(samples, digests, plan)
+        blocks = [(h, samples[future]) for h, (_, future) in zip(holds, plan, strict=True)]
+        proof = prove(blocks, self.settings)
+        usable = holds if proof.proven else [None] * len(plan)
+        results = [self._walk(recipe, samples, digests, plan, usable) for recipe in self.recipes]
 
         dates = [d.date for d in tested]
         for result in results:
@@ -149,9 +155,11 @@ class Engine:
 
         evening = Evening(
             self.source.name, self.source.can_go_live, self.settings, samples, tested, results,
-            simple, {}, [], None, None,
+            simple, {}, [], None, None, proof,
         )  # fmt: skip
         newest = train(evening.best.recipe, samples[-MAX_TRAIN_DAYS:], self.settings.trade_key)
+        if proof.proven:
+            newest.hold = train_hold(samples[-MAX_TRAIN_DAYS:], self.settings)
         evening.importance = newest.scorer.importance()
         newest.save(self.folder / "newest.json")
         if self.source.can_go_live:
@@ -160,14 +168,28 @@ class Engine:
         self.registry.save()
         return evening
 
-    def _walk(self, recipe: Recipe, samples, digests, plan) -> RecipeResult:
+    def _walk_holds(self, samples, digests, plan) -> list[HoldModel]:
+        """The early SELL model for every test block, trained only on earlier days."""
+        folder = self.folder / "folds"
+        folder.mkdir(parents=True, exist_ok=True)
+        found, used = [], set()
+        for number, (past, _) in enumerate(plan, 1):
+            model, path = cached_hold(folder, samples[past], digests[past], self.settings)
+            found.append(model)
+            used.add(path)
+            log.info("Early SELL: trained block %s of %s", number, len(plan))
+        for old in set(folder.glob("hold-*.json")) - used:
+            old.unlink()
+        return found
+
+    def _walk(self, recipe: Recipe, samples, digests, plan, holds) -> RecipeResult:
         """Confidence for every unseen day, each from a model trained only on earlier days."""
         cache = self.folder / "folds"
         cache.mkdir(parents=True, exist_ok=True)
         trades: list[Trade] = []
         said, did = [], []
         used = set()
-        for number, (past, future) in enumerate(plan, 1):
+        for number, ((past, future), hold) in enumerate(zip(plan, holds, strict=True), 1):
             # A finished block never needs training again, so only new blocks take time.
             text = "|".join([recipe.key, self.settings.trade_key, *digests[past]])
             path = cache / f"{recipe.key}-{hashlib.sha256(text.encode()).hexdigest()[:20]}.json"
@@ -180,7 +202,7 @@ class Engine:
             confidence = model.confidence(np.stack([d.x for d in samples[future]]))
             log.info("%s: tested block %s of %s", recipe.name, number, len(plan))
             for day, reading in zip(samples[future], confidence, strict=True):
-                trades += replay_day(day, reading, model.break_even, self.settings)
+                trades += replay_day(day, reading, model.break_even, self.settings, hold)
                 usable = day.usable & np.isfinite(reading)
                 said.append(reading[usable])
                 did.append(day.won[usable])
@@ -233,7 +255,7 @@ class Engine:
         for day in days:
             if day.date.isoformat() > since:
                 reading = model.confidence(day.x)
-                trades += replay_day(day, reading, model.break_even, self.settings)
+                trades += replay_day(day, reading, model.break_even, self.settings, model.hold)
         return trades
 
     def _review_trial(self, days: list[DaySamples]) -> list[str]:
