@@ -1,0 +1,140 @@
+"use strict";
+/* The paper trading window. The app on this computer decides everything; this only draws it. */
+{
+  const $ = (id) => document.getElementById(id);
+  const number = (v, digits = 0) => v == null ? "–" : v.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const rupees = (v) => `${Math.round(v) === 0 ? "" : v < 0 ? "−" : "+"}₹${number(Math.abs(Math.round(v)))}`;
+  const tone = (v) => (Math.round(v) > 0 ? "gain" : Math.round(v) < 0 ? "loss" : "");
+  const title = (side, strike) => `${side === "call" ? "Call" : "Put"} ${number(strike)}`;
+  const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  const make = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
+  let state, socket, picked = null, limit = false, problemUntil = 0;
+
+  const say = (text) => { put($("notice"), text); $("notice").hidden = false; problemUntil = Date.now() + 6000; };
+  function send(action) {
+    if (socket.readyState === WebSocket.OPEN) { problemUntil = 0; socket.send(JSON.stringify(action)); }
+    else say("Not sent, because the app is not running. Start it and try again.");
+  }
+
+  function pick(side, strike) {
+    picked = { side, strike };
+    if (limit) $("price").value = (quote()?.ask ?? 0).toFixed(2);
+    draw();
+  }
+  const quote = () => picked && state?.chain.find((row) => row.strike === picked.strike)?.[picked.side];
+
+  function kind(isLimit) {
+    limit = isLimit;
+    $("market").setAttribute("aria-pressed", !limit);
+    $("limit").setAttribute("aria-pressed", limit);
+    $("price").disabled = !limit;
+    $("price").value = limit && quote()?.ask ? quote().ask.toFixed(2) : "";
+    draw();
+  }
+  $("market").onclick = () => kind(false);
+  $("limit").onclick = () => kind(true);
+  $("lots").oninput = $("price").oninput = () => draw();
+  const typed = (id) => Number($(id).value.replace(/[,₹\s]/g, ""));
+
+  $("order").onsubmit = (event) => {
+    event.preventDefault();
+    const lots = typed("lots"), price = typed("price");
+    if (!Number.isInteger(lots) || lots < 1) return say("Lots must be a whole number, 1 or more.");
+    if (limit && !(price > 0)) return say("Enter a limit price above zero.");
+    if (picked) send({ type: "buy", ...picked, lots, limit: limit ? price : null });
+  };
+  $("sellAll").onclick = () => {
+    const h = state.holding;
+    if (h) send({ type: "sell", side: h.side, strike: h.strike, lots: h.lots, limit: null });
+  };
+  $("reset").onsubmit = (event) => { event.preventDefault(); send({ type: "reset", value: typed("start") }); };
+
+  function chain() {
+    const body = $("chain").tBodies[0];
+    if (body.rows.length !== state.chain.length || body.dataset.first !== String(state.chain[0]?.strike)) {
+      body.dataset.first = state.chain[0]?.strike;
+      body.replaceChildren(...state.chain.map(({ strike }) => {
+        const buy = (side) => make("td", {}, make("button", { type: "button", onclick: () => pick(side, strike) }));
+        return make("tr", {}, make("td"), buy("call"), make("td", { className: "strike", textContent: number(strike) }), buy("put"), make("td"));
+      }));
+    }
+    state.chain.forEach((row, n) => {
+      const [callBid, callBuy, , putBuy, putBid] = body.rows[n].cells;
+      body.rows[n].className = row.middle ? "middle" : "";
+      put(callBid, number(row.call?.bid, 2));
+      put(putBid, number(row.put?.bid, 2));
+      for (const [cell, side] of [[callBuy, "call"], [putBuy, "put"]]) {
+        const button = cell.firstElementChild;
+        put(button, number(row[side]?.ask, 2));
+        button.disabled = !row[side]?.ask;
+        button.setAttribute("aria-label", `Pick ${title(side, row.strike)}`);
+        button.setAttribute("aria-pressed", picked?.side === side && picked.strike === row.strike);
+      }
+    });
+  }
+
+  function orders() {
+    const text = JSON.stringify(state.orders);
+    if ($("orders").dataset.text === text) return;
+    $("orders").dataset.text = text;
+    if (!state.orders.length) { $("orders").replaceChildren(make("p", { textContent: "None yet." })); return; }
+    $("orders").replaceChildren(make("table", {}, make("tbody", {}, ...state.orders.map((o) => {
+      const what = make("td", { textContent: `${o.action === "buy" ? "Buy" : "Sell"} ${title(o.side, o.strike)} × ${o.lots}` });
+      if (o.note) what.append(make("small", { textContent: o.note }));
+      const end = make("td", { textContent: o.state === "filled" ? `₹${number(o.price, 2)}` : o.state === "cancelled" ? "Cancelled" : o.limit ? `Waiting for ₹${number(o.limit, 2)} ` : "Filling… " });
+      if (o.state === "waiting") end.append(make("button", { type: "button", textContent: "Cancel", onclick: () => send({ type: "cancel" }) }));
+      return make("tr", {}, make("td", { textContent: o.time }), what, end);
+    }))));
+  }
+
+  function draw() {
+    if (!state) return;
+    const a = state.account, h = state.holding, q = quote();
+    put($("spot"), number(state.index, 2));
+    put($("expiry"), `Options expiring ${state.expiry}`);
+    put($("clock"), state.time);
+    put($("source"), state.source);
+    $("source").classList.toggle("real", state.real);
+    if (Date.now() > problemUntil) { $("notice").hidden = !state.notice; put($("notice"), state.notice); }
+    $("note").hidden = !state.note;
+    put($("note"), state.note);
+    put($("value"), `₹${number(a.value)}`);
+    put($("result"), rupees(a.result));
+    $("result").className = tone(a.result);
+    put($("cash"), `₹${number(a.cash)}`);
+    chain();
+    $("holding").hidden = !h;
+    if (h) {
+      put($("heldName"), `Holding ${title(h.side, h.strike)}, ${h.lots} ${h.lots > 1 ? "lots" : "lot"}`);
+      put($("heldResult"), rupees(h.rupees));
+      put($("heldText"), `After charges. You paid ₹${number(h.paid, 2)} and it sells for ₹${number(h.bid, 2)} now.`);
+      $("sellAll").disabled = state.waiting;
+    }
+    put($("orderName"), picked ? `Buy ${title(picked.side, picked.strike)}` : "Pick an option from the table");
+    const price = limit ? typed("price") : q?.ask, cost = price * typed("lots") * state.lot_size;
+    put($("cost"), !picked ? "" : cost > 0 ? `About ₹${number(cost)} plus charges for ${number(typed("lots") * state.lot_size)} units.` : "No price right now.");
+    $("buy").disabled = !picked || !(cost > 0) || state.waiting;
+    put($("buy"), state.waiting ? "An order is waiting" : "Buy on paper");
+    orders();
+  }
+
+  function fromAddress() {
+    const [side, strike] = location.hash.slice(1).split("-");
+    if (["call", "put"].includes(side) && Number(strike)) pick(side, Number(strike));
+  }
+  window.addEventListener("hashchange", fromAddress);
+
+  function connect() {
+    socket = new WebSocket(`ws://${location.host}/paper/live`);
+    socket.onmessage = (event) => {
+      const message = JSON.parse(event.data);
+      if (message.problem) return say(message.problem);
+      state = message;
+      draw();
+    };
+    socket.onclose = () => { say("The app has stopped, so this window is frozen. Start the app again."); problemUntil = Infinity; setTimeout(connect, 2000); };
+    socket.onopen = () => { problemUntil = 0; };
+  }
+  fromAddress();
+  connect();
+}

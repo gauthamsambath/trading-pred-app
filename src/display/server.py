@@ -13,6 +13,7 @@ from websockets.http11 import Request, Response
 
 from collector import market
 from collector.config import CollectorError
+from paper.window import Window
 
 from .desk import Desk
 
@@ -20,22 +21,27 @@ log = logging.getLogger("display")
 
 HOST, PORT = "127.0.0.1", 8770
 WEB = Path(__file__).parent / "web"
+PAPER_WEB = Path(__file__).parents[1] / "paper" / "web"
 PAGES = {
-    "/": ("index.html", "text/html"),
-    "/view.css": ("view.css", "text/css"),
-    "/view.js": ("view.js", "text/javascript"),
-    "/live.js": ("live.js", "text/javascript"),
+    "/": (WEB / "index.html", "text/html"),
+    "/view.css": (WEB / "view.css", "text/css"),
+    "/view.js": (WEB / "view.js", "text/javascript"),
+    "/live.js": (WEB / "live.js", "text/javascript"),
+    "/paper": (PAPER_WEB / "index.html", "text/html"),
+    "/paper.css": (PAPER_WEB / "paper.css", "text/css"),
+    "/paper.js": (PAPER_WEB / "paper.js", "text/javascript"),
 }
+SIGNALS, PAPER = "/live", "/paper/live"  # live connections of the two windows
 REFRESH_SECONDS = 0.5
 
 
 def page(_: ServerConnection, request: Request) -> Response | None:
-    if request.path == "/live":
+    if request.path in (SIGNALS, PAPER):
         return None  # carry on and open the live connection
     if request.path not in PAGES:
         return Response(http.HTTPStatus.NOT_FOUND, "Not Found", Headers(), b"")
-    name, kind = PAGES[request.path]
-    body = (WEB / name).read_bytes()
+    file, kind = PAGES[request.path]
+    body = file.read_bytes()
     headers = Headers(
         {
             "Content-Type": f"{kind}; charset=utf-8",
@@ -48,29 +54,46 @@ def page(_: ServerConnection, request: Request) -> Response | None:
 
 
 class Screen:
-    def __init__(self, desk: Desk, port: int = PORT):
-        self._desk, self._port = desk, port
-        self._windows: set[ServerConnection] = set()
+    """The signal screen and the paper trading window. Both share one live price feed."""
 
-    def _state(self) -> str:
-        return json.dumps(self._desk.snapshot(market.now()), allow_nan=False)
+    def __init__(self, desk: Desk, paper: Window | None = None, port: int = PORT):
+        self._parts = {SIGNALS: desk} | ({PAPER: paper} if paper else {})
+        self._port = port
+        self._windows: dict[str, set[ServerConnection]] = {path: set() for path in self._parts}
+
+    def _state(self, path: str) -> str:
+        return json.dumps(self._parts[path].snapshot(market.now()), allow_nan=False)
+
+    def _refresh(self) -> None:
+        for path, windows in self._windows.items():
+            if windows:
+                broadcast(windows, self._state(path))
 
     async def _window(self, socket: ServerConnection) -> None:
-        self._windows.add(socket)
+        path = socket.request.path
+        if path not in self._parts:
+            return
+        self._windows[path].add(socket)
         try:
-            await socket.send(self._state())
+            await socket.send(self._state(path))
             async for text in socket:
                 try:
-                    self._desk.act(json.loads(text), market.now())
+                    self._parts[path].act(json.loads(text), market.now())
                 except CollectorError as error:
                     await socket.send(json.dumps({"problem": str(error)}))
                 except (ValueError, AttributeError):
                     log.warning("The screen sent something unreadable")
-                broadcast(self._windows, self._state())
+                self._refresh()
         except ConnectionClosed:
             pass
         finally:
-            self._windows.discard(socket)
+            self._windows[path].discard(socket)
+
+    def _update(self) -> None:
+        # Paper orders fill first, so the signal screen shows them straight away.
+        for path in (PAPER, SIGNALS):
+            if path in self._parts:
+                self._parts[path].update(market.now())
 
     async def run(self, ready=lambda url: None) -> None:
         # Only this app's own page may connect, not a website open in another tab.
@@ -78,6 +101,6 @@ class Screen:
         async with serve(self._window, HOST, self._port, process_request=page, origins=own):
             ready(own[0])
             while True:
-                self._desk.update(market.now())
-                broadcast(self._windows, self._state())
+                self._update()
+                self._refresh()
                 await asyncio.sleep(REFRESH_SECONDS)

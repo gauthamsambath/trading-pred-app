@@ -1,6 +1,6 @@
 """The newest prices, and the index minute by minute, built from live feed rows."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 
 import numpy as np
@@ -23,6 +23,8 @@ class Quote:
     bid: float | None
     ask: float | None
     seen: datetime
+    bids: list[tuple[float, int]] = field(default_factory=list)  # best first, as (price, units)
+    asks: list[tuple[float, int]] = field(default_factory=list)
 
     @property
     def sell_at(self) -> float:
@@ -31,6 +33,12 @@ class Quote:
     @property
     def buy_at(self) -> float:
         return self.ask or self.price
+
+
+def _levels(row: dict, way: str) -> list[tuple[float, int]]:
+    """The five best prices on offer. A level without a price or a size is left out."""
+    found = [(row.get(f"{way}_price_{n}"), row.get(f"{way}_quantity_{n}")) for n in range(1, 6)]
+    return [(price, int(size)) for price, size in found if price and size]
 
 
 class Board:
@@ -73,7 +81,14 @@ class Board:
                 if 0 <= self.bar(now) < MINUTES:
                     self._vix[self.bar(now)] = price
             elif key in self._places:
-                quote = Quote(price, row.get("bid_price_1"), row.get("ask_price_1"), now)
+                quote = Quote(
+                    price,
+                    row.get("bid_price_1"),
+                    row.get("ask_price_1"),
+                    now,
+                    _levels(row, "bid"),
+                    _levels(row, "ask"),
+                )
                 self._quotes[self._places[key]] = quote
                 is_put, strike = self._places[key]
                 if 0 <= self.bar(now) < MINUTES and strike % step == 0:
