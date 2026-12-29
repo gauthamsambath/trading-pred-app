@@ -113,6 +113,8 @@ class Desk:
         quote = self.board.quote(SIDES[side], self.board.strike(SIDES[side]))
         if quote is None:
             return "No price for this option yet."
+        if not self.board.suits(SIDES[side]):
+            return f"No option up to ₹{self.settings.max_premium:,.0f} moves enough with the index."
         if quote.bid and quote.ask and quote.ask - quote.bid > 4 * self.settings.slippage_points:
             return "Buyers and sellers are too far apart right now."
         if not self._lots(quote.buy_at):
