@@ -18,7 +18,7 @@ from engine.costs import round_trip
 from engine.day import EXIT_BAR, MINUTES, Day, Past, empty_options
 from engine.evening import PAPER_DAYS, Engine, Registry, folds
 from engine.features import NAMES, choose_strikes, features, itm_strike
-from engine.holding import first_sell, held_minutes, train_hold
+from engine.holding import Lessons, first_sell, held_minutes, train_hold
 from engine.models import Model, Recipe, train
 from engine.outcomes import STOP, TARGET, TIME, TURNED, outcomes
 from engine.pricing import CALL, PUT, implied_vol, price
@@ -267,7 +267,7 @@ def test_holding_inputs_never_use_the_future(tmp_path):
 
 def test_early_sell_stays_silent_when_prices_are_random(tmp_path):
     days = SampleStore(tmp_path, RICH).build(PracticeSource(120))
-    model = train_hold(days, RICH)
+    model = train_hold(days, Lessons(RICH))
     held = held_minutes(days[5], CALL, 60, RICH)
     assert first_sell(model.gain(held.inputs), held.bars) == -1
 
