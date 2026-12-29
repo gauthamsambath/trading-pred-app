@@ -645,7 +645,7 @@ def test_dhan_wins_where_both_brokers_have_a_day(tmp_path, practice_day):
     write_index(history, "BANKNIFTY", day.date, day.spot)
     write_index(history, "INDIAVIX", day.date, np.repeat(day.vix[:, None], 4, 1))
 
-    def save(folder, extra, keep):
+    def save(folder, extra, keep, volume=60.0):
         side, bar, place = np.indices(day.options["open"].shape).reshape(3, -1)[:, ::keep]
         times = pa.array([seconds(day.date, int(b)) for b in bar], pa.int64())
         values = {n: day.options[n][side, bar, place].astype(float) + extra for n in OHLC}
@@ -655,7 +655,7 @@ def test_dhan_wins_where_both_brokers_have_a_day(tmp_path, practice_day):
                 "side": ["PE" if s else "CE" for s in side],
                 "strike": day.strikes[place],
                 **values,
-                "volume": np.full(len(bar), 60.0),
+                "volume": np.full(len(bar), volume),
                 "oi": np.full(len(bar), 900.0),
                 "expiry_code": pa.nulls(len(bar), pa.int32()),  # Upstox has none
             }
@@ -671,6 +671,8 @@ def test_dhan_wins_where_both_brokers_have_a_day(tmp_path, practice_day):
     assert extra() == pytest.approx(7, abs=0.01)
     save("contracts", 0, keep=1)
     assert extra() == pytest.approx(0, abs=0.01)
+    save("contracts", 0, keep=1, volume=0.0)  # repeated prices from minutes without a trade
+    assert extra() == pytest.approx(7, abs=0.01)
     save("contracts", 0, keep=17)  # Dhan's day is too patchy to use
     assert extra() == pytest.approx(7, abs=0.01)
 

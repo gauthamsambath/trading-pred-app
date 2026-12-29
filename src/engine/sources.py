@@ -223,11 +223,12 @@ class RealSource:
         rows["bar"] = _bar_of(rows.pop("seconds"))
         rows["side"] = np.asarray(rows["side"], int)
         for name in FIELDS:
-            values = np.ma.filled(rows[name].astype(float), np.nan)
-            # A price of zero means the broker had none.
-            rows[name] = (
-                values if name in ("volume", "oi") else np.where(values > 0, values, np.nan)
-            )
+            rows[name] = np.ma.filled(rows[name].astype(float), np.nan)
+        # Upstox repeats the last price in minutes when nobody traded. That is not a price
+        # anyone could have had. A price of zero means the broker had none.
+        for name in ("open", "high", "low", "close"):
+            real = (rows[name] > 0) & (rows["volume"] != 0)
+            rows[name] = np.where(real, rows[name], np.nan)
         days = rows.pop("day").astype("datetime64[D]")
         edges = np.flatnonzero(np.diff(days.astype(int))) + 1
         starts = [0, *edges.tolist()] if len(days) else []
