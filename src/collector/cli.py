@@ -33,15 +33,20 @@ RETRY_SECONDS = 30
 
 
 @contextlib.contextmanager
-def keep_awake() -> Iterator[None]:
-    """Stop Windows from going to sleep while recording. The screen may still turn off."""
+def keep_awake(screen: bool = False) -> Iterator[None]:
+    """Stop Windows from going to sleep. The screen may still turn off, unless `screen` is set.
+
+    Closing the lid still puts the computer to sleep. On battery, many laptops ignore the
+    request soon after the screen turns off.
+    """
     if os.name != "nt":
         yield
         return
     import ctypes
 
-    continuous, system_required = 0x80000000, 0x00000001
-    ctypes.windll.kernel32.SetThreadExecutionState(continuous | system_required)
+    continuous, system_required, display_required = 0x80000000, 0x00000001, 0x00000002
+    wanted = continuous | system_required | (display_required if screen else 0)
+    ctypes.windll.kernel32.SetThreadExecutionState(wanted)
     try:
         yield
     finally:

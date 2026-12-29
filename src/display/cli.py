@@ -60,7 +60,7 @@ def main() -> int:
     code = 1
     try:
         config = collector_config.load()
-        with keep_awake():
+        with keep_awake(screen=True):
             asyncio.run(show(config))
     except* CollectorError as group:
         print(f"\nStopped: {group.exceptions[0]}", file=sys.stderr)

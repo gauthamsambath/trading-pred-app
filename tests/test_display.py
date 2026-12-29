@@ -127,6 +127,14 @@ def test_wide_spread_blocks_a_buy(tmp_path):
     assert state["sides"]["call"]["status"] == "OFF"
 
 
+def test_no_buy_when_one_lot_costs_too_much(tmp_path):
+    _, state = rising(tmp_path, capital=20_000)
+    call = state["sides"]["call"]
+    assert call["confidence"] > state["day"]["line"]
+    assert (call["status"], call["lots"]) == ("OFF", 0)
+    assert "You have ₹20,000" in call["why"]
+
+
 def test_stopped_prices_raise_a_warning_and_clear_the_signal(tmp_path):
     m, _ = rising(tmp_path)
     later = moment(m.time + 1)
