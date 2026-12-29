@@ -36,8 +36,9 @@ def session_for(day: date, start: datetime | None = None, end: datetime | None =
     start = start or at(day, 9, 15)
     end = end or at(day, 15, 30)
     cash_end = end
-    if day >= LATE_CLOSE_FROM and end in (at(day, 15, 30), at(day, 15, 40)):
-        # Broker calendars can still list the old 15:30 close, so apply the rule here.
+    if day >= LATE_CLOSE_FROM and at(day, 15, 30) <= end <= at(day, 15, 45):
+        # Upstox lists 15:45, five minutes after trading stops, and other calendars can still
+        # have the old 15:30, so apply the rule here.
         end, cash_end = at(day, 15, 40), at(day, 15, 15)
     return Session(day, start, end, cash_end)
 
