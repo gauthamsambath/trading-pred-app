@@ -40,6 +40,11 @@ header { justify-content: space-between; }
 .facts b { color: var(--ink); }
 .tag { color: var(--warn); border: 1px solid; border-radius: 6px; padding: 3px 10px; font-weight: 600; }
 .tag.real { color: var(--gain); }
+#apps { display: inline-flex; }
+#apps button { border-radius: 0; margin-left: -1px; }
+#apps button:first-child { border-radius: 6px 0 0 6px; margin: 0; }
+#apps button:last-child { border-radius: 0 6px 6px 0; }
+#apps [aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 #notice { margin: 12px 0 0; padding: 10px 14px; border-radius: 6px; background: var(--sell); color: #fff; font-weight: 600; }
 
 #day {

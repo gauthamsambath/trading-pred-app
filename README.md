@@ -2,7 +2,7 @@
 
 Desktop app for BankNifty intraday options. Live call and put meters show buy, hold or sell signals, backed by daily model training and backtesting on historical data.
 
-**Built so far: the data collector, the training engine, the signal screen and a practice market.** The collector records live prices from Upstox and downloads past option prices from Dhan. The engine trains on that data every evening, backtests on days it has not seen, and decides whether a model is good enough. The screen shows wait, buy, hold or sell for a call and a put. None of them can place orders.
+**Built so far: the data collector, the training engine, the signal screen, a paper trading window and a practice market.** The collector records live prices from Upstox and downloads past option prices from Dhan. The engine trains on that data every evening, backtests on days it has not seen, and decides whether a model is good enough. The screen shows wait, buy, hold or sell for a call and a put. Paper trades use pretend money at live prices. Nothing here can place a real order.
 
 ## Set up on Windows
 
@@ -70,6 +70,8 @@ Everything is in the `data` folder, as Parquet files that DuckDB and pandas can 
 | `data\live\ticks` | One file of live updates per day |
 | `data\live\contracts` | That day's Bank Nifty contracts, with lot size and expiry |
 | `data\live\events` | Connections, drops and reconnections |
+| `data\live\signals` | Every minute, signal and trade from the signal screen |
+| `data\live\paper` | The paper trading account, one file per day |
 | `data\mock\live` | Practice recordings with invented prices, in the same layout |
 | `data\history\options` | Dhan's data as downloaded, by distance from the money |
 | `data\history\contracts` | The same prices regrouped by real strike, one file per expiry |
@@ -117,14 +119,37 @@ Your capital, lots, target and stop are in `config.toml` under `[engine]`. Chang
 Double-click `scripts\practice-app.bat` to try it on simulated prices at any hour. `scripts\open-app.bat` opens it on live Upstox prices during market hours. Closing the black window stops the app. Your trades and capital for the day are saved and come back when you open it again.
 
 - **Bars and line:** a bar is the confidence that the trade reaches its target before its stop. The line is the confidence needed right now, and it rises as the day's losses grow. BUY shows after two finished minutes in a row above the line.
-- **Buying:** the app cannot place orders. Buy at your broker, then press **I bought this call** or **I bought this put** and save the price you paid.
+- **Paper or Zerodha:** you trade somewhere else, and the screen follows. The switch at the top picks whose trades it shows. Each has its own capital, trades and daily limits, so paper losses never count against real money. The screen starts on Paper, unless you still have a Zerodha trade open from earlier that day.
+- **Paper:** trades you make in the paper trading window show here by themselves.
+- **Zerodha:** trade in the Zerodha app, then press **I bought this call** or **I bought this put** and save the price you paid. Reading these trades from Zerodha automatically comes later.
 - **Your money:** a side stays off when one lot costs more than your capital for the day, less any losses so far.
 - **Keep the laptop plugged in with the lid open.** The app keeps the screen on, but Windows can still sleep on battery or with the lid closed, and prices stop while it sleeps.
 - **Holding:** the screen shows HOLD until the stop, the target or 3:10 pm. With simulated prices it also says SELL when the trend turns against you for a minute.
-- **Live prices show no BUY yet.** No model has passed its tests, so both sides stay off. You can still record a trade and follow it to its stop or target.
-- **Simulated signals** come from a simple trend rule in `display.practice` that has never been tested on real prices. In practice, signals can start 5 minutes after the practice market opens, instead of at 9:30 am.
+- **Signals on live prices are untested.** No model has passed its tests yet. While you follow Paper, a simple trend rule gives signals so there is something to practise with, and the top of the screen says they are untested. While you follow Zerodha, both sides stay off. To switch the untested signals off, set `untested_signals_in_paper = false` in `config.toml`.
+- **The trend rule** is in `display.practice`. In practice, signals can start 5 minutes after the practice market opens, instead of at 9:30 am.
 
-Trades are kept in the `journal` folder beside the live recordings, one file per day.
+Trades are kept in the `journal` folder beside the live recordings, one file per day for each of Paper and Zerodha.
+
+## Paper trading
+
+Press **Open paper trading** on the signal screen. It is a pretend trading account that starts with the capital in `config.toml`, ₹20,000, and carries its money from day to day. On live Upstox prices it works during market hours, and on the practice market at any hour.
+
+- **Prices:** an order fills two seconds after you press the button. Buying pays the sellers' prices and selling gets the buyers' prices, using all five levels when the order is large. Zerodha's charges are taken off.
+- **Orders:** market or limit. You can buy options and sell what you hold, one option at a time. It does not write options.
+- **End of the day:** anything still held is sold at 3:20 pm, ten minutes after the signal screen says SELL.
+- **Reset** starts again with any amount you type.
+- **Not the same as real trading:** your order does not move the market, never waits in a queue and is never rejected by a broker. Expect real results to be a little worse.
+
+### What is saved for training
+
+Every minute, signal and trade goes into `data\live\signals`, one file per day with one JSON row per line. Signals you did not act on are saved too, because learning only from the trades you picked would teach the engine your choices, not the market. The training engine does not read these files yet. Practice market data goes to `data\mock\live\signals`.
+
+| Row | Contents |
+|---|---|
+| `minute` | At the end of each minute: index, VIX, the rule's inputs, and for the call and the put the strike, confidence, what the screen showed, and five levels of prices |
+| `signal` | The same, at the moment a side changes, such as WAIT to BUY |
+| `fill` | Each paper order that filled: price, charges, when you pressed the button, and what the screen showed |
+| `trade` | Each finished trade, paper or Zerodha: prices, result after charges, and why the screen said to sell |
 
 ## For developers
 

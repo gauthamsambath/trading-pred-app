@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper trading</title>
+<link rel="stylesheet" href="/view.css">
+<link rel="stylesheet" href="/paper.css">
+</head>
+<body>
+<header>
+  <div class="quote"><h1>Paper trading</h1><b id="spot">–</b><span id="expiry"></span></div>
+  <div class="facts"><span id="clock"></span><strong class="tag">Pretend money</strong><strong class="tag" id="source"></strong></div>
+</header>
+<p id="notice" role="alert" hidden></p>
+<p id="note" hidden></p>
+
+<section id="money" aria-label="Your paper account">
+  <div><span>Account value</span><b id="value">–</b></div>
+  <div><span>Today, after charges</span><b id="result">–</b></div>
+  <div><span>Free to trade with</span><b id="cash">–</b></div>
+  <form id="reset"><label for="start">Start again with, ₹</label><span><input id="start" inputmode="numeric" autocomplete="off" value="20,000"><button>Reset</button></span></form>
+</section>
+
+<div id="desk">
+  <section aria-label="Option prices">
+    <table id="chain"><thead><tr><th colspan="2">Call</th><th>Strike</th><th colspan="2">Put</th></tr>
+      <tr><th>Sell at</th><th>Buy at</th><th></th><th>Buy at</th><th>Sell at</th></tr></thead><tbody></tbody></table>
+  </section>
+  <div>
+    <section id="holding" hidden>
+      <h2 id="heldName"></h2>
+      <p class="pnl" id="heldResult"></p>
+      <p id="heldText"></p>
+      <button type="button" id="sellAll">Sell now</button>
+    </section>
+    <form id="order" novalidate>
+      <h2 id="orderName">Pick an option from the table</h2>
+      <div class="pair" role="group" aria-label="Order type">
+        <button type="button" id="market" aria-pressed="true">Market</button><button type="button" id="limit" aria-pressed="false">Limit</button>
+      </div>
+      <div class="fields">
+        <div><label for="lots">Lots</label><input id="lots" inputmode="numeric" value="1" autocomplete="off"></div>
+        <div><label for="price">Limit price</label><input id="price" inputmode="decimal" autocomplete="off" disabled></div>
+      </div>
+      <p id="cost"></p>
+      <button id="buy" disabled>Buy</button>
+    </form>
+    <section>
+      <h2>Orders today</h2>
+      <div id="orders"></div>
+    </section>
+  </div>
+</div>
+<script src="/paper.js"></script>
+</body>
+</html>

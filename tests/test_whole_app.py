@@ -7,6 +7,7 @@ import subprocess
 import sys
 import urllib.request
 
+import pytest
 import websockets
 
 from collector.config import MOCK_PORT
@@ -31,11 +32,11 @@ def jump(percent: float) -> None:
     urllib.request.urlopen(urllib.request.Request(address, body, method="POST"), timeout=5).close()
 
 
-async def connect():
+async def connect(path: str):
     async with asyncio.timeout(40):
         while True:
             try:
-                return await websockets.connect(f"ws://127.0.0.1:{PORT}/live", origin=URL)
+                return await websockets.connect(f"ws://127.0.0.1:{PORT}{path}", origin=URL)
             except OSError:
                 await asyncio.sleep(0.3)
 
@@ -49,21 +50,33 @@ async def until(window, ready) -> dict:
 
 
 async def trade_once() -> None:
-    async with await connect() as window:
-        state = await until(window, lambda s: s["sides"]["call"]["price"])
+    """Buy and sell in the paper window, and watch the signal screen follow."""
+    async with await connect("/live") as signals, await connect("/paper/live") as paper:
+        state = await until(signals, lambda s: s["sides"]["call"]["price"])
         assert state["source"] == {"real": False, "text": "Simulated prices and signals"}
-        call = state["sides"]["call"]
-        paid = next(row["ask"] for row in call["chain"] if row["strike"] == call["strike"])
-        buy = {"type": "buy", "side": "call", "strike": call["strike"], "price": paid, "lots": 1}
-        await window.send(json.dumps(buy))
-        state = await until(window, lambda s: s["position"])
+        assert state["following"] == "paper"
+        cash = state["day"]["capital"]
+        account = await until(paper, lambda s: affordable(s, cash))
+        strike = affordable(account, cash)
+        order = {"side": "call", "strike": strike, "lots": 1, "limit": None}
+        await paper.send(json.dumps({"type": "buy"} | order))
+        state = await until(signals, lambda s: s["position"])
         assert state["sides"]["call"]["status"] == "HOLD"
+        assert state["position"]["strike"] == strike
         await asyncio.to_thread(jump, -1.5)
-        state = await until(window, lambda s: s["sides"]["call"]["status"] == "SELL")
+        state = await until(signals, lambda s: s["sides"]["call"]["status"] == "SELL")
         assert "stop was hit" in state["sides"]["call"]["why"]
-        await window.send(json.dumps({"type": "sell", "price": state["position"]["bid"]}))
-        state = await until(window, lambda s: s["trades"])
-        assert state["day"]["result"] < 0 and state["position"] is None
+        await paper.send(json.dumps({"type": "sell"} | order))
+        state = await until(signals, lambda s: s["trades"])
+        assert state["position"] is None
+        account = await until(paper, lambda s: s["holding"] is None and not s["waiting"])
+        assert state["day"]["result"] < 0
+        assert state["day"]["result"] == pytest.approx(account["account"]["result"])
+
+
+def affordable(state: dict, cash: float) -> float | None:
+    rows = [r for r in state["chain"] if r["call"] and r["call"]["ask"]]
+    return next((r["strike"] for r in rows if r["call"]["ask"] * 30 < cash - 100), None)
 
 
 def test_buy_hold_and_sell_in_the_running_app(tmp_path):
@@ -79,7 +92,12 @@ def test_buy_hold_and_sell_in_the_running_app(tmp_path):
                 asyncio.run(asyncio.sleep(0.2))
         programs.append(start("display.cli", tmp_path, log, "--no-window"))
         asyncio.run(trade_once())
-        assert list((tmp_path / "data" / "mock").rglob("journal/*.json"))
+        practice = tmp_path / "data" / "mock" / "live"
+        rows = [json.loads(x) for f in practice.glob("signals/*") for x in f.open()]
+        assert {"signal", "fill", "trade"} <= {row["type"] for row in rows}
+        assert list(practice.glob("journal/*-paper.json")) and list(practice.glob("paper/*.json"))
+        # Practice must never reach the folder that holds real prices.
+        assert not (tmp_path / "data" / "live").exists()
     except BaseException:
         log.seek(0)
         print(log.read())

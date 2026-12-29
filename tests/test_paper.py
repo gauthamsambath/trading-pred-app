@@ -1,0 +1,236 @@
+"""The paper account, and the signal screen following its trades."""
+
+import json
+from datetime import timedelta
+
+import pytest
+from test_display import DAY, SPOT, START, Market
+
+from collector.config import CollectorError
+from display.desk import Desk
+from display.record import Recorder, untested_signals
+from engine.costs import round_trip
+from paper.account import Account, Depth, walk
+from paper.fills import Contract
+from paper.window import CLOSE_BAR, Window, depth_on
+
+CALL = Contract("BANKNIFTY", "call", 63_300.0, "2027-01-25", 30)
+OTHER = Contract("BANKNIFTY", "put", 63_600.0, "2027-01-25", 30)
+
+
+class Bench:
+    """An account with prices and time under the test's control."""
+
+    def __init__(self, folder, day=DAY, start=20_000):
+        self.now, self.fresh = START, True
+        self.prices = Depth([(500.0, 300)], [(501.0, 300)])
+        self.account = Account(folder, day, start, lambda contract: self.prices)
+
+    def wait(self, seconds: float):
+        self.now += timedelta(seconds=seconds)
+        self.account.update(self.now, lambda contract: self.fresh)
+
+    def order(self, action, contract=CALL, lots=1, limit=None, wait=2.5):
+        self.account.place(action, contract, lots, limit, self.now)
+        self.wait(wait)
+
+
+def test_a_round_trip_uses_both_sides_of_the_market_and_real_charges(tmp_path):
+    b = Bench(tmp_path)
+    b.order("buy")
+    assert b.account.holding.price == 501
+    b.prices = Depth([(540.0, 300)], [(541.0, 300)])
+    b.order("sell")
+    assert b.account.holding is None
+    earned = 39 * 30 - float(round_trip(501, 540, 30))
+    assert b.account.cash == pytest.approx(20_000 + earned)
+
+
+def test_an_order_takes_two_seconds_and_gets_the_price_at_that_moment(tmp_path):
+    b = Bench(tmp_path)
+    b.order("buy", wait=1)
+    assert b.account.waiting
+    b.prices = Depth([(509.0, 300)], [(510.0, 300)])
+    b.wait(1.5)
+    assert b.account.fills[0].price == 510
+
+
+def test_a_big_order_pays_worse_prices():
+    assert walk([(100.0, 30), (101.0, 30)], 60) == 100.5
+    assert walk([(100.0, 30), (102.0, 15)], 60) == 101  # the last 15 also pay 102
+
+
+def test_limit_orders_wait_for_their_price(tmp_path):
+    b = Bench(tmp_path)
+    b.order("buy", limit=495)
+    b.wait(60)
+    assert b.account.waiting
+    b.prices = Depth([(489.0, 300)], [(490.0, 300)])
+    b.wait(1)
+    assert b.account.fills[0].price == 495
+    b.order("sell", limit=480)  # already on offer, so it gets the better price
+    assert b.account.fills[1].price == 489
+
+
+def test_no_order_fills_without_live_prices(tmp_path):
+    b = Bench(tmp_path)
+    b.fresh = False
+    b.order("buy", wait=10)
+    assert b.account.waiting
+    b.wait(15)
+    assert b.account.orders[0].state == "cancelled" and b.account.cash == 20_000
+
+
+def test_the_account_refuses_what_it_cannot_do(tmp_path):
+    b = Bench(tmp_path)
+    now = b.now
+    for action, contract, lots, limit in [
+        ("sell", CALL, 1, None),  # nothing held: this would be option writing
+        ("buy", CALL, 2, None),  # Rs 30,060
+        ("buy", CALL, 0, None),
+        ("buy", CALL, True, None),
+        ("buy", CALL, 1, -5),
+        ("write", CALL, 1, None),
+    ]:
+        with pytest.raises(CollectorError):
+            b.account.place(action, contract, lots, limit, now)
+    b.order("buy")
+    with pytest.raises(CollectorError):
+        b.account.place("buy", OTHER, 1, None, b.now)
+    with pytest.raises(CollectorError):
+        b.account.place("sell", CALL, 2, None, b.now)
+    with pytest.raises(CollectorError):
+        b.account.reset(50_000, b.now)
+    b.account.place("sell", CALL, 1, None, b.now)
+    with pytest.raises(CollectorError):  # pressed twice
+        b.account.place("sell", CALL, 1, None, b.now)
+
+
+def test_a_price_jump_cannot_make_cash_negative(tmp_path):
+    b = Bench(tmp_path)
+    b.account.place("buy", CALL, 1, None, b.now)
+    b.prices = Depth([(699.0, 300)], [(700.0, 300)])
+    b.wait(3)
+    assert b.account.orders[0].state == "cancelled" and b.account.cash == 20_000
+
+
+def test_a_restart_and_the_next_day_keep_the_money(tmp_path):
+    b = Bench(tmp_path)
+    b.order("buy")
+    again = Bench(tmp_path)
+    assert again.account.holding == b.account.holding and again.account.cash == b.account.cash
+    b.prices = Depth([(480.0, 300)], [(481.0, 300)])
+    b.wait(61)  # the last price seen is saved once a minute
+    tomorrow = Bench(tmp_path, DAY + timedelta(days=1)).account
+    assert tomorrow.holding is None and not tomorrow.fills
+    assert tomorrow.opening == pytest.approx(20_000 - 21 * 30 - float(round_trip(501, 480, 30)))
+    assert "still held" in tomorrow.note
+
+
+class Both(Market):
+    """The signal screen and the paper window on the same prices."""
+
+    def __init__(self, folder, mock=True, untested=True, capital=50_000):
+        super().__init__(folder, mock, capital)
+        self.record = folder / "signals.jsonl"
+        self.account = Account(
+            folder / "paper", DAY, capital, lambda c: depth_on(self.board, c, "BANKNIFTY")
+        )
+        self.paper = Window(self.board, self.account, "BANKNIFTY", 30, mock)
+        self.desk = Desk(
+            self.board, self.settings, 30, mock, self.file, self.account, untested,
+            Recorder(self.record),
+        )  # fmt: skip
+
+    def tick(self, minutes, spot, spread=1.0):
+        super().tick(minutes, spot, spread)
+        now = START + timedelta(minutes=minutes)
+        self.paper.update(now)
+        self.desk.update(now)
+        return self.desk.snapshot(now)
+
+    def order(self, action, strike=63_300.0, side="call", lots=1):
+        order = {"type": action, "side": side, "strike": strike, "lots": lots, "limit": None}
+        self.paper.act(order, START + timedelta(minutes=self.time))
+        return self.tick(self.time + 0.05, self.spot)
+
+    def rows(self, kind):
+        return [r for r in map(json.loads, self.record.open()) if r["type"] == kind]
+
+
+def test_the_screen_follows_paper_trades_by_itself(tmp_path):
+    m = Both(tmp_path, capital=80_000)
+    m.walk(10, 0, SPOT)
+    state = m.walk(24, 15, SPOT)
+    assert state["sides"]["call"]["status"] == "BUY"
+    state = m.order("buy", lots=2)
+    assert (state["sides"]["call"]["status"], state["position"]["lots"]) == ("HOLD", 2)
+    assert state["position"]["entry"] == m.account.fills[0].price
+    state = m.order("sell", lots=1)
+    assert state["position"]["lots"] == 1
+    state = m.order("sell", lots=1)
+    assert state["position"] is None and len(state["trades"]) == 2
+    assert state["day"]["result"] == pytest.approx(m.account.cash - 80_000)
+    assert m.rows("fill")[0]["signal"] == "BUY"
+    # A restart must not count the same trades twice.
+    again = Desk(m.board, m.settings, 30, True, m.file, m.account)
+    again.follow()
+    assert again.trades == m.desk.trades and again.position is None
+
+
+def test_paper_losses_do_not_touch_zerodha(tmp_path):
+    m = Both(tmp_path)
+    m.walk(8, 0, SPOT)
+    m.order("buy", lots=1)
+    m.tick(m.time + 0.1, m.spot - 200)
+    m.spot -= 200
+    m.order("sell")
+    now = START + timedelta(minutes=m.time)
+    assert m.desk.snapshot(now)["day"]["result"] < -2000
+    with pytest.raises(CollectorError):  # paper trades are not typed in
+        m.act(type="buy", side="call", strike=63_300.0, price=800.0, lots=1)
+    state = m.act(type="follow", value="zerodha")
+    assert state["day"]["result"] == 0 and state["trades"] == []
+    assert m.act(type="buy", side="call", strike=63_300.0, price=800.0, lots=1)["position"]
+    assert m.act(type="follow", value="paper")["position"] is None
+
+
+def test_untested_signals_on_live_prices_are_for_paper_only(tmp_path):
+    m = Both(tmp_path, mock=False)
+    m.walk(16, 0, SPOT)
+    state = m.walk(30, 15, SPOT)
+    assert state["sides"]["call"]["status"] == "BUY"
+    assert state["source"]["text"] == "Live Upstox prices, untested signals"
+    state = m.act(type="follow", value="zerodha")
+    call = state["sides"]["call"]
+    assert (call["status"], call["confidence"], call["reasons"]) == ("OFF", None, [])
+    m.walk(34, 15, m.spot)
+    assert not any(m.desk.buy.values())
+
+
+def test_untested_signals_can_be_switched_off(tmp_path):
+    m = Both(tmp_path, mock=False, untested=False)
+    m.walk(16, 0, SPOT)
+    assert m.walk(30, 15, SPOT)["sides"]["call"]["status"] == "OFF"
+    # What the rule would have said is still recorded, so it can be judged later.
+    assert m.rows("minute")[-1]["call"]["confidence"] > 0.5
+    (tmp_path / "config.toml").write_text("[display]\nuntested_signals_in_paper = false\n")
+    assert untested_signals(tmp_path) is False
+
+
+def test_every_minute_is_recorded_once_with_depth(tmp_path):
+    m = Both(tmp_path)
+    m.walk(20, 5, SPOT)
+    rows = m.rows("minute")
+    bars = [row["bar"] for row in rows]
+    assert bars == sorted(set(bars)) and len(bars) >= 19
+    assert rows[-1]["put"]["asks"] and rows[-1]["inputs"]["move_5m"] is not None
+
+
+def test_what_is_held_is_sold_before_the_close(tmp_path):
+    m = Both(tmp_path)
+    m.walk(1, 0, SPOT)
+    m.order("buy")
+    state = m.tick(CLOSE_BAR, SPOT)
+    assert state["position"] is None and state["trades"][0]["why"] == "time"
+    assert m.account.orders[-1].note.startswith("Sold automatically")
