@@ -8,9 +8,10 @@ import numpy as np
 from collector.market import Session
 from collector.upstox.instruments import Instrument
 from collector.upstox.recorder import INDEX_KEY
-from engine.day import MINUTES, Day, Past, empty_options
-from engine.features import NAMES, features, itm_strike
-from engine.pricing import CALL
+from engine.day import MINUTES, STEP, Day, Past, empty_options, strike_grid
+from engine.features import NAMES, choose_strikes, features
+from engine.pricing import CALL, PUT
+from engine.settings import Settings
 
 VIX_KEY = "NSE_INDEX|India VIX"
 STALE_SECONDS = 15
@@ -35,7 +36,7 @@ class Quote:
 class Board:
     """Minutes are counted from the start of the session, so evening practice works too."""
 
-    def __init__(self, session: Session, options: list[Instrument]):
+    def __init__(self, session: Session, options: list[Instrument], settings: Settings):
         self.session = session
         self.expiry: date = min(o.expiry for o in options)
         chain = [o for o in options if o.expiry == self.expiry]
@@ -48,11 +49,16 @@ class Board:
         self.vix: float | None = None
         self._spot = np.full((MINUTES, 4), np.nan)
         self._vix = np.full(MINUTES, np.nan)
+        self._settings = settings
+        self._grid = strike_grid(self.strikes[0], self.strikes[-1])
+        self._options = empty_options(len(self._grid))
+        self._choice: dict[int, tuple[float, bool]] | None = None
 
     def bar(self, now: datetime) -> int:
         return int((now - self.session.start).total_seconds() // 60)
 
     def update(self, rows: list[dict], now: datetime) -> None:
+        self._choice = None
         for row in rows:
             price, key = row["price"], row["key"]
             if not price:
@@ -68,6 +74,11 @@ class Board:
             elif key in self._places:
                 quote = Quote(price, row.get("bid_price_1"), row.get("ask_price_1"), now)
                 self._quotes[self._places[key]] = quote
+                is_put, strike = self._places[key]
+                if 0 <= self.bar(now) < MINUTES and strike % STEP == 0:
+                    place = round((strike - self._grid[0]) / STEP)
+                    side = PUT if is_put else CALL
+                    self._options["close"][side, self.bar(now), place] = price
 
     def add_index(self, bar: int, first: float, high: float, low: float, last: float) -> None:
         if not 0 <= bar < MINUTES:
@@ -81,8 +92,26 @@ class Board:
         return self._quotes.get((side != CALL, strike))
 
     def strike(self, side: int) -> float | None:
-        """The first in-the-money strike right now."""
-        return None if self.spot is None else float(itm_strike(side, np.array(self.spot)))
+        """The strike to buy right now, by the same rule as the backtest."""
+        choice = self._choose()
+        return choice[side][0] if choice else None
+
+    def suits(self, side: int) -> bool:
+        """Whether that strike is within the premium limit and moves enough with the index."""
+        choice = self._choose()
+        return bool(choice and choice[side][1])
+
+    def _choose(self) -> dict[int, tuple[float, bool]] | None:
+        known = np.flatnonzero(np.isfinite(self._spot[:, 3]))
+        if self._choice is None and len(known):
+            strikes, allowed = choose_strikes(self._day(), self._settings)
+            bar = known[-1]
+            self._choice = {s: (float(strikes[s, bar]), bool(allowed[s, bar])) for s in (CALL, PUT)}
+        return self._choice
+
+    def _day(self) -> Day:
+        day, expiry = self.session.day, self.expiry
+        return Day(day, expiry, self._spot, self._vix, self._grid, self._options)
 
     def fresh(self, now: datetime) -> bool:
         seen = self.spot_seen
@@ -95,13 +124,5 @@ class Board:
 
     def readings(self) -> dict[str, np.ndarray]:
         """The engine's index inputs for calls, as one value a minute."""
-        day = Day(
-            self.session.day,
-            self.expiry,
-            self._spot,
-            self._vix,
-            np.array([0.0]),  # option prices are not needed for these inputs
-            empty_options(1),
-        )
-        table = features(day, Past())[CALL]
+        table = features(self._day(), Past())[CALL]
         return {name: table[:, place] for place, name in enumerate(NAMES)}
