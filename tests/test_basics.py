@@ -54,9 +54,10 @@ def test_index_definitions():
         assert index.max_premium * index.lot_size <= 20_000
 
 
-def test_late_close_applies_from_august_2026():
+@pytest.mark.parametrize("minute", [30, 40, 45])  # Upstox listed 15:45 on 29 December 2026
+def test_late_close_applies_from_august_2026(minute):
     before = market.session_for(date(2026, 7, 31))
-    after = market.session_for(date(2026, 8, 3), end=market.at(date(2026, 8, 3), 15, 30))
+    after = market.session_for(date(2026, 8, 3), end=market.at(date(2026, 8, 3), 15, minute))
     assert (before.end.hour, before.end.minute) == (15, 30)
     assert (after.end.hour, after.end.minute) == (15, 40)
     assert (after.cash_end.hour, after.cash_end.minute) == (15, 15)
