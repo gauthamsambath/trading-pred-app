@@ -1,6 +1,6 @@
 """Turn stored market data into `Day` objects.
 
-real       Option prices downloaded from Dhan or recorded live. Only these results count.
+real       Option prices downloaded from Dhan or Upstox, or recorded live. Only these results count.
 estimated  Real index prices, with option prices worked out by formula.
 """
 
@@ -36,6 +36,7 @@ VIX = "INDIAVIX"
 MIN_SPOT_MINUTES = 330  # fewer than this is a holiday session or a broken recording
 MIN_OPTION_SHARE = 0.8  # share of minutes with a price near the money
 IST_SECONDS = 19_800
+HOLIDAY_SHIFT = 4  # days
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,12 @@ class IndexBars:
         return stamp(*(folder / n / file for folder in self._folders for n in (name, VIX)))
 
 
+def _days_in(path: Path) -> set[date]:
+    with connect() as db:
+        rows = db.execute("SELECT DISTINCT time::DATE FROM read_parquet(?)", [str(path)])
+        return {day for (day,) in rows.fetchall()}
+
+
 def _count(bars: np.ndarray) -> int:
     return int(np.isfinite(bars[:, 3]).sum())
 
@@ -120,57 +127,77 @@ class RealSource:
 
     def __init__(self, data: Path, index: Index):
         self.index = index
-        self._contracts = data / "history" / "contracts" / index.id
+        # Dhan first: its prices are used where both brokers have a day.
+        names = ("contracts", "upstox_contracts")
+        self._folders = [data / "history" / name / index.id for name in names]
         self._live = data / "live"
         self._bars = IndexBars(data / "history")
-        self._loaded: tuple[Path, dict] | None = None
+        self._stored: dict[date, list[tuple[Path, set[date]]]] | None = None
+        self._calendar: list[date] = []
+        self._loaded: tuple[date | None, dict[Path, dict]] = (None, {})
 
     def items(self) -> list[Item]:
         found = {}
-        dates = self._expiries()
-        marks = {expiry: stamp(self._file(expiry)) for expiry in dates}
-        for day in sorted(self._bars.days(self.index.id)) if dates else []:
-            expiry = self._expiry(day, dates)
-            if expiry:
-                mark = f"{marks[expiry]}{self._bars.stamp(self.index.id, day)}"
-                found[day] = Item(day, mark, "dhan")
+        self._stored = None  # look at the files again, because they grow
+        for day in sorted(self._bars.days(self.index.id)) if self._files() else []:
+            if paths := self._holding(day)[1]:
+                mark = f"{stamp(*paths)}{self._bars.stamp(self.index.id, day)}"
+                found[day] = Item(day, mark, "history")
         for path in sorted((self._live / "ticks").glob("????-??-??.parquet")):
             day = date.fromisoformat(path.stem)
             older = found.get(day)
             mark = stamp(path, self._live / "contracts" / path.name)
-            # Recorded days have real quotes, so they come first. Dhan fills in if one is broken.
+            # Recorded days have real quotes, so they come first. The history fills in if one
+            # is broken.
             found[day] = Item(day, mark + (older.stamp if older else ""), "live")
         return [found[day] for day in sorted(found)]
 
-    def _file(self, expiry: date) -> Path:
-        return self._contracts / f"{expiry}.parquet"
+    def _files(self) -> dict[date, list[tuple[Path, set[date]]]]:
+        """For each expiry, its files and the days each one has prices for."""
+        if self._stored is None:
+            self._stored = {}
+            for folder in self._folders:
+                for path in sorted(folder.glob("????-??-??.parquet")):
+                    expiry = date.fromisoformat(path.stem)
+                    self._stored.setdefault(expiry, []).append((path, _days_in(path)))
+            self._calendar = expiries(self.index, self._bars.days(self.index.id))
+        return self._stored
 
-    def _expiries(self) -> list[date]:
-        return [
-            date.fromisoformat(p.stem) for p in sorted(self._contracts.glob("????-??-??.parquet"))
-        ]
-
-    def _expiry(self, day: date, dates: list[date]) -> date | None:
+    def _holding(self, day: date) -> tuple[date | None, list[Path]]:
+        """The contract to trade on `day`, and the files with its prices. Best file first."""
+        files = self._files()
         try:
-            return trading_expiry(self.index, day, dates)
+            expiry = trading_expiry(self.index, day, sorted(files))
+            due = trading_expiry(self.index, day, self._calendar)
         except IndexError:  # its contract is not stored yet
-            return None
+            return None, []
+        # When the right contract was never stored, the next one in the folder is a later week or
+        # month, and must not stand in for it. Holidays move an expiry by a few days at most.
+        if abs((expiry - due).days) > HOLIDAY_SHIFT:
+            return None, []
+        return expiry, [path for path, days in files[expiry] if day in days]
 
     def load(self, item: Item) -> Day | None:
         day = self._load_live(item) if item.kind == "live" else None
-        return day or self._load_dhan(item)
+        return day or self._load_history(item)
 
-    def _load_dhan(self, item: Item) -> Day | None:
+    def _load_history(self, item: Item) -> Day | None:
         spot = self._bars.days(self.index.id).get(item.date)
-        expiry = self._expiry(item.date, self._expiries())
-        if spot is None or expiry is None or _count(spot) < MIN_SPOT_MINUTES:
+        if spot is None or _count(spot) < MIN_SPOT_MINUTES:
             return None
-        path = self._file(expiry)
-        if self._loaded is None or self._loaded[0] != path:
-            self._loaded = (path, self._read_expiry(path))
-        rows = self._loaded[1].get(item.date)
-        if rows is None:
-            return None
+        expiry, paths = self._holding(item.date)
+        if self._loaded[0] != expiry:
+            self._loaded = (expiry, {})
+        for path in paths:
+            if path not in self._loaded[1]:
+                self._loaded[1][path] = self._read_expiry(path)
+            rows = self._loaded[1][path].get(item.date)
+            day = self._from_rows(item, expiry, spot, rows) if rows else None
+            if day:
+                return day
+        return None
+
+    def _from_rows(self, item: Item, expiry: date, spot: np.ndarray, rows: dict) -> Day | None:
         strikes = strike_grid(rows["strike"].min(), rows["strike"].max(), self.index.step)
         options = empty_options(len(strikes))
         place = np.round((rows["strike"] - strikes[0]) / self.index.step).astype(int)

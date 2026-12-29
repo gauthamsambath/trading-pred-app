@@ -34,6 +34,7 @@ from engine.stats import deflated_sharpe, longest_losing_run
 
 QUICK = [Recipe("Weighted sum", "linear", {"shrink": 300.0})]
 TODAY = date(2026, 12, 28)
+OHLC = ("open", "high", "low", "close")
 WIDE = {"target_points": 45, "stop_points": 30, "max_premium": 5_000}
 RICH = Settings(capital=50_000, **WIDE)  # enough to buy any option in the practice market
 
@@ -619,11 +620,59 @@ def test_nifty_trades_next_weeks_contract_on_expiry_day(tmp_path):
             )
         file = tmp_path / "history" / "contracts" / "NIFTY" / f"{expiry}.parquet"
         write_parquet(pa.concat_tables(parts), file)
-    real = RealSource(tmp_path, NIFTY)
-    for item, wanted in zip(real.items(), loaded, strict=True):
-        day = real.load(item)
-        assert (day.date, day.expiry) == (wanted.date, wanted.expiry)
-        np.testing.assert_allclose(day.options["close"], wanted.options["close"], rtol=1e-6)
+
+    def check(wanted_days):
+        real = RealSource(tmp_path, NIFTY)
+        for item, wanted in zip(real.items(), wanted_days, strict=True):
+            day = real.load(item)
+            assert (day.date, day.expiry) == (wanted.date, wanted.expiry)
+            np.testing.assert_allclose(day.options["close"], wanted.options["close"], rtol=1e-6)
+
+    check(loaded)
+
+    # Upstox keeps no expired contracts, so its first files start in the middle of a month. The
+    # days before that traded another contract, and must not count as real days.
+    dhan, upstox = (tmp_path / "history" / n / "NIFTY" for n in ("contracts", "upstox_contracts"))
+    upstox.mkdir(parents=True)
+    (dhan / "2026-12-15.parquet").rename(upstox / "2026-12-15.parquet")
+    check(loaded)  # one contract from each broker
+    (dhan / "2026-12-08.parquet").unlink()
+    check(loaded[2:])
+
+
+def test_dhan_wins_where_both_brokers_have_a_day(tmp_path, practice_day):
+    day, history = practice_day, tmp_path / "history"
+    write_index(history, "BANKNIFTY", day.date, day.spot)
+    write_index(history, "INDIAVIX", day.date, np.repeat(day.vix[:, None], 4, 1))
+
+    def save(folder, extra, keep):
+        side, bar, place = np.indices(day.options["open"].shape).reshape(3, -1)[:, ::keep]
+        times = pa.array([seconds(day.date, int(b)) for b in bar], pa.int64())
+        values = {n: day.options[n][side, bar, place].astype(float) + extra for n in OHLC}
+        table = pa.table(
+            {
+                "time": times.cast(pa.timestamp("s", tz="Asia/Kolkata")),
+                "side": ["PE" if s else "CE" for s in side],
+                "strike": day.strikes[place],
+                **values,
+                "volume": np.full(len(bar), 60.0),
+                "oi": np.full(len(bar), 900.0),
+                "expiry_code": pa.nulls(len(bar), pa.int32()),  # Upstox has none
+            }
+        )
+        write_parquet(table, history / folder / "BANKNIFTY" / f"{day.expiry}.parquet")
+
+    def extra():
+        source = RealSource(tmp_path, BANKNIFTY)
+        (item,) = source.items()
+        return np.nanmedian(source.load(item).options["close"] - day.options["close"])
+
+    save("upstox_contracts", 7, keep=1)
+    assert extra() == pytest.approx(7, abs=0.01)
+    save("contracts", 0, keep=1)
+    assert extra() == pytest.approx(0, abs=0.01)
+    save("contracts", 0, keep=17)  # Dhan's day is too patchy to use
+    assert extra() == pytest.approx(7, abs=0.01)
 
 
 def test_results_for_each_index_are_kept_apart(tmp_path, monkeypatch, capsys):
