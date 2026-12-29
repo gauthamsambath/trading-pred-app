@@ -165,3 +165,19 @@ def test_pace_keeps_every_limit(monkeypatch):
 def test_practice_prices_are_never_saved_as_history(tmp_path):
     with pytest.raises(CollectorError, match="real Upstox"):
         cli.save_options(Config(tmp_path, mock=True))
+
+
+@pytest.mark.parametrize(
+    ("hour", "minute", "waited"),
+    [(9, 0, None), (15, 46, 240), (15, 41, 540), (16, 30, 0)],
+)
+def test_recording_is_followed_by_saving_once_prices_are_final(
+    monkeypatch, tmp_path, hour, minute, waited
+):
+    slept, saved = [], []
+    monkeypatch.setattr(cli.market, "now", lambda: market.at(TODAY, hour, minute))
+    monkeypatch.setattr(cli, "sleep", slept.append)
+    monkeypatch.setattr(cli, "save_options", saved.append)
+    cli.save_options_after_close(Config(tmp_path))
+    assert len(saved) == (waited is not None)
+    assert sum(slept) == (waited or 0)

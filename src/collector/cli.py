@@ -7,8 +7,9 @@ import logging
 import os
 import sys
 from collections.abc import Iterator
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from logging.handlers import RotatingFileHandler
+from time import sleep
 
 import httpx
 import pyarrow as pa
@@ -195,6 +196,19 @@ def save_options(config: Config) -> None:
     print(OptionHistory(config.history_dir, market.now()).save(instruments))
 
 
+def save_options_after_close(config: Config) -> None:
+    """The recorder stops a few minutes before Upstox's prices for the day are final."""
+    now = market.now()
+    ready = market.at(now.date(), *DAY_IS_COMPLETE)
+    if now < market.at(now.date(), 15, 30):
+        return  # a holiday, or stopped early
+    if now < ready:
+        log.info("Waiting until %s to save the day's one-minute option prices.", f"{ready:%H:%M}")
+        sleep((ready - now).total_seconds())
+    log.info("Saving one-minute option prices. This takes a few minutes. Leave this window open.")
+    save_options(config)
+
+
 def dhan_histories(config: Config, online: bool) -> list[History]:
     api = None
     if online:
@@ -242,9 +256,8 @@ def run(options: argparse.Namespace, config: Config) -> int:
     elif options.command == "record":
         with SingleInstance(config.live_dir / "recorder.lock"), keep_awake():
             asyncio.run(record(config))
-            if not config.mock and market.now().time() >= time(*DAY_IS_COMPLETE):
-                log.info("Saving the day's one-minute option prices. This takes a few minutes.")
-                save_options(config)
+            if not config.mock:
+                save_options_after_close(config)
     elif options.command == "save-options":
         with keep_awake():
             save_options(config)
