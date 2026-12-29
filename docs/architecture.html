@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the trading app works</title>
+<style>
+/* Same colours and lettering as the signal screen (src/display/web/view.css). */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #121315);
+  --panel: light-dark(#f0f1f2, #1e2023);
+  --rule: light-dark(#d3d5d8, #3a3d42);
+  --ink: light-dark(#15171a, #f1f1ef);
+  --soft: light-dark(#575b61, #a9adb3);
+  --blue: light-dark(#1f5cc4, #8db4ff);
+  --good: light-dark(#0b7f38, #4cc577);
+  --warn: light-dark(#8a5300, #f0b13c);
+  --bad: light-dark(#c62a28, #ff7f78);
+  --words: "Barlow", "Segoe UI", system-ui, sans-serif;
+  --signs: "Barlow Semi Condensed", "Bahnschrift", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 16px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 var(--words); overflow-x: clip; }
+header, section, footer { max-width: 1240px; margin: 0 auto; padding: 0 max(16px, 2.5vw); }
+header { padding-top: 40px; }
+section { padding-top: 56px; }
+footer { padding-block: 48px 40px; color: var(--soft); font-size: 15px; }
+h1 { font: 600 clamp(32px, 4.4vw, 48px)/1.08 var(--signs); max-width: 21em; margin: 0 0 16px; text-wrap: balance; }
+h2 { font: 600 28px/1.2 var(--signs); margin: 0 0 10px; text-wrap: balance; }
+h3 { font: 600 19px/1.3 var(--words); margin: 32px 0 8px; }
+p { max-width: 68ch; margin: 0 0 14px; }
+nav { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 20px 0 0; }
+a { color: var(--blue); }
+code { font: 0.88em/1.4 Consolas, "Cascadia Mono", ui-monospace, monospace; overflow-wrap: anywhere; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0 0; font-size: 16px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 18px 10px 0; border-bottom: 1px solid var(--rule); }
+th { color: var(--soft); font-weight: 600; font-size: 15px; }
+td:first-child { font-weight: 600; }
+td:first-child code { white-space: nowrap; }
+.good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.good, .warn, .bad { font-weight: 600; }
+
+#views { display: flex; flex-wrap: wrap; gap: 8px; margin: 28px 0 0; }
+#views button { font: 600 16px var(--words); color: inherit; min-height: 44px; padding: 0 16px; border: 1px solid var(--rule); border-radius: 6px; background: var(--bg); cursor: pointer; }
+#views button:hover { border-color: var(--ink); }
+#views [aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+:focus-visible { outline: 3px solid #6ba4ff; outline-offset: 2px; }
+#says { min-height: 3.2em; margin: 14px 0 6px; }
+figure { margin: 0; }
+#map { display: block; width: 100%; min-width: 1000px; height: auto; }
+#map rect { fill: var(--panel); stroke: var(--rule); }
+#map .own rect { fill: var(--bg); stroke: var(--ink); stroke-width: 1.5; }
+#map text { fill: var(--ink); font: 14px var(--words); }
+#map .name { font-weight: 600; font-size: 16px; }
+#map .small, #map .zone { fill: var(--soft); }
+#map .zone { font-weight: 600; font-size: 15px; }
+#map path { fill: none; stroke: var(--ink); stroke-width: 1.5; marker-end: url(#tip); }
+#map .gap path { stroke: var(--bad); stroke-width: 2; stroke-dasharray: 7 5; marker-end: url(#tipGap); }
+#map .gap text { fill: var(--bad); font-weight: 600; }
+#map marker path { stroke: none; fill: var(--ink); marker-end: none; }
+#map #tipGap path { fill: var(--bad); }
+#map g { transition: opacity .2s; }
+#map .off { opacity: .16; }
+figcaption { color: var(--soft); font-size: 15px; margin-top: 8px; }
+
+ol.steps { list-style: none; counter-reset: n; padding: 0; margin: 18px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px 28px; }
+.steps li { counter-increment: n; border-top: 2px solid var(--ink); padding-top: 10px; font-size: 16px; }
+.steps li::before { content: counter(n); font: 600 24px/1 var(--signs); color: var(--soft); }
+.steps b { display: block; font-size: 17px; margin: 4px 0; }
+.steps code { display: block; color: var(--soft); margin-top: 6px; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 0 56px; }
+ol.next { padding-left: 1.3em; max-width: 72ch; } .next li { margin-bottom: 12px; }
+@media (max-width: 700px) {
+  thead { display: none; }
+  tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+  td { display: block; border: 0; padding: 2px 0; }
+  td[data-l]::before { content: attr(data-l) ": "; color: var(--soft); font-weight: 400; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media print { #views { display: none; } #map { min-width: 0; } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>The signal screen and the training engine both run, but they are not connected yet</h1>
+  <p>The app is four programs that run on your own computer: the <b>signal app</b>, the <b>recorder</b>, the <b>training engine</b> and a <b>practice market</b>. There is no server in the cloud. The recorder and the engine share prices through files in the <code>data</code> folder.</p>
+  <p>Today the signals come from a simple trend rule that has never been proven. The engine has trained on both indexes, and no model has passed its tests. No part of the app can place a real order.</p>
+  <p class="warn">This page describes the code on 29 December 2026 (commit <code>2e0e183</code>).</p>
+  <nav aria-label="On this page">
+    <a href="#status">What works today</a><a href="#code">The code</a><a href="#signal">How a signal is made</a><a href="#training">How training works</a><a href="#data">Where data is kept</a><a href="#running">Running it</a><a href="#next">What is missing</a>
+  </nav>
+
+  <div id="views" role="group" aria-label="Show on the map">
+    <button data-view="all" aria-pressed="true">Everything</button>
+    <button data-view="live" aria-pressed="false">Market hours</button>
+    <button data-view="practice" aria-pressed="false">Practice</button>
+    <button data-view="evening" aria-pressed="false">Evening training</button>
+    <button data-view="gap" aria-pressed="false">Missing links</button>
+  </div>
+  <p id="says" aria-live="polite">Outside services are on the left. Your programs have a dark outline. Red dashed lines are links that do not exist yet.</p>
+
+  <figure>
+    <div class="scroll">
+    <svg id="map" viewBox="0 0 1200 596" role="img" aria-label="Map of the app. Upstox, Zerodha or the practice market feed the signal app, which shows two windows and saves files. Separately, Upstox and Dhan feed the recorder and downloaders, whose files the training engine reads. The engine's models do not reach the signal app yet.">
+      <defs>
+        <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z"/></marker>
+        <marker id="tipGap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z"/></marker>
+      </defs>
+      <text class="zone" x="20" y="24">While you trade</text>
+      <text class="zone" x="20" y="412">Collecting and learning</text>
+
+      <g data-in="live"><rect x="20" y="40" width="200" height="64" rx="6"/><text class="name" x="34" y="67">Upstox</text><text class="small" x="34" y="89">Live prices</text>
+        <path d="M220 72H328"/><text x="274" y="64" text-anchor="middle">prices</text></g>
+      <g data-in="live"><rect x="20" y="124" width="200" height="64" rx="6"/><text class="name" x="34" y="151">Zerodha</text><text class="small" x="34" y="173">Your orders, read only</text>
+        <path d="M220 156H328"/><text x="274" y="148" text-anchor="middle">your trades</text></g>
+      <g data-in="practice" class="own"><rect x="20" y="208" width="200" height="64" rx="6"/><text class="name" x="34" y="235">Practice market</text><text class="small" x="34" y="257">Invented prices, any hour</text>
+        <path d="M220 240H328"/><text x="274" y="232" text-anchor="middle">prices</text></g>
+
+      <g data-in="live practice" class="own"><rect x="330" y="40" width="210" height="232" rx="6"/><text class="name" x="346" y="70">Signal app</text>
+        <text x="346" y="100">Keeps the latest prices</text><text x="346" y="124">Decides WAIT, BUY,</text><text x="346" y="144">HOLD or SELL</text><text x="346" y="168">Runs the paper account</text><text x="346" y="192">Applies the loss limits</text><text class="small" x="346" y="250">display, paper, zerodha</text></g>
+
+      <g data-in="live practice"><path d="M540 72H978"/><text x="759" y="64" text-anchor="middle">new picture twice a second</text>
+        <rect x="980" y="40" width="200" height="64" rx="6"/><text class="name" x="994" y="67">Signal screen</text><text class="small" x="994" y="89">A window on your laptop</text></g>
+      <g data-in="live practice"><path d="M978 156H542"/><text x="759" y="148" text-anchor="middle">your paper orders</text>
+        <rect x="980" y="124" width="200" height="64" rx="6"/><text class="name" x="994" y="151">Paper trading</text><text class="small" x="994" y="173">A second window</text></g>
+      <g data-in="live practice gap"><path d="M540 240H658"/><text x="599" y="232" text-anchor="middle">saves</text>
+        <rect x="660" y="208" width="200" height="64" rx="6"/><text class="name" x="674" y="235">Signals and trades</text><text class="small" x="674" y="257">One set of files a day</text></g>
+
+      <g data-in="gap" class="gap"><path d="M860 240H1080V338"/><text x="970" y="232" text-anchor="middle">not read yet</text></g>
+      <g data-in="gap" class="gap"><path d="M660 372H435V274"/><text x="449" y="318">No model has passed,</text><text x="449" y="338">and this link is not built</text></g>
+
+      <g data-in="evening gap"><rect x="660" y="340" width="200" height="64" rx="6"/><text class="name" x="674" y="367">Models and reports</text><text class="small" x="674" y="389">data\engine</text></g>
+      <g data-in="evening"><path d="M980 372H862"/><text x="920" y="364" text-anchor="middle">writes</text></g>
+
+      <g data-in="live"><rect x="20" y="426" width="200" height="64" rx="6"/><text class="name" x="34" y="453">Upstox</text><text class="small" x="34" y="475">Second live connection</text>
+        <path d="M220 458H328"/><text x="274" y="450" text-anchor="middle">prices</text></g>
+      <g data-in="live" class="own"><rect x="330" y="426" width="210" height="64" rx="6"/><text class="name" x="346" y="453">Recorder</text><text class="small" x="346" y="475">collector</text></g>
+      <g data-in="live"><path d="M540 458H658"/><text x="599" y="450" text-anchor="middle">every update</text></g>
+      <g data-in="live evening"><rect x="660" y="426" width="200" height="64" rx="6"/><text class="name" x="674" y="453">Recorded days</text><text class="small" x="674" y="475">data\live\ticks</text></g>
+      <g data-in="evening"><path d="M860 458H978"/><text x="919" y="450" text-anchor="middle">reads</text></g>
+
+      <g data-in="evening"><rect x="20" y="512" width="200" height="64" rx="6"/><text class="name" x="34" y="539">Upstox and Dhan</text><text class="small" x="34" y="561">Past prices</text>
+        <path d="M220 544H328"/><text x="274" y="536" text-anchor="middle">history</text></g>
+      <g data-in="evening" class="own"><rect x="330" y="512" width="210" height="64" rx="6"/><text class="name" x="346" y="539">Downloaders</text><text class="small" x="346" y="561">engine and collector</text>
+        <path d="M540 544H658"/><text x="599" y="536" text-anchor="middle">by month</text></g>
+      <g data-in="evening"><rect x="660" y="512" width="200" height="64" rx="6"/><text class="name" x="674" y="539">Past prices</text><text class="small" x="674" y="561">data\history</text>
+        <path d="M860 544H978"/><text x="919" y="536" text-anchor="middle">reads</text></g>
+
+      <g data-in="evening gap" class="own"><rect x="980" y="340" width="200" height="236" rx="6"/><text class="name" x="996" y="370">Training engine</text>
+        <text x="996" y="400">Learns from past days</text><text x="996" y="424">Tests on unseen days</text><text x="996" y="448">Applies the same loss</text><text x="996" y="468">limits as the screen</text><text x="996" y="492">Passes or rejects models</text><text class="small" x="996" y="554">engine</text></g>
+    </svg>
+    </div>
+    <figcaption>On a narrow screen, scroll the map sideways.</figcaption>
+  </figure>
+</header>
+
+<section id="status">
+  <h2>Most parts work on practice prices and wait for their first real day</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Part</th><th>State</th><th>What that is based on</th></tr></thead>
+    <tbody>
+      <tr><td>Practice market</td><td class="good">Working</td><td>Runs on your laptop. It copies the format of Upstox, with random prices.</td></tr>
+      <tr><td>Signal screen</td><td class="warn">Working on practice prices</td><td>Opened on your laptop on practice prices. Not yet used through a live market day.</td></tr>
+      <tr><td>Paper trading</td><td class="warn">Working on practice prices</td><td>Same as the signal screen.</td></tr>
+      <tr><td>Recorder</td><td class="warn">Ready for its first live day</td><td>Your Upstox token, the contract list and the live feed passed a test after market hours. No real day is stored yet.</td></tr>
+      <tr><td>Zerodha trades</td><td class="warn">Built, not tried with your account</td><td>Tested only against a stand-in for Zerodha.</td></tr>
+      <tr><td>Index price history</td><td class="good">Working</td><td>One-minute Nifty 50, Bank Nifty and India VIX prices from Upstox, from January 2022.</td></tr>
+      <tr><td>Option price history</td><td class="bad">No data yet</td><td>The Dhan downloader is built, but needs a Dhan account. The engine has 0 of the 312 days of real option prices it needs.</td></tr>
+      <tr><td>Training engine</td><td class="warn">Working, no model passed</td><td>Trained on both indexes with real index prices and option prices worked out by formula.</td></tr>
+      <tr><td>Trained model on the screen</td><td class="bad">Not built</td><td>The signal app has no code that loads a model.</td></tr>
+      <tr><td>Learning from your paper trades</td><td class="bad">Not built</td><td>Signals and trades are saved, but the engine does not read them.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="code">
+  <h2>The code is six folders, and all of them build on the collector</h2>
+  <p>Everything is Python, except the two windows, which are web pages. The signal app uses the engine's own code for inputs, strike choice, charges and loss limits. That keeps the screen and the backtest on the same rules.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Folder in <code>src</code></th><th>What it does</th><th>Where to look first</th><th>Uses</th></tr></thead>
+    <tbody>
+      <tr><td><code>collector</code></td><td>Connects to Upstox and Dhan, records live prices, downloads past ones. Also holds what everyone shares: market hours, expiry dates, settings and the facts about each index.</td><td data-l="Start with"><code>indexes.py</code>, <code>market.py</code>, <code>upstox\recorder.py</code></td><td data-l="Uses">Nothing else</td></tr>
+      <tr><td><code>engine</code></td><td>Turns stored days into lessons, trains models, backtests them and decides which may go live.</td><td data-l="Start with"><code>evening.py</code>, <code>features.py</code>, <code>gate.py</code>, <code>risk.py</code></td><td data-l="Uses">collector</td></tr>
+      <tr><td><code>display</code></td><td>The signal app: takes in live prices, decides what each side shows, and serves both windows.</td><td data-l="Start with"><code>desk.py</code>, <code>board.py</code>, <code>server.py</code></td><td data-l="Uses">collector, engine, paper, zerodha</td></tr>
+      <tr><td><code>paper</code></td><td>The pretend trading account and its window. It runs inside the signal app.</td><td data-l="Start with"><code>account.py</code>, <code>fills.py</code></td><td data-l="Uses">collector, engine, display</td></tr>
+      <tr><td><code>zerodha</code></td><td>Reads your own orders from Zerodha every two seconds. It runs inside the signal app.</td><td data-l="Start with"><code>reader.py</code></td><td data-l="Uses">collector, paper</td></tr>
+      <tr><td><code>mock_upstox</code></td><td>The practice market.</td><td data-l="Start with"><code>simulator.py</code>, <code>server.py</code></td><td data-l="Uses">collector</td></tr>
+    </tbody>
+  </table></div>
+  <p style="margin-top:16px">Outside <code>src</code>: <code>scripts</code> has the files you double-click, <code>tests</code> has the automatic checks that GitHub runs on Windows and Linux for each change, and <code>config.toml</code> has your settings.</p>
+</section>
+
+<section id="signal">
+  <h2>From a price to BUY or SELL</h2>
+  <p>The signal app repeats this twice a second, for Nifty 50 and Bank Nifty together.</p>
+  <ol class="steps">
+    <li><b>Take in prices</b>The Upstox feed brings the index, India VIX and the options near the money.<code>display\feed.py</code></li>
+    <li><b>Build the minute</b>The board keeps the newest prices, builds one-minute bars and picks the strike to buy.<code>display\board.py</code></li>
+    <li><b>Work out confidence</b>For now this is the trend rule: the last 5 minutes, the last 15, and the distance from the day's average.<code>display\practice.py</code></li>
+    <li><b>Compare with the line</b>The line is the confidence needed now. It rises as the day's losses grow.<code>engine\risk.py</code></li>
+    <li><b>Decide</b>BUY needs two finished minutes in a row above the line, and an option your money can pay for.<code>display\desk.py</code></li>
+    <li><b>Show and save</b>Both windows are updated. Each minute, signal and trade is saved.<code>display\server.py, record.py</code></li>
+  </ol>
+
+  <div class="two">
+    <div>
+      <h3>When it says SELL</h3>
+      <p>Once you hold an option, the first of these to happen turns HOLD into SELL:</p>
+      <table>
+        <thead><tr><th>Reason</th><th>Nifty 50</th><th>Bank Nifty</th></tr></thead>
+        <tbody>
+          <tr><td>Target reached</td><td data-l="Nifty 50">18 points up</td><td data-l="Bank Nifty">39 points up</td></tr>
+          <tr><td>Stop hit</td><td data-l="Nifty 50">12 points down</td><td data-l="Bank Nifty">26 points down</td></tr>
+          <tr><td>End of day</td><td data-l="Nifty 50">3:10 pm</td><td data-l="Bank Nifty">3:10 pm</td></tr>
+          <tr><td>Market turned</td><td colspan="2">Holding has looked like a losing choice for a full minute</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <h3>How the line moves with ₹20,000</h3>
+      <p>The line is never lower than two points above break-even, so it can be higher than shown.</p>
+      <table>
+        <thead><tr><th>Your day so far</th><th>Confidence needed</th></tr></thead>
+        <tbody>
+          <tr><td>Three wins in a row, in profit</td><td data-l="Needs">52%</td></tr>
+          <tr><td>Level or in profit</td><td data-l="Needs">55%</td></tr>
+          <tr><td>Down up to ₹1,000</td><td data-l="Needs">55 to 65%</td></tr>
+          <tr><td>Down ₹1,000 to ₹2,000</td><td data-l="Needs">65 to 75%</td></tr>
+          <tr><td>Down ₹2,000 or more</td><td data-l="Needs">Stopped for the day</td></tr>
+        </tbody>
+      </table>
+      <p style="margin-top:12px">Your rule of one exceptional trade after a 10% loss is in the code at 85%. With ₹20,000 it can never happen, because one more stop would take the day past a 12% loss.</p>
+    </div>
+  </div>
+
+  <h3>How your trades reach the screen</h3>
+  <p>You never trade on the signal screen itself. The paper account and the Zerodha reader both report trades in one shared format, defined in <code>paper\fills.py</code>. The Paper / Zerodha switch picks which list the screen follows. Each has its own capital and daily limits.</p>
+</section>
+
+<section id="training">
+  <h2>A model must pass on days it has never seen</h2>
+  <p>The evening run does this for each index separately. Finished work is kept, so later runs only handle new days.</p>
+  <ol class="steps">
+    <li><b>Load the days</b>Recorded days first, then Dhan's prices. With fewer than 312 real days, option prices are worked out from the index and India VIX.<code>engine\sources.py</code></li>
+    <li><b>Describe each minute</b>36 inputs, such as recent moves, volatility, open interest and time to expiry.<code>engine\features.py</code></li>
+    <li><b>Work out the result</b>What buying a call or put at that minute would have earned, after charges, slippage and a one-minute delay.<code>engine\outcomes.py</code></li>
+    <li><b>Train and test</b>Three methods learn from 250 to 750 past days, then face the next 20. This repeats through the whole history.<code>engine\models.py, evening.py</code></li>
+    <li><b>Replay with your rules</b>The unseen days are traded minute by minute with the same loss limits as the screen.<code>engine\replay.py</code></li>
+    <li><b>Pass or fail</b>A model must earn after costs, beat simple rules, make 200 trades and show more than luck.<code>engine\gate.py</code></li>
+    <li><b>Trial, then live</b>A model that passes is frozen and judged on at least 20 new trading days before it is marked live.<code>engine\evening.py</code></li>
+  </ol>
+  <h3>Result so far: no model passed</h3>
+  <p>On Nifty 50, over 974 unseen days, confidence never went above 50%, and a trade needs 55%. So the engine made no trades. Over the same days, the two simple rules used for comparison lost money on one lot: ₹2.15 lakh for buying opening-range breakouts and ₹1.84 lakh for random trades. These used estimated option prices, and results from estimated prices can never put a model live.</p>
+</section>
+
+<section id="data">
+  <h2>Everything is kept in the <code>data</code> folder on your laptop</h2>
+  <p>Git ignores this folder, so your prices and trades are never uploaded to GitHub.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Folder</th><th>What is in it</th><th>Written by</th><th>Read by</th></tr></thead>
+    <tbody>
+      <tr><td><code>data\live\ticks</code></td><td>Every live update, one file a day</td><td data-l="Written by">Recorder</td><td data-l="Read by">Engine</td></tr>
+      <tr><td><code>data\live\contracts</code></td><td>That day's options, lot sizes and expiry dates</td><td data-l="Written by">Recorder</td><td data-l="Read by">Engine</td></tr>
+      <tr><td><code>data\live\signals</code></td><td>Every minute, signal and trade</td><td data-l="Written by">Signal app</td><td data-l="Read by" class="bad">Nothing yet</td></tr>
+      <tr><td><code>data\live\journal</code>, <code>paper</code>, <code>zerodha</code></td><td>Your trades, the paper account, and orders read from Zerodha</td><td data-l="Written by">Signal app</td><td data-l="Read by">Signal app, when it restarts</td></tr>
+      <tr><td><code>data\history\upstox_index</code></td><td>Past index and India VIX prices</td><td data-l="Written by">Engine's downloader</td><td data-l="Read by">Engine</td></tr>
+      <tr><td><code>data\history\contracts</code></td><td>Past option prices by strike and expiry. Empty until the Dhan download.</td><td data-l="Written by">Dhan downloader</td><td data-l="Read by">Engine</td></tr>
+      <tr><td><code>data\engine</code></td><td>Models, test results and reports for each index</td><td data-l="Written by">Engine</td><td data-l="Read by">Engine and you</td></tr>
+      <tr><td><code>data\mock\live</code></td><td>The same layout as <code>data\live</code>, with invented prices</td><td data-l="Written by">Any program in practice</td><td data-l="Read by">Never the engine</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="running">
+  <h2>What to double-click</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>File in <code>scripts</code></th><th>What it starts</th><th>When</th></tr></thead>
+    <tbody>
+      <tr><td><code>practice-app.bat</code></td><td>The practice market and the signal app</td><td data-l="When">Any time</td></tr>
+      <tr><td><code>open-app.bat</code></td><td>The signal app on live Upstox prices</td><td data-l="When">Market hours</td></tr>
+      <tr><td><code>record-today.bat</code></td><td>The recorder</td><td data-l="When">Before 9:15 am. Stops by itself after 3:40 pm.</td></tr>
+      <tr><td><code>train-now.bat</code></td><td>The index price download, then the training engine</td><td data-l="When">After the market closes</td></tr>
+      <tr><td><code>test-dhan.bat</code>, then <code>download-history.bat</code></td><td>The Dhan download</td><td data-l="When">Once you have a Dhan account</td></tr>
+    </tbody>
+  </table></div>
+  <div class="two">
+    <div>
+      <h3>Real or practice prices</h3>
+      <p>One setting, <code>UPSTOX_SOURCE</code>, decides where prices come from. The practice files set it for you, and everything else uses real Upstox. The rest of the code is the same in both cases.</p>
+      <p>The signal app and the recorder can run together. Upstox allows two live connections, and each uses one.</p>
+    </div>
+    <div>
+      <h3>What keeps it safe</h3>
+      <p>The Upstox token is read-only. The Zerodha part only asks for your orders, and you sign in on Zerodha's own page. The windows can be opened only from your laptop. Your keys stay in <code>secrets.toml</code>, which git ignores.</p>
+    </div>
+  </div>
+</section>
+
+<section id="next">
+  <h2>What is missing before a trained model can guide you</h2>
+  <ol class="next">
+    <li><b>A first real market day.</b> Record a full day, and check that real Upstox behaves the way the practice market assumed.</li>
+    <li><b>Real option prices.</b> Open the Dhan account and download the history. Without it the engine can only use estimated prices.</li>
+    <li><b>A model that passes.</b> This may not happen with today's inputs. The recorder also saves share prices and the order book, and the models do not use those yet.</li>
+    <li><b>The link from model to screen.</b> The signal app has to load the live model and give it all 36 inputs. It does not yet keep earlier days, trading volume or open interest, which some of them need.</li>
+    <li><b>Learning from paper trades.</b> The engine has to read the saved signals, without letting them into the days kept for unseen testing.</li>
+  </ol>
+</section>
+
+<footer>The setup steps and every setting are explained in <code>README.md</code>. Update this page when a part is added or connected.</footer>
+
+<script>
+{
+  const words = {
+    all: "Outside services are on the left. Your programs have a dark outline. Red dashed lines are links that do not exist yet.",
+    live: "During the market, the signal app and the recorder run side by side. Each has its own Upstox connection, so either one can stop without affecting the other.",
+    practice: "The practice market takes the place of Upstox, and the signal app works the same way. Zerodha is off, and files go to a separate practice folder.",
+    evening: "After the close, the engine fetches missing index prices, learns from all stored days and writes a report. It does not need the signal app to be open.",
+    gap: "Two links are missing. Trained models do not reach the signal app, and the engine does not learn from saved signals and paper trades.",
+  };
+  const buttons = document.querySelectorAll("#views button");
+  for (const button of buttons) button.addEventListener("click", () => {
+    const view = button.dataset.view;
+    for (const b of buttons) b.setAttribute("aria-pressed", b === button);
+    document.getElementById("says").textContent = words[view];
+    for (const part of document.querySelectorAll("#map [data-in]"))
+      part.classList.toggle("off", view !== "all" && !part.dataset.in.split(" ").includes(view));
+  });
+}
+</script>
+</body>
+</html>

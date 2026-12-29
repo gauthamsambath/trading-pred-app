@@ -4,6 +4,8 @@ Desktop app for Nifty 50 and Bank Nifty intraday options. Live call and put mete
 
 **Built so far: the data collector, the training engine, the signal screen, a paper trading window and a practice market.** The collector records live prices from Upstox and downloads past option prices from Dhan. The engine trains on that data every evening, backtests on days it has not seen, and decides whether a model is good enough. The screen shows wait, buy, hold or sell for a call and a put. Paper trades use pretend money at live prices. Nothing here can place a real order.
 
+To see how the parts fit together, open `docs\architecture.html` in a browser.
+
 ## Set up on Windows
 
 1. Download this repository into `C:\gautham\Projects\Trading-Pred-App`.
