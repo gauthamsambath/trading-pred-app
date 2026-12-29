@@ -10,6 +10,7 @@ from scipy.special import expit, logit
 
 from .features import NAMES, VERSION
 from .holding import HoldModel
+from .journal import TRADE_WEIGHT, Lived
 from .samples import DaySamples
 
 try:
@@ -63,7 +64,7 @@ def training_rows(days: list[DaySamples], every: int = EVERY):
     return np.concatenate(x), np.concatenate(won), np.concatenate(net)
 
 
-def _fit_trees(x, won, settings: dict) -> dict:
+def _fit_trees(x, won, weight, settings: dict) -> dict:
     options = {
         "objective": "binary",
         "num_leaves": settings["num_leaves"],
@@ -79,11 +80,11 @@ def _fit_trees(x, won, settings: dict) -> dict:
         "force_row_wise": True,
         "verbosity": -1,
     }
-    data = lgb.Dataset(x, label=won.astype(np.int8), feature_name=list(NAMES))
+    data = lgb.Dataset(x, label=won.astype(np.int8), weight=weight, feature_name=list(NAMES))
     return {"trees": lgb.train(options, data, num_boost_round=settings["rounds"]).model_to_string()}
 
 
-def _fit_linear(x, won, settings: dict) -> dict:
+def _fit_linear(x, won, weight, settings: dict) -> dict:
     """Logistic regression with shrinkage, solved by Newton's method."""
     with np.errstate(all="ignore"):
         known = np.isfinite(x)
@@ -98,8 +99,8 @@ def _fit_linear(x, won, settings: dict) -> dict:
     weights = np.zeros(table.shape[1])
     for _ in range(12):
         chance = expit(table @ weights)
-        slope = table.T @ (won - chance) - penalty * weights
-        curve = (table * (chance * (1 - chance))[:, None]).T @ table + np.diag(penalty)
+        slope = table.T @ (weight * (won - chance)) - penalty * weights
+        curve = (table * (weight * chance * (1 - chance))[:, None]).T @ table + np.diag(penalty)
         step = np.linalg.solve(curve, slope)
         weights += step
         if np.abs(step).max() < 1e-6:
@@ -135,8 +136,13 @@ class Scorer:
         return dict(sorted(zip(NAMES, (values / total).tolist(), strict=True), key=lambda p: -p[1]))
 
 
-def _fit(kind: str, x, won, settings: dict) -> Scorer:
-    return Scorer(kind, (_fit_trees if kind == "trees" else _fit_linear)(x, won, settings))
+def _fit(kind: str, x, won, settings: dict, own: tuple | None = None) -> Scorer:
+    """`own` is what your trades add, as features and wins."""
+    weight = np.ones(len(won))
+    if own is not None and len(own[1]):
+        x, won = np.concatenate([x, own[0]]), np.concatenate([won, own[1]])
+        weight = np.concatenate([weight, np.full(len(own[1]), float(TRADE_WEIGHT))])
+    return Scorer(kind, (_fit_trees if kind == "trees" else _fit_linear)(x, won, weight, settings))
 
 
 def _calibrate(scores: np.ndarray, won: np.ndarray) -> tuple[float, float]:
@@ -226,15 +232,24 @@ _PLAIN = (
 )  # fmt: skip
 
 
-def train(recipe: Recipe, days: list[DaySamples], trade_key: str) -> Model:
-    """Learn from `days`, then measure honesty on later parts the model had not seen."""
+def train(
+    recipe: Recipe, days: list[DaySamples], trade_key: str, lived: Lived | None = None
+) -> Model:
+    """Learn from `days`, then measure honesty on later parts the model had not seen.
+
+    `lived` adds your own trades to what is learned, but never to what is measured.
+    """
+
+    def own(days):
+        return lived.rows(days) if lived else None
+
     scores, truths = [], []
     size = len(days) // (INNER_FOLDS + 2)
     for fold in range(INNER_FOLDS):
         start = len(days) - (INNER_FOLDS - fold) * size
         stop = start + size if fold < INNER_FOLDS - 1 else len(days)
         x, won, _ = training_rows(days[: start - GAP_DAYS])
-        scorer = _fit(recipe.kind, x, won, recipe.settings)
+        scorer = _fit(recipe.kind, x, won, recipe.settings, own(days[: start - GAP_DAYS]))
         x, won, _ = training_rows(days[start:stop])
         scores.append(scorer(x))
         truths.append(won)
@@ -242,7 +257,7 @@ def train(recipe: Recipe, days: list[DaySamples], trade_key: str) -> Model:
     x, won, net = training_rows(days)
     return Model(
         recipe,
-        _fit(recipe.kind, x, won, recipe.settings),
+        _fit(recipe.kind, x, won, recipe.settings, own(days)),
         slope,
         shift,
         float(net[won].mean()) if won.any() else 0.0,
