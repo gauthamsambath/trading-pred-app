@@ -40,6 +40,8 @@ class Config:
     upstox_token: str = field(default="", repr=False)
     dhan_client_id: str = field(default="", repr=False)
     dhan_token: str = field(default="", repr=False)
+    zerodha_key: str = field(default="", repr=False)
+    zerodha_secret: str = field(default="", repr=False)
 
     @property
     def live_dir(self) -> Path:
@@ -106,6 +108,7 @@ def load(home: Path | None = None) -> Config:
     except TypeError as error:
         raise CollectorError(f"config.toml has a setting I do not know: {error}") from None
     upstox, dhan = secrets.get("upstox", {}), secrets.get("dhan", {})
+    zerodha = secrets.get("zerodha", {})
     return Config(
         home=home,
         recorder=recorder,
@@ -114,4 +117,6 @@ def load(home: Path | None = None) -> Config:
         upstox_token=str(upstox.get("analytics_token", "")).strip(),
         dhan_client_id=str(dhan.get("client_id", "")).strip(),
         dhan_token=str(dhan.get("access_token", "")).strip(),
+        zerodha_key=str(zerodha.get("api_key", "")).strip(),
+        zerodha_secret=str(zerodha.get("api_secret", "")).strip(),
     )
