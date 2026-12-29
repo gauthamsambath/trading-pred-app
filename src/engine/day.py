@@ -12,7 +12,6 @@ MINUTES = 360  # bars from 9:15 to 15:14
 EXIT_BAR = 15 * 60 + 10 - OPEN_MINUTE  # everything is sold at 15:10
 FIRST_SIGNAL = 14  # this bar ends at 9:30
 LAST_SIGNAL = 14 * 60 + 30 - OPEN_MINUTE - 1  # this bar ends at 14:30
-STEP = 100  # distance between Bank Nifty strikes
 FIELDS = ("open", "high", "low", "close", "volume", "oi")
 
 
@@ -27,10 +26,11 @@ class Day:
     expiry: date
     spot: np.ndarray  # (minutes, 4): open, high, low, close
     vix: np.ndarray  # (minutes,)
-    strikes: np.ndarray  # (strikes,), every 100 points without holes
+    strikes: np.ndarray  # (strikes,), evenly spaced without holes
     options: dict[str, np.ndarray]  # field -> (side, minutes, strikes)
     half_spread: np.ndarray | None = None  # same shape, only where quotes were recorded
     fingerprint: str = ""  # changes when the stored data changes
+    step: int = field(kw_only=True)  # points between strikes
 
     def years_left(self) -> np.ndarray:
         """Time to expiry at the end of each bar."""
@@ -43,8 +43,8 @@ def empty_options(strikes: int) -> dict[str, np.ndarray]:
     return {name: np.full((2, MINUTES, strikes), np.nan, np.float32) for name in FIELDS}
 
 
-def strike_grid(low: float, high: float) -> np.ndarray:
-    return np.arange(np.floor(low / STEP), np.ceil(high / STEP) + 1) * STEP
+def strike_grid(low: float, high: float, step: int) -> np.ndarray:
+    return np.arange(np.floor(low / step), np.ceil(high / step) + 1) * step
 
 
 @dataclass(frozen=True)

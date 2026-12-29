@@ -13,10 +13,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import websockets
 
 from collector import market
+from collector.indexes import BANKNIFTY, INDEXES, NIFTY
 from collector.upstox.proto import MarketDataFeedV3_pb2 as pb
 
 TOKEN = "test-token"
 SPOT = 63_391.75
+NIFTY_SPOT = 25_412.3
 
 
 @contextmanager
@@ -54,28 +56,31 @@ def contract_rows(today: date) -> list[dict]:
          "instrument_key": "NSE_INDEX|Nifty Bank", "name": "Nifty Bank"},
         {"segment": "NSE_EQ", "instrument_type": "EQ", "trading_symbol": "HDFCBANK",
          "instrument_key": "NSE_EQ|INE040A01034", "lot_size": 1},
-        {"segment": "NSE_FO", "instrument_type": "CE", "underlying_symbol": "NIFTY",
-         "instrument_key": "NSE_FO|1", "trading_symbol": "NIFTY 26000 CE", "strike_price": 26000,
-         "expiry": 1798655399000, "lot_size": 65},
+        {"segment": "NSE_FO", "instrument_type": "CE", "underlying_symbol": "FINNIFTY",
+         "instrument_key": "NSE_FO|1", "trading_symbol": "FINNIFTY 26000 CE",
+         "strike_price": 26000, "expiry": 1798655399000, "lot_size": 60},
     ]  # fmt: skip
     token = 100
-    for days in (-1, 5, 33, 61):
+    # Lot sizes as in Upstox's file on 29 December 2026.
+    listed = [(BANKNIFTY, days, 30, range(55_000, 72_001, 100)) for days in (-1, 5, 33, 61)]
+    listed += [(NIFTY, days, 65, range(23_500, 27_501, 50)) for days in (-1, 5, 12, 33)]
+    for index, days, lot_size, strikes in listed:
         expiry = market.at(today + timedelta(days=days), 23, 59)
         common = {
             "segment": "NSE_FO",
-            "underlying_symbol": "BANKNIFTY",
+            "underlying_symbol": index.id,
             "expiry": int(expiry.timestamp() * 1000),
-            "lot_size": 30,
+            "lot_size": lot_size,
         }
         rows.append(
             common
             | {
                 "instrument_type": "FUT",
                 "instrument_key": f"NSE_FO|{token}",
-                "trading_symbol": f"BANKNIFTY FUT {expiry:%d %b %y}".upper(),
+                "trading_symbol": f"{index.id} FUT {expiry:%d %b %y}".upper(),
             }
         )
-        for strike in range(55_000, 72_001, 100):
+        for strike in strikes:
             for side in ("CE", "PE"):
                 token += 1
                 rows.append(
@@ -84,7 +89,7 @@ def contract_rows(today: date) -> list[dict]:
                         "instrument_type": side,
                         "strike_price": float(strike),
                         "instrument_key": f"NSE_FO|{token}",
-                        "trading_symbol": f"BANKNIFTY {strike} {side} {expiry:%d %b %y}".upper(),
+                        "trading_symbol": f"{index.id} {strike} {side} {expiry:%d %b %y}".upper(),
                     }
                 )
         token += 1
@@ -121,7 +126,8 @@ class FakeUpstox:
         now = int(time.time() * 1000)
         if key.startswith("NSE_INDEX"):
             last = feed.fullFeed.indexFF.ltpc
-            last.ltp, last.ltt, last.cp = self.spot, now, SPOT - 100
+            spot = NIFTY_SPOT if key == NIFTY.key else self.spot
+            last.ltp, last.ltt, last.cp = spot, now, spot - 100
             return feed
         body = feed.fullFeed.marketFF
         body.ltpc.ltp, body.ltpc.ltt, body.ltpc.ltq, body.ltpc.cp = 900.5, now, 30, 880
@@ -185,11 +191,11 @@ class FakeUpstox:
 
 
 class FakeDhan:
-    """Bank Nifty history with a moving index, priced so that options expire at fair value."""
+    """History of both indexes with a moving index, priced so that options expire at fair value."""
 
     def __init__(self, trading_days: list[date], days_per_call: int = 30):
         self.days, self.days_per_call = trading_days, days_per_call
-        self.expiries = market.monthly_expiries(trading_days)
+        self.expiries = {i.id: market.expiries(i, trading_days) for i in INDEXES.values()}
         self.calls: list[dict] = []
         self.failures: list[tuple[int, object]] = []  # answers to give before working normally
         self.oldest = trading_days[0]
@@ -219,14 +225,16 @@ class FakeDhan:
             }
         assert path == "/charts/rollingoption"
         days = [d for d in days if d >= self.oldest][: self.days_per_call]
+        index = next(i for i in INDEXES.values() if i.dhan_id == request["securityId"])
+        assert request["expiryFlag"] == ("WEEK" if index.weekly else "MONTH")
         call = request["drvOptionType"] == "CALL"
         offset = int(request["strike"].removeprefix("ATM") or 0)
         rows = {name: [] for name in (*request["requiredData"], "timestamp")}
         for day in days:
-            expiry = market.expiry_for(day, request["expiryCode"], self.expiries)
+            expiry = market.expiry_for(day, request["expiryCode"], self.expiries[index.id])
             for minute in minutes:
                 spot = self.spot(day, minute)
-                strike = round(spot / 100) * 100 + offset * 100
+                strike = (round(spot / index.step) + offset) * index.step
                 value = max(0, spot - strike if call else strike - spot)
                 left = (expiry - day).days + (1 - minute / 350)
                 price = value + 160 * math.sqrt(left)

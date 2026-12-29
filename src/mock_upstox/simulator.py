@@ -1,8 +1,9 @@
-"""Invented Bank Nifty prices that move and fit together the way real ones do.
+"""Invented Nifty 50 and Bank Nifty prices that move and fit together the way real ones do.
 
-The index follows a random walk whose size comes from India VIX. Futures, options and shares are
-then priced from the index, so a call gains when the index rises, options lose value as time
-passes, and quotes widen away from the money. None of it predicts anything about real prices.
+The indexes follow random walks whose size comes from India VIX, and mostly move
+together. Futures, options and shares are then priced from their index, so a call gains when the
+index rises, options lose value as time passes, and quotes widen away from the money. None of it
+predicts anything about real prices.
 """
 
 import math
@@ -12,13 +13,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, time
 
 from collector import market
+from collector.indexes import BANKNIFTY, INDEXES, NIFTY, VIX_KEY, Index
 
-from .contracts import BANK_NIFTY, SHARES, VIX, Contract, contracts_for
+from .contracts import SHARES, Contract, contracts_for
 
-START_PRICE = 63_400.0
+START_PRICES = {"NIFTY": 25_400.0, "BANKNIFTY": 63_400.0}
 NORMAL_VIX = 14.0
-# Same assumption as the training engine: Bank Nifty moves more than India VIX says.
-VOL_OVER_VIX = 1.2
+TOGETHER = 0.85  # how closely the two indexes follow each other, from 0 to 1
+# How busy each later expiry is, compared with the one before it.
+LATER_EXPIRY = {"NIFTY": 0.4, "BANKNIFTY": 0.15}
 TRADING_MINUTES = 252 * 375  # in a year
 CARRY = 0.065  # yearly interest built into futures prices
 DEPTH = 5
@@ -138,20 +141,21 @@ class Simulator:
     def __init__(
         self,
         now: datetime,
-        price: float = START_PRICE,
+        prices: dict[str, float] | None = None,
         seed: int | None = None,
         expiry_time: time = time(15, 30),
     ):
         self.random = random.Random(seed)
         self.mood = "normal"
         self._expiry_time = expiry_time
-        self._spot = price  # keeps moving after the shares close, unlike the printed index
+        prices = START_PRICES | (prices or {})
+        self._spots = dict(prices)  # keep moving after the shares close, unlike the printed index
         self._vix = NORMAL_VIX
         self._swing = 0.0  # slow changes in how busy the market is
         self._basis = 0.0
         self._vol_noise = 0.0
         self._own_moves = dict.fromkeys(SHARES, 0.0)
-        self._anchor = price
+        self._anchors = dict(prices)
         self.quotes: dict[str, Quote] = {}
         self.day = now.date()
         self._list_contracts(now)
@@ -159,16 +163,22 @@ class Simulator:
     # Days
 
     def start_day(self, now: datetime) -> None:
-        """Yesterday's last price becomes the previous close, and the index opens with a gap."""
+        """Yesterday's last price becomes the previous close, and the indexes open with a gap."""
         self.day = now.date()
-        self._spot *= math.exp(self.random.gauss(0, 0.003))
+        gap = self.random.gauss(0, 0.003)
+        for name in self._spots:
+            self._spots[name] *= math.exp(gap + self.random.gauss(0, 0.001))
         self._list_contracts(now)
 
     def _list_contracts(self, now: datetime) -> None:
         old = self.quotes
         now_ms = int(now.timestamp() * 1000)
         self.quotes = {}
-        for contract in contracts_for(self.day, self._spot):
+        contracts = contracts_for(self.day, self._spots)
+        self._expiries = {
+            name: sorted({c.expiry for c in contracts if c.underlying == name}) for name in INDEXES
+        }
+        for contract in contracts:
             price = self._fair(contract, now)[0]
             if contract.key in old:
                 previous = old[contract.key].price
@@ -178,9 +188,9 @@ class Simulator:
                 contract, _round(previous, contract.tick), _round(price, contract.tick), now_ms
             )
             if contract.kind in ("CE", "PE"):
-                away = abs(contract.strike - self._spot) / 100
+                away = self._steps_away(contract)
                 lots = 4000 * math.exp(-away / 25) * self._nearness(contract)
-                if contract.strike % 500 == 0:
+                if contract.strike % (5 * INDEXES[contract.underlying].step) == 0:
                     lots *= 3  # round strikes are popular
                 quote.open_interest = contract.lot * int(lots * self.random.uniform(0.5, 1.5) + 1)
             elif contract.kind == "FUT":
@@ -197,16 +207,25 @@ class Simulator:
         minutes = seconds / 60
         wildness, push = MOODS[self.mood]
         self._swing += -0.02 * self._swing * minutes + gauss(0, 0.05) * math.sqrt(minutes)
-        typical = self._vix / 100 * VOL_OVER_VIX / math.sqrt(TRADING_MINUTES)
-        noise = gauss(0, 1) * wildness * math.exp(self._swing) * math.sqrt(minutes)
-        move = typical * (noise + push * minutes)
-        self._spot *= math.exp(move)
-        # Fear rises when the index falls.
+        typical = self._vix / 100 / math.sqrt(TRADING_MINUTES)
+        size = wildness * math.exp(self._swing) * math.sqrt(minutes)
+        shared, own = gauss(0, 1), gauss(0, 1)
+        noise = {
+            NIFTY.id: shared,
+            BANKNIFTY.id: TOGETHER * shared + math.sqrt(1 - TOGETHER**2) * own,
+        }
+        moves = {
+            name: typical * INDEXES[name].vol_over_vix * (noise[name] * size + push * minutes)
+            for name in noise
+        }
+        for name, move in moves.items():
+            self._spots[name] *= math.exp(move)
+        # Fear rises when the market falls.
         home = NORMAL_VIX * (1 + 0.25 * (wildness - 1))
-        self._vix += 0.01 * (home - self._vix) * minutes - 40 * move
+        self._vix += 0.01 * (home - self._vix) * minutes - 48 * moves[NIFTY.id]
         self._vix += gauss(0, 0.02) * math.sqrt(minutes)
         self._vix = min(60.0, max(8.0, self._vix))
-        self._basis += -0.5 * self._basis * minutes + gauss(0, 3) * math.sqrt(minutes)
+        self._basis += -0.5 * self._basis * minutes + gauss(0, 0.00005) * math.sqrt(minutes)
         self._vol_noise += -0.3 * self._vol_noise * minutes + gauss(0, 0.01) * math.sqrt(minutes)
         for symbol in self._own_moves:
             own = self._own_moves[symbol]
@@ -217,7 +236,8 @@ class Simulator:
 
     def jump(self, percent: float) -> None:
         """A sudden move, as after surprise news. It shows at the next step."""
-        self._spot *= 1 + percent / 100
+        for name in self._spots:
+            self._spots[name] *= 1 + percent / 100
         self._vix = min(60.0, self._vix + 1.5 * abs(percent))
 
     def _update(self, now: datetime, seconds: float, shares_open: bool) -> set[str]:
@@ -256,17 +276,20 @@ class Simulator:
     def _forward(self, contract: Contract, now: datetime) -> float:
         years = self._years_left(contract, now)
         # The gap between future and index closes as expiry comes near.
-        return self._spot * math.exp(CARRY * years) + self._basis * min(1.0, years * 365)
+        spot = self._spots[contract.underlying]
+        return spot * (math.exp(CARRY * years) + self._basis * min(1.0, years * 365))
 
     def _fair(self, contract: Contract, now: datetime) -> tuple[float, float, Greeks | None]:
         """Price before the buy and sell spread, implied volatility and Greeks."""
-        if contract.key == BANK_NIFTY:
-            return self._spot, 0.0, None
-        if contract.key == VIX:
+        if contract.key == VIX_KEY:
             return self._vix, 0.0, None
+        if contract.kind == "INDEX":
+            return self._spots[contract.symbol], 0.0, None
         if contract.kind == "EQ":
             _, _, base, follows = SHARES[contract.symbol]
-            move = follows * math.log(self._spot / self._anchor) + self._own_moves[contract.symbol]
+            index = BANKNIFTY if contract.symbol in BANKNIFTY.stocks else NIFTY
+            move = follows * math.log(self._spots[index.id] / self._anchors[index.id])
+            move += self._own_moves[contract.symbol]
             return base * math.exp(move), 0.0, None
         forward = self._forward(contract, now)
         if contract.kind == "FUT":
@@ -275,14 +298,20 @@ class Simulator:
         years = self._years_left(contract, now)
         away = math.log(contract.strike / forward) / math.sqrt(max(years, 5 / 365))
         shape = 1 - 0.25 * away + 0.6 * away * away
-        vol = self._vix / 100 * VOL_OVER_VIX * math.exp(self._vol_noise) * min(3.0, shape)
+        usual = self._vix / 100 * INDEXES[contract.underlying].vol_over_vix
+        vol = usual * math.exp(self._vol_noise) * min(3.0, shape)
         greeks = value_option(contract.kind == "CE", forward, contract.strike, years, vol)
         return greeks.price, vol, greeks
 
     def _nearness(self, contract: Contract) -> float:
         """How busy this expiry is, from 1 for the nearest down."""
-        months = (contract.expiry.year - self.day.year) * 12 + contract.expiry.month
-        return 0.15 ** max(0, months - self.day.month)
+        name = contract.underlying
+        return LATER_EXPIRY[name] ** self._expiries[name].index(contract.expiry)
+
+    def _steps_away(self, contract: Contract) -> float:
+        """Distance from the money, in strikes."""
+        index = INDEXES[contract.underlying]
+        return abs(contract.strike - self._spots[index.id]) / index.step
 
     def _trade_rate(self, quote: Quote) -> float:
         """Trades each second."""
@@ -291,7 +320,7 @@ class Simulator:
             return 3.0
         if contract.kind == "FUT":
             return 5.0 * self._nearness(contract)
-        away = abs(contract.strike - self._spot) / 100
+        away = self._steps_away(contract)
         return 4.0 * math.exp(-away / 6) * self._nearness(contract)
 
     def _requote(self, quote: Quote, now: datetime) -> bool:
@@ -302,7 +331,7 @@ class Simulator:
         fair, quote.iv, quote.greeks = self._fair(contract, now)
         tick = contract.tick
         if contract.kind in ("CE", "PE"):
-            away = abs(contract.strike - self._spot) / 100
+            away = self._steps_away(contract)
             half = 0.25 + 0.0015 * fair * (1 + away / 10) / math.sqrt(self._nearness(contract))
         else:
             half = 0.00004 * fair
@@ -328,14 +357,15 @@ class Simulator:
 
     # Reading
 
-    def in_the_money(self, side: str) -> Quote:
+    def in_the_money(self, index: Index, side: str) -> Quote:
         """The first in-the-money option of the nearest expiry."""
-        spot = self.quotes[BANK_NIFTY].price
-        nearest = min(q.contract.expiry for q in self.quotes.values() if q.contract.expiry)
+        spot = self.quotes[index.key].price
+        nearest = self._expiries[index.id][0]
         chain = [
             q
             for q in self.quotes.values()
             if q.contract.kind == side
+            and q.contract.underlying == index.id
             and q.contract.expiry == nearest
             and (q.contract.strike < spot if side == "CE" else q.contract.strike > spot)
         ]

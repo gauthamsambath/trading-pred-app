@@ -42,9 +42,11 @@
     byId("state").textContent =
       `The market is ${s.open ? "open" : "closed"}. ${programs} receiving prices.`;
     const rows = [
-      ["Bank Nifty", s.index], ["India VIX", s.vix],
-      [s.call.symbol, s.call.price, s.call.bid, s.call.ask],
-      [s.put.symbol, s.put.price, s.put.bid, s.put.ask],
+      ["India VIX", s.vix],
+      ...Object.values(s.indexes).flatMap(index => [
+        [index.name, index.price],
+        ...[index.call, index.put].map(o => [o.symbol, o.price, o.bid, o.ask]),
+      ]),
     ];
     byId("prices").replaceChildren(...rows.map(([name, ...values]) => {
       const row = document.createElement("tr");

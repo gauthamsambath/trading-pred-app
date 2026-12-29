@@ -22,7 +22,7 @@ from .samples import DaySamples
 from .settings import Settings
 
 VERSION = 1
-SELL_BELOW = -3.0  # points; smaller differences are not worth acting on
+SELL_BELOW = -0.1  # share of the stop; smaller differences are not worth acting on
 INPUTS = (*NAMES, "progress", "gain_so_far", "minutes_held")
 ENTRY_EVERY = 15  # learn from one possible purchase in fifteen minutes on each side
 STATE_EVERY = 3  # and look at every third minute while it is held
@@ -103,12 +103,12 @@ def held_minutes(day: DaySamples, side: int, at: int, settings: Settings) -> Hel
     )
 
 
-def first_sell(values: np.ndarray, bars: np.ndarray) -> int:
+def first_sell(gains: np.ndarray, bars: np.ndarray, stop_points: float) -> int:
     """Position of the first minute that confirms the one before it, or -1.
 
     Like BUY, SELL needs a full minute, so one odd reading does nothing.
     """
-    low = values <= SELL_BELOW
+    low = gains <= SELL_BELOW * stop_points
     confirmed = low[1:] & low[:-1] & (np.diff(bars) == 1)
     return int(confirmed.argmax()) + 1 if confirmed.any() else -1
 
@@ -249,7 +249,7 @@ def prove(blocks: list[tuple[HoldModel, list[DaySamples]]], settings: Settings) 
         for (number, side, at, held), part in zip(trades, np.split(values, ends[:-1]), strict=True):
             wait = float(days[number].net[side, at])
             waiting.append(wait)
-            sell = first_sell(part, held.bars)
+            sell = first_sell(part, held.bars, settings.stop_points)
             if sell >= 0:
                 early += 1
                 per_day[number] += float(held.net_now[sell]) - wait

@@ -11,6 +11,7 @@ from fakes import TOKEN, http_server
 from practice import PracticeSource
 
 from collector.config import CollectorError
+from collector.indexes import BANKNIFTY, NIFTY
 from collector.market import IST, at
 from collector.storage import TICK_SCHEMA, write_parquet
 from engine import cli, upstox_index
@@ -26,7 +27,7 @@ from engine.replay import replay_day
 from engine.report import render, verdict
 from engine.risk import DayRisk
 from engine.samples import SampleStore
-from engine.settings import Settings
+from engine.settings import Settings, load
 from engine.sources import EstimatedSource, RealSource
 from engine.stats import deflated_sharpe, longest_losing_run
 
@@ -52,8 +53,8 @@ def test_implied_vol_finds_the_volatility_a_price_was_made_with():
 
 
 def test_first_in_the_money_strike():
-    assert itm_strike(CALL, np.array([50_040.0, 50_000.0])).tolist() == [50_000, 49_900]
-    assert itm_strike(PUT, np.array([50_040.0, 50_000.0])).tolist() == [50_100, 50_100]
+    assert itm_strike(CALL, np.array([50_040.0, 50_000.0]), 100).tolist() == [50_000, 49_900]
+    assert itm_strike(PUT, np.array([50_040.0, 50_000.0]), 100).tolist() == [50_100, 50_100]
 
 
 # Trade results
@@ -66,7 +67,7 @@ def flat_day(premium=500.0) -> Day:
         options[name][:] = premium
     day = date(2026, 3, 2)
     strikes = np.arange(49_800.0, 50_300.0, 100.0)
-    return Day(day, date(2026, 3, 30), spot, np.full(MINUTES, 14.0), strikes, options)
+    return Day(day, date(2026, 3, 30), spot, np.full(MINUTES, 14.0), strikes, options, step=100)
 
 
 def set_bar(day: Day, bar: int, **values):
@@ -196,7 +197,7 @@ def test_a_cheaper_strike_is_chosen_when_the_usual_one_costs_too_much():
     source = PracticeSource(20)
     day = [source.load(item) for item in source.items()][13]  # about a week before expiry
     spot = day.spot[100, 3]
-    usual = [itm_strike(side, np.array([spot]))[0] for side in (CALL, PUT)]
+    usual = [itm_strike(side, np.array([spot]), 100)[0] for side in (CALL, PUT)]
     strikes, allowed = choose_strikes(day, Settings(max_premium=5_000))
     assert strikes[:, 100].tolist() == usual and allowed[:, 100].all()
 
@@ -233,9 +234,11 @@ class Opinion:
 
 def test_sell_needs_two_low_minutes_in_a_row():
     bars = np.arange(5)
-    assert first_sell(np.array([1.0, -9, 1, -9, -9]), bars) == 4
-    assert first_sell(np.array([1.0, -9, 1, -9, 1]), bars) == -1
-    assert first_sell(np.array([-9.0, -9]), np.array([3, 5])) == -1  # a minute is missing between
+    assert first_sell(np.array([1.0, -9, 1, -9, -9]), bars, 30) == 4
+    assert first_sell(np.array([1.0, -9, 1, -9, 1]), bars, 30) == -1
+    assert (
+        first_sell(np.array([-9.0, -9]), np.array([3, 5]), 30) == -1
+    )  # a minute is missing between
 
 
 def test_an_early_sale_is_filled_after_the_delay(tmp_path):
@@ -269,7 +272,7 @@ def test_early_sell_stays_silent_when_prices_are_random(tmp_path):
     days = SampleStore(tmp_path, RICH).build(PracticeSource(120))
     model = train_hold(days, Lessons(RICH))
     held = held_minutes(days[5], CALL, 60, RICH)
-    assert first_sell(model.gain(held.inputs), held.bars) == -1
+    assert first_sell(model.gain(held.inputs), held.bars, 30) == -1
 
 
 # Statistics
@@ -400,8 +403,8 @@ def test_dhan_history_comes_back_as_the_same_day(tmp_path, practice_day):
             "expiry_code": np.ones(len(bar), int),
         }
     )
-    write_parquet(table, history / "contracts" / f"{day.expiry}.parquet")
-    source = RealSource(tmp_path)
+    write_parquet(table, history / "contracts" / "BANKNIFTY" / f"{day.expiry}.parquet")
+    source = RealSource(tmp_path, BANKNIFTY)
     (item,) = source.items()
     loaded = source.load(item)
     assert (loaded.date, loaded.expiry) == (day.date, day.expiry)
@@ -427,9 +430,11 @@ def test_a_live_recording_becomes_one_minute_bars(tmp_path, practice_day):
     for place in np.flatnonzero(keep):
         for side, kind in enumerate(("CE", "PE")):
             key = f"{kind}{place}"
-            contracts.append(
-                {"key": key, "kind": kind, "strike": day.strikes[place], "expiry": day.expiry}
-            )
+            contract = {"kind": kind, "strike": day.strikes[place], "expiry": day.expiry}
+            contracts.append({"key": key, "underlying": "BANKNIFTY"} | contract)
+            # Nifty contracts are in the same file, and expire first.
+            contract |= {"expiry": day.date}
+            contracts.append({"key": f"NIFTY{key}", "underlying": "NIFTY"} | contract)
             for bar in range(MINUTES):
                 value = day.options["close"][side, bar, place]
                 quotes = {"bid_price_1": value - 1.5, "ask_price_1": value + 1.5}
@@ -447,7 +452,7 @@ def test_a_live_recording_becomes_one_minute_bars(tmp_path, practice_day):
     name = f"{day.date}.parquet"
     write_parquet(pa.Table.from_pylist(rows, schema=TICK_SCHEMA), tmp_path / "live/ticks" / name)
     write_parquet(pa.Table.from_pylist(contracts), tmp_path / "live/contracts" / name)
-    source = RealSource(tmp_path)
+    source = RealSource(tmp_path, BANKNIFTY)
     (item,) = source.items()
     loaded = source.load(item)
     np.testing.assert_allclose(loaded.spot, day.spot)
@@ -462,7 +467,7 @@ def test_estimated_prices_use_the_real_index(tmp_path, practice_day):
     day, history = practice_day, tmp_path / "history"
     write_index(history, "BANKNIFTY", day.date, day.spot, "upstox_index")
     write_index(history, "INDIAVIX", day.date, np.repeat(day.vix[:, None], 4, 1), "upstox_index")
-    source = EstimatedSource(tmp_path)
+    source = EstimatedSource(tmp_path, BANKNIFTY)
     (item,) = source.items()
     loaded = source.load(item)
     np.testing.assert_allclose(loaded.spot, day.spot)
@@ -487,11 +492,11 @@ def test_index_download_resumes_and_never_repeats_a_month(tmp_path):
     with http_server(handle) as url:
         for today in (date(2026, 3, 10), date(2026, 3, 10), date(2026, 3, 11)):
             upstox_index.download(TOKEN, tmp_path, today, url, first=date(2026, 2, 1))
-    assert "NSE_INDEX%7CNifty%20Bank/minutes/1/2026-02-28/2026-02-01" in asked[0]
-    assert len(asked) == 6  # two months twice, nothing, then only the running month again
-    bars = EstimatedSource(tmp_path.parent / "none")._index
+    assert "NSE_INDEX%7CNifty%2050/minutes/1/2026-02-28/2026-02-01" in asked[0]
+    assert len(asked) == 9  # two months twice, nothing, then only the running month again
+    bars = EstimatedSource(tmp_path.parent / "none", NIFTY)._bars
     bars._folders = [tmp_path / "upstox_index"]
-    assert bars.days("BANKNIFTY")[date(2026, 2, 1)][:2, 3].tolist() == [1.5, 1.5]
+    assert bars.days("NIFTY")[date(2026, 2, 1)][:2, 3].tolist() == [1.5, 1.5]
 
 
 def test_index_download_works_without_a_token(tmp_path):
@@ -503,7 +508,7 @@ def test_index_download_works_without_a_token(tmp_path):
 
     with http_server(handle) as url:
         upstox_index.download("", tmp_path, date(2026, 2, 5), url, first=date(2026, 2, 1))
-    assert seen == [None, None]
+    assert seen == [None, None, None]
 
 
 def test_a_refused_download_is_explained(tmp_path):
@@ -535,3 +540,104 @@ def test_registry_survives_a_restart(tmp_path):
     registry.live = {"id": "a", "name": "A"}
     registry.save()
     assert Registry(tmp_path).live == json.loads(json.dumps(registry.live))
+
+
+# Nifty 50
+
+
+def test_each_index_has_its_own_trade_rules(tmp_path):
+    (tmp_path / "config.toml").write_text(
+        "[engine]\ncapital = 30000\n[engine.NIFTY]\nstop_points = 20\n"
+    )
+    nifty, bank = load(tmp_path, NIFTY), load(tmp_path, BANKNIFTY)
+    assert (nifty.capital, nifty.stop_points, nifty.target_points, nifty.lot_size) == (
+        30_000,
+        20,
+        18,
+        65,
+    )
+    assert (bank.capital, bank.stop_points, bank.lot_size) == (30_000, 26, 30)
+    same = replace(bank, index=NIFTY)
+    assert same.trade_key != bank.trade_key
+    (tmp_path / "config.toml").write_text("[engine]\nstop_points = 20\n")
+    with pytest.raises(CollectorError, match="each index has its own"):
+        load(tmp_path, NIFTY)
+
+
+def nifty_prices(history, days):
+    """Two weeks of made-up Nifty prices, with a chain in the contract each day would trade."""
+    vix = np.full((MINUTES, 4), 14.0)
+    for name, values in (("NIFTY", None), ("INDIAVIX", vix)):
+        times, bars = [], []
+        for n, day in enumerate(days):
+            level = 25_010.0 + 10 * n + 20 * np.sin(np.arange(MINUTES) / 30)
+            times += [seconds(day, bar) for bar in range(MINUTES)]
+            bars.append(np.repeat(level[:, None], 4, 1) if values is None else values)
+        table = pa.table(
+            {"time": pa.array(times, pa.int64()).cast(pa.timestamp("s", tz="Asia/Kolkata"))}
+            | {
+                c: pa.array(np.concatenate(bars)[:, n])
+                for n, c in enumerate(("open", "high", "low", "close"))
+            }
+        )
+        write_parquet(table, history / "upstox_index" / name / "2026-12.parquet")
+
+
+def test_nifty_trades_next_weeks_contract_on_expiry_day(tmp_path):
+    days = [date(2026, 12, n) for n in (4, 7, 8, 9)]  # the 8th is a Tuesday, an expiry
+    nifty_prices(tmp_path / "history", days)
+    source = EstimatedSource(tmp_path, NIFTY)
+    loaded = [source.load(item) for item in source.items()]
+    assert [day.expiry.day for day in loaded] == [8, 8, 15, 15]
+    assert {float(gap) for day in loaded for gap in np.diff(day.strikes)} == {50.0}
+
+    # The same days from Dhan's files, where the later contract is code 2 on the expiry day.
+    for expiry in (date(2026, 12, 8), date(2026, 12, 15)):
+        parts = []
+        for day in loaded:
+            code = 1 + (day.date <= date(2026, 12, 8) < expiry)
+            if day.date > expiry:
+                continue
+            side, bar, place = np.indices(day.options["open"].shape).reshape(3, -1)
+            times = pa.array([seconds(day.date, int(b)) for b in bar], pa.int64())
+            fields = ("open", "high", "low", "close")
+            # A wrong contract is priced differently, so a mix-up would show.
+            wrong = 0 if day.expiry == expiry else 1_000
+            parts.append(
+                pa.table(
+                    {
+                        "time": times.cast(pa.timestamp("s", tz="Asia/Kolkata")),
+                        "side": ["PE" if s else "CE" for s in side],
+                        "strike": day.strikes[place],
+                        **{n: day.options[n].ravel().astype(float) + wrong for n in fields},
+                        "volume": np.full(len(bar), 65.0),
+                        "oi": np.full(len(bar), 650.0),
+                        "expiry_code": np.full(len(bar), code),
+                    }
+                )
+            )
+        file = tmp_path / "history" / "contracts" / "NIFTY" / f"{expiry}.parquet"
+        write_parquet(pa.concat_tables(parts), file)
+    real = RealSource(tmp_path, NIFTY)
+    for item, wanted in zip(real.items(), loaded, strict=True):
+        day = real.load(item)
+        assert (day.date, day.expiry) == (wanted.date, wanted.expiry)
+        np.testing.assert_allclose(day.options["close"], wanted.options["close"], rtol=1e-6)
+
+
+def test_results_for_each_index_are_kept_apart(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("COLLECTOR_HOME", str(tmp_path))
+    nifty_prices(tmp_path / "data" / "history", [date(2026, 12, 4), date(2026, 12, 7)])
+    assert cli.main(["status"]) == 0
+    out = capsys.readouterr().out
+    nifty, bank = out.split("Bank Nifty")
+    assert "index prices: 2" in nifty and "index prices: 0" in bank
+    assert cli.main(["train"]) == 1
+    error = capsys.readouterr().err
+    assert "Nifty 50: There are 2 usable days" in error and "Bank Nifty: There are 0" in error
+    assert cli.main(["train", "--index", "banknifty"]) == 1
+    assert "Nifty 50" not in capsys.readouterr().err
+    assert {p.name for p in (tmp_path / "data" / "engine").iterdir() if p.is_dir()} == {
+        "NIFTY",
+        "BANKNIFTY",
+    }

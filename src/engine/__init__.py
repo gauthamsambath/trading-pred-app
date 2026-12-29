@@ -1,1 +1,1 @@
-"""Training and backtesting engine for Bank Nifty intraday options."""
+"""Training and backtesting engine for Nifty 50 and Bank Nifty intraday options."""

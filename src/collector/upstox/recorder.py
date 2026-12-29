@@ -13,6 +13,7 @@ from google.protobuf.message import DecodeError
 
 from .. import market
 from ..config import Config
+from ..indexes import BANKNIFTY
 from ..storage import DEPTH, LiveStore
 from .api import UpstoxApi, UpstoxAuthError
 from .instruments import Instrument, Universe
@@ -20,7 +21,7 @@ from .proto import MarketDataFeedV3_pb2 as pb
 
 log = logging.getLogger("collector")
 
-INDEX_KEY = "NSE_INDEX|Nifty Bank"
+INDEX_KEY = BANKNIFTY.key  # for the signal screen, until it can switch index
 MAX_BACKOFF = 30
 KEYS_PER_REQUEST = 100
 SAVE_AFTER_CLOSE = timedelta(minutes=1)
@@ -93,15 +94,16 @@ class Recorder:
         self,
         api: UpstoxApi,
         config: Config,
-        universe: Universe,
+        universes: list[Universe],
         store: LiveStore,
         session: market.Session,
         clock: Callable[[], datetime] = market.now,
     ):
-        self._api, self._config, self._universe = api, config.recorder, universe
+        self._api, self._config = api, config.recorder
+        self._universes = {u.index.key: u for u in universes}
         self._store, self._session, self._clock = store, session, clock
         self._stop_at = session.end + SAVE_AFTER_CLOSE
-        self._known = {i.key: i for i in universe.base}
+        self._known = {i.key: i for u in universes for i in u.base}
         self._rows: list[dict] = []
         self._write_lock = asyncio.Lock()
         self.ticks = 0
@@ -182,8 +184,9 @@ class Recorder:
             self._rows += rows
             self.ticks += len(rows)
             for row in rows:
-                if row["key"] == INDEX_KEY and row["price"]:
-                    options = self._universe.options_around(row["price"])
+                universe = self._universes.get(row["key"])
+                if universe and row["price"]:
+                    options = universe.options_around(row["price"])
                     await self._subscribe(socket, options, subscribed)
 
     async def _subscribe(self, socket, instruments: list[Instrument], subscribed: set[str]):

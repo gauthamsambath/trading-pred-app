@@ -28,7 +28,7 @@ WORDS = {
 
 BANNERS = {
     "real": "Real option prices",
-    "estimated": "Real Bank Nifty index prices, but option prices worked out by formula. "
+    "estimated": "Real index prices, but option prices worked out by formula. "
     "These results show whether the index direction was predictable. They are not proof of "
     "what real options would have earned, and no model can go live from them.",
 }
@@ -151,6 +151,7 @@ def render(evening: Evening) -> str:
     settings, best = evening.settings, evening.best
     first, last = evening.tested[0].date, evening.tested[-1].date
     parts = [
+        f"<p><b>{escape(settings.index.name)}</b></p>",
         f"<p>{escape(f'{evening.days[-1].date:%d %B %Y}')}: last day of data used</p>",
         f'<p class="verdict">{escape(verdict(evening))}</p>',
         f'<p class="note"><b>Data:</b> {escape(BANNERS.get(evening.source, evening.source))}</p>',

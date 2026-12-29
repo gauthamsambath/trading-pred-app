@@ -1,4 +1,4 @@
-"""Free one-minute Bank Nifty and India VIX history from Upstox, back to January 2022.
+"""Free one-minute Nifty 50, Bank Nifty and India VIX history from Upstox, back to January 2022.
 
 This lets the engine work with real index prices before the Dhan option history exists.
 No token is needed. Upstox staff confirmed that these candles are open to everyone:
@@ -17,13 +17,14 @@ import pyarrow.parquet as pq
 
 from collector.config import CollectorError
 from collector.dhan.history import month_spans
+from collector.indexes import INDEXES, VIX_KEY
 from collector.market import IST
 from collector.storage import write_parquet
 
 log = logging.getLogger("engine")
 
 API_URL = "https://api.upstox.com"
-KEYS = {"BANKNIFTY": "NSE_INDEX|Nifty Bank", "INDIAVIX": "NSE_INDEX|India VIX"}
+KEYS = {index.id: index.key for index in INDEXES.values()} | {"INDIAVIX": VIX_KEY}
 FIRST_MONTH = date(2022, 1, 1)
 PAUSE_SECONDS = 0.2  # Upstox allows 500 requests a minute
 ATTEMPTS = 4

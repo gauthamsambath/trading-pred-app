@@ -8,10 +8,10 @@ import httpx
 import pyarrow as pa
 
 from ..config import CollectorError
+from ..indexes import Index
 from ..market import from_ms
 
 API_URL = "https://api.dhan.co/v2"
-BANKNIFTY = "25"
 INDIA_VIX = "21"
 OPTION_FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"]
 INDEX_FIELDS = ["open", "high", "low", "close", "volume"]
@@ -91,16 +91,18 @@ class DhanApi:
             raise DhanError(f"Dhan rejected the request: {problem}")
         raise DhanError(f"Dhan did not answer after {ATTEMPTS} tries: {problem}")
 
-    def options(self, side: str, offset: int, expiry_code: int, start: date, end: date) -> pa.Table:
+    def options(
+        self, index: Index, side: str, offset: int, expiry_code: int, start: date, end: date
+    ) -> pa.Table:
         """One-minute prices of the option `offset` strikes from the money, both days included."""
         reply = self._post(
             "/charts/rollingoption",
             {
                 "exchangeSegment": "NSE_FNO",
                 "interval": "1",
-                "securityId": BANKNIFTY,
+                "securityId": index.dhan_id,
                 "instrument": "OPTIDX",
-                "expiryFlag": "MONTH",
+                "expiryFlag": "WEEK" if index.weekly else "MONTH",
                 "expiryCode": expiry_code,
                 "strike": f"ATM{offset:+d}" if offset else "ATM",
                 "drvOptionType": side,
