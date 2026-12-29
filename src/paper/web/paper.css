@@ -1,0 +1,30 @@
+/* Adds to the signal screen's styles. */
+#money { display: flex; flex-wrap: wrap; gap: 12px 40px; align-items: end; margin: 14px 0; padding: 14px 0; border-block: 1px solid var(--rule); }
+#money span, #money label { color: var(--soft); font-size: 15px; display: block; }
+#money b { font: 600 28px/1.15 var(--signs); }
+#reset { margin-left: auto; width: 230px; }
+#reset span { display: flex; gap: 6px; }
+#reset button { flex: none; }
+#note { margin: 12px 0 0; padding: 10px 14px; border-radius: 6px; background: var(--panel); }
+#desk { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(300px, 1fr); gap: 28px; align-items: start; }
+#chain th, #chain td { text-align: center; padding: 3px 4px; vertical-align: middle; }
+#chain td.strike { font-weight: 600; }
+#chain tr.middle td.strike { background: var(--ink); color: var(--bg); border-radius: 6px; }
+#chain button { width: 100%; min-height: 38px; padding: 0 6px; }
+#chain button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+#order, #holding { background: var(--panel); border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; display: grid; gap: 12px; }
+#holding p { margin: 0; }
+#holding { background: var(--hold); color: #fff; }
+#holding button { background: #fff; color: #15171a; border-color: #fff; min-height: 52px; font-size: 18px; }
+#order p { margin: 0; color: var(--soft); }
+#order label { font-size: 14px; color: var(--soft); }
+#order .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; }
+.pair button:first-child { border-radius: 6px 0 0 6px; }
+.pair button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.pair [aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+#buy { min-height: 52px; font-size: 18px; background: var(--buy); color: #fff; border-color: var(--buy); }
+#buy:disabled { background: var(--rule); border-color: var(--rule); color: var(--soft); cursor: default; }
+input:disabled { opacity: .5; }
+#orders small { color: var(--soft); display: block; }
+@media (max-width: 760px) { #desk { grid-template-columns: minmax(0, 1fr); } #reset { margin-left: 0; } }
