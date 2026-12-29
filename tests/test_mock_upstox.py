@@ -11,6 +11,7 @@ import websockets
 
 from collector import cli, config, market
 from collector.config import MOCK_TOKEN, CollectorError, Config, RecorderConfig
+from collector.indexes import BANKNIFTY, INDEXES, NIFTY
 from collector.storage import LiveStore
 from collector.upstox import api as api_module
 from collector.upstox import recorder as recorder_module
@@ -19,12 +20,13 @@ from collector.upstox.proto import MarketDataFeedV3_pb2 as pb
 from collector.upstox.recorder import INDEX_KEY, subscribe_message
 from engine import pricing
 from engine.sources import RealSource
-from mock_upstox.contracts import BANK_NIFTY, SHARES, contracts_for, file_rows
+from mock_upstox.contracts import SHARES, contracts_for, file_rows
 from mock_upstox.hours import OpenNow, RealHours
 from mock_upstox.server import MockUpstox
-from mock_upstox.simulator import START_PRICE, Simulator, value_option
+from mock_upstox.simulator import START_PRICES, Simulator, value_option
 
 MORNING = market.at(date(2026, 12, 21), 9, 15)
+BANK_NIFTY, START_PRICE = BANKNIFTY.key, START_PRICES["BANKNIFTY"]
 HEADERS = {"Authorization": f"Bearer {MOCK_TOKEN}"}
 
 
@@ -82,7 +84,7 @@ def test_prices_fit_together():
     simulator = Simulator(MORNING, seed=3)
     play(simulator, 30)
     options = [q for q in simulator.quotes.values() if q.contract.kind in ("CE", "PE")]
-    assert len(options) == 3 * 181 * 2
+    assert len(options) == 3 * 181 * 2 + 5 * 121 * 2
     for quote in simulator.quotes.values():
         if quote.contract.kind == "INDEX":
             continue
@@ -91,11 +93,13 @@ def test_prices_fit_together():
         assert asks == sorted(asks)
         steps = np.array(asks) / quote.contract.tick
         assert np.allclose(steps, steps.round())
-    call, put = simulator.in_the_money("CE"), simulator.in_the_money("PE")
-    spot = simulator.quotes[BANK_NIFTY].price
-    assert call.contract.strike < spot < put.contract.strike
-    assert call.price > spot - call.contract.strike
-    assert call.volume > 0 and call.volume % 30 == 0
+    for index, lot_size in ((BANKNIFTY, 30), (NIFTY, 65)):
+        call, put = simulator.in_the_money(index, "CE"), simulator.in_the_money(index, "PE")
+        spot = simulator.quotes[index.key].price
+        assert call.contract.strike < spot < put.contract.strike
+        assert put.contract.strike - call.contract.strike == index.step
+        assert call.price > spot - call.contract.strike
+        assert call.volume > 0 and call.volume % lot_size == 0
 
 
 def test_same_seed_gives_the_same_day():
@@ -109,7 +113,7 @@ def test_same_seed_gives_the_same_day():
 def test_moods_and_jumps_move_the_right_options():
     def after(mood):
         simulator = Simulator(MORNING, seed=5)
-        call, put = simulator.in_the_money("CE"), simulator.in_the_money("PE")
+        call, put = simulator.in_the_money(BANKNIFTY, "CE"), simulator.in_the_money(BANKNIFTY, "PE")
         before = call.price, put.price
         simulator.mood = mood
         play(simulator, 90)
@@ -128,26 +132,29 @@ def test_moods_and_jumps_move_the_right_options():
 
 def test_index_moves_about_as_much_as_its_volatility_says():
     simulator = Simulator(MORNING, seed=11)
-    prices = [simulator._spot]
+    prices = [list(simulator._spots.values())]
     simulator._update = lambda *_: set()
     for _ in range(20_000):
         simulator.step(MORNING, 60)
-        prices.append(simulator._spot)
-    yearly = np.diff(np.log(prices)).std() * math.sqrt(252 * 375)
-    assert 0.12 < yearly < 0.25  # India VIX near 14 times 1.2 is about 0.17
+        prices.append(list(simulator._spots.values()))
+    moves = np.diff(np.log(prices), axis=0)
+    nifty, bank = moves.std(axis=0) * math.sqrt(252 * 375)
+    assert 0.10 < nifty < 0.21  # India VIX is near 14
+    assert bank / nifty == pytest.approx(1.2, abs=0.05)
+    assert np.corrcoef(moves.T)[0, 1] == pytest.approx(0.85, abs=0.03)
 
 
 def test_new_day_keeps_yesterdays_close_and_replaces_expired_contracts():
     evening = market.at(date(2026, 12, 29), 23, 58)  # an expiry day
     simulator = Simulator(evening, seed=2)
-    old_expiry = simulator.in_the_money("CE").contract.expiry
+    old_expiry = simulator.in_the_money(BANKNIFTY, "CE").contract.expiry
     play(simulator, 1, evening)
     close = simulator.quotes[BANK_NIFTY].price
     simulator.start_day(market.at(date(2026, 12, 30), 0, 0))
     assert old_expiry == date(2026, 12, 29)
     assert simulator.quotes[BANK_NIFTY].previous_close == close
     assert simulator.quotes[BANK_NIFTY].bars() == []
-    assert simulator.in_the_money("CE").contract.expiry == date(2027, 1, 26)
+    assert simulator.in_the_money(BANKNIFTY, "CE").contract.expiry == date(2027, 1, 26)
 
 
 # Contract file and hours
@@ -155,10 +162,19 @@ def test_new_day_keeps_yesterdays_close_and_replaces_expired_contracts():
 
 def test_recorder_understands_the_contract_file():
     day = MORNING.date()
-    rows = file_rows(contracts_for(day, START_PRICE))
+    rows = file_rows(contracts_for(day, START_PRICES))
     assert len({row["instrument_key"] for row in rows}) == len(rows)
-    universe = Universe(rows, day, RecorderConfig(stocks=list(SHARES)))
-    assert universe.missing_stocks == []
+    nifty, universe = (Universe(rows, day, RecorderConfig(), i) for i in INDEXES.values())
+    assert universe.missing_stocks == nifty.missing_stocks == []
+    assert nifty.lot_size == 65
+    weeks = ["2026-12-22", "2026-12-29", "2027-01-05", "2027-01-12", "2027-01-26"]
+    assert [str(e) for e in nifty.expiries] == weeks
+    assert nifty.trading_expiry == date(2026, 12, 22)
+    assert nifty.future.expiry == date(2026, 12, 29)
+    # On expiry day the next contract is the one to trade, so it is recorded as widely.
+    expiry_day = Universe(rows, date(2026, 12, 22), RecorderConfig(), NIFTY)
+    assert expiry_day.trading_expiry == date(2026, 12, 29)
+    assert len(expiry_day.options_around(START_PRICES["NIFTY"])) == (41 + 41) * 2
     assert universe.lot_size == 30
     assert [str(e) for e in universe.expiries] == ["2026-12-29", "2027-01-26", "2027-02-23"]
     assert len(universe.options_around(START_PRICE)) == (41 + 11) * 2
@@ -209,7 +225,7 @@ def test_feed_address_works_once_and_two_connections_are_allowed():
 
 def test_feed_order_modes_and_unsubscribe():
     async def work(server, web):
-        option = server.simulator.in_the_money("CE").contract.key
+        option = server.simulator.in_the_money(BANKNIFTY, "CE").contract.key
         async with websockets.connect(await open_feed(web), max_size=None) as socket:
             first = await read(socket)
             assert first.type == pb.market_info
@@ -262,7 +278,9 @@ def test_quotes_candles_and_controls():
         after = await web.post("/mock/control", json={"mood": "calm", "jump_percent": 2})
         assert after.json()["mood"] == "calm"
         await asyncio.sleep(0.4)
-        assert (await web.get("/mock/status")).json()["index"] > before["index"] * 1.015
+        assert (await web.get("/mock/status")).json()["indexes"]["NIFTY"]["price"] > (
+            before["indexes"]["NIFTY"]["price"] * 1.015
+        )
         for bad in ({"mood": "angry"}, {"jump_percent": 50}, {"quiet_seconds": -1}):
             assert (await web.post("/mock/control", json=bad)).status_code == 400
         assert "invented" in (await web.get("/")).text
@@ -285,7 +303,7 @@ def test_candles_group_minutes_and_come_newest_first():
 def test_market_closes_and_shares_stop_first():
     clock = [market.at(date(2026, 12, 21), 15, 14)]
     server = MockUpstox(RealHours(), seed=1, clock=lambda: clock[0])
-    call = server.simulator.in_the_money("CE")
+    call = server.simulator.in_the_money(BANKNIFTY, "CE")
     index = server.simulator.quotes[BANK_NIFTY]
 
     def prices_after(hour, minute):
@@ -330,7 +348,7 @@ def test_clear_message_when_the_practice_market_is_not_running(monkeypatch, tmp_
 
 def test_recorder_saves_a_practice_day_away_from_real_data(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(recorder_module, "SAVE_AFTER_CLOSE", timedelta(seconds=0.2))
-    settings = Config(tmp_path, RecorderConfig(stocks=list(SHARES), flush_seconds=1), mock=True)
+    settings = Config(tmp_path, RecorderConfig(flush_seconds=1), mock=True)
 
     async def work(server, web):
         monkeypatch.setattr(api_module, "MOCK_URL", server.url)
@@ -350,7 +368,7 @@ def test_recorder_saves_a_practice_day_away_from_real_data(monkeypatch, tmp_path
             "SELECT count(DISTINCT key), count(DISTINCT price) FILTER (key = ?), "
             "min(ask_price_1 - bid_price_1) FROM ticks", [INDEX_KEY]
         ).fetchone()  # fmt: skip
-    assert found[0] >= 104 + 17
+    assert found[0] >= 2 * 104 + len(SHARES)
     assert found[1] > 10
     assert found[2] > 0
     assert not (tmp_path / "data" / "live").exists()

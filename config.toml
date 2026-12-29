@@ -1,16 +1,11 @@
 # Collector settings. The defaults are ready to use.
 
 [recorder]
+# Nifty 50 and Bank Nifty are both recorded. What differs between them is in
+# src/collector/indexes.py.
 # Strikes to record on each side of the at-the-money strike.
 near_expiry_strikes = 20
 next_expiry_strikes = 5
-# Always recorded: the index, India VIX and the shares that drive the index.
-indices = ["NSE_INDEX|Nifty Bank", "NSE_INDEX|India VIX"]
-# Bank Nifty members, checked 28 December 2026. NSE reviews this list from time to time.
-stocks = [
-    "HDFCBANK", "ICICIBANK", "SBIN", "AXISBANK", "KOTAKBANK", "FEDERALBNK", "INDUSINDBK",
-    "AUBANK", "IDFCFIRSTB", "BANKBARODA", "PNB", "CANBK", "UNIONBANK", "YESBANK",
-]
 # Prices are saved to disk this often, so a power cut loses at most this much.
 flush_seconds = 30
 # Reconnect if nothing at all arrives for this long while the market is open.

@@ -12,6 +12,7 @@ from fakes import TOKEN, FakeUpstox, fake_session
 
 from collector import market
 from collector.config import CollectorError, RecorderConfig
+from collector.indexes import BANKNIFTY
 from collector.upstox.api import UpstoxApi
 from collector.upstox.instruments import Instrument, Universe
 from collector.upstox.recorder import INDEX_KEY
@@ -252,7 +253,7 @@ async def _from_the_feed_to_the_window(tmp_path):
     today = market.now().date()
     async with FakeUpstox(today).running() as fake:
         api = UpstoxApi(TOKEN, fake.url, f"{fake.url}/NSE.json.gz")
-        universe = Universe(await api.instruments(), today, RecorderConfig())
+        universe = Universe(await api.instruments(), today, RecorderConfig(), BANKNIFTY)
         board = Board(
             fake_session(60), [c for c in universe.contracts if c.kind != "FUT"], Settings()
         )

@@ -3,7 +3,7 @@ import functools
 from datetime import date, timedelta
 
 import pytest
-from fakes import SPOT, TOKEN, FakeUpstox
+from fakes import NIFTY_SPOT, SPOT, TOKEN, FakeUpstox
 
 from collector import cli, market
 from collector.config import Config, RecorderConfig
@@ -64,5 +64,5 @@ def test_test_command_shows_a_live_price(monkeypatch, config, capsys):
     with_fake(monkeypatch, config, cli.test_upstox)
     out = capsys.readouterr().out
     assert "Token accepted. Market today: closed." in out
-    assert "lot size 30" in out
-    assert f"{SPOT:,.2f}" in out
+    assert "lot size 30" in out and "lot size 65" in out
+    assert f"Nifty 50: {NIFTY_SPOT:,.2f}" in out and f"Bank Nifty: {SPOT:,.2f}" in out

@@ -1,6 +1,6 @@
 # trading-pred-app
 
-Desktop app for BankNifty intraday options. Live call and put meters show buy, hold or sell signals, backed by daily model training and backtesting on historical data.
+Desktop app for Nifty 50 and Bank Nifty intraday options. Live call and put meters show buy, hold or sell signals, backed by daily model training and backtesting on historical data.
 
 **Built so far: the data collector, the training engine, the signal screen, a paper trading window and a practice market.** The collector records live prices from Upstox and downloads past option prices from Dhan. The engine trains on that data every evening, backtests on days it has not seen, and decides whether a model is good enough. The screen shows wait, buy, hold or sell for a call and a put. Paper trades use pretend money at live prices. Nothing here can place a real order.
 
@@ -9,7 +9,7 @@ Desktop app for BankNifty intraday options. Live call and put meters show buy, h
 1. Download this repository into `C:\gautham\Projects\Trading-Pred-App`.
 2. Create the Upstox key. Open the [Upstox Developer Apps page](https://account.upstox.com/developer/apps), choose the **Analytics** tab, then **Generate Token**. This token is free, read-only and lasts one year.
 3. Double-click `scripts\setup.bat`. It installs what is needed and opens `secrets.toml` in Notepad.
-4. Paste the token between the quotes after `analytics_token`, save, and close Notepad. Setup then tests the connection and shows the current Bank Nifty price.
+4. Paste the token between the quotes after `analytics_token`, save, and close Notepad. Setup then tests the connection and shows the current Nifty 50 and Bank Nifty prices.
 
 `secrets.toml` stays on your computer because git ignores it. Never paste its contents into a chat or a web page.
 
@@ -21,16 +21,18 @@ To start it automatically at 8:55 am each day, right-click `scripts\record-every
 
 `scripts\check-today.bat` checks today's recording for gaps at any time.
 
-What is recorded:
+Nifty 50 and Bank Nifty are recorded together. What is recorded for each:
 
 | Data | Detail |
 |---|---|
 | Nearest expiry options | 20 strikes each side of the money, calls and puts |
 | Next expiry options | 5 strikes each side |
-| Bank Nifty index, India VIX, nearest future | Every update |
-| The 14 Bank Nifty shares | Every update |
+| The index, India VIX, nearest future | Every update |
+| The 50 Nifty shares and 14 Bank Nifty shares | Every update |
 
-Each option update has the price, five levels of buyers and sellers, volume, open interest, implied volatility and Greeks. If the index moves, new strikes are added and the old ones continue.
+Each option update has the price, five levels of buyers and sellers, volume, open interest, implied volatility and Greeks. If the index moves, new strikes are added and the old ones continue. On a Nifty 50 expiry day, both expiries get 20 strikes, because the app will trade the following week's contract that day.
+
+What differs between the two indexes is in `src\collector\indexes.py`: keys, strike steps, expiry rules, shares, and proposed stops and targets. The training engine and the signal screen still use Bank Nifty only.
 
 ## Practice without an Upstox account
 
@@ -56,7 +58,7 @@ This needs a Dhan account with the paid Data API plan.
 
 1. On [web.dhan.co](https://web.dhan.co), open **My Profile**, then the Trading and Data APIs section, and generate an access token. It lasts 24 hours.
 2. Put the client ID and the token in `secrets.toml` under `[dhan]`.
-3. Run `scripts\test-dhan.bat`. It makes a few small requests and reports how far back Bank Nifty goes and how long the full download will take.
+3. Run `scripts\test-dhan.bat`. It makes a few small requests and reports how far back each index goes and how long the full download will take.
 4. If the result looks right, run `scripts\download-history.bat`. It can be stopped and run again, and it continues where it left off. If the token expires, create a new one and run it again.
 
 The history has no buy and sell quotes, so spreads must be estimated in backtests.
@@ -68,14 +70,14 @@ Everything is in the `data` folder, as Parquet files that DuckDB and pandas can 
 | Folder | Contents |
 |---|---|
 | `data\live\ticks` | One file of live updates per day |
-| `data\live\contracts` | That day's Bank Nifty contracts, with lot size and expiry |
+| `data\live\contracts` | That day's contracts of both indexes, with lot size and expiry |
 | `data\live\events` | Connections, drops and reconnections |
 | `data\live\signals` | Every minute, signal and trade from the signal screen |
 | `data\live\paper` | The paper trading account, one file per day |
 | `data\mock\live` | Practice recordings with invented prices, in the same layout |
-| `data\history\options` | Dhan's data as downloaded, by distance from the money |
-| `data\history\contracts` | The same prices regrouped by real strike, one file per expiry |
-| `data\history\index` | One-minute Bank Nifty and India VIX from Dhan |
+| `data\history\options` | Dhan's data as downloaded, by distance from the money, with a folder for each index |
+| `data\history\contracts` | The same prices regrouped by real strike, with a folder for each index and one file per expiry |
+| `data\history\index` | One-minute Nifty 50, Bank Nifty and India VIX from Dhan |
 | `data\history\upstox_index` | The same from Upstox, which is free |
 | `data\engine` | Training results, models and reports, kept apart for real and estimated data |
 

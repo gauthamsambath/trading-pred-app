@@ -18,10 +18,6 @@ class CollectorError(Exception):
 class RecorderConfig:
     near_expiry_strikes: int = 20
     next_expiry_strikes: int = 5
-    indices: list[str] = field(
-        default_factory=lambda: ["NSE_INDEX|Nifty Bank", "NSE_INDEX|India VIX"]
-    )
-    stocks: list[str] = field(default_factory=list)
     flush_seconds: float = 30
     stale_seconds: float = 15
 

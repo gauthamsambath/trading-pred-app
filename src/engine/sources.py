@@ -127,7 +127,7 @@ class RealSource:
     can_go_live = True
 
     def __init__(self, data: Path):
-        self._contracts = data / "history" / "contracts"
+        self._contracts = data / "history" / "contracts" / BANKNIFTY
         self._live = data / "live"
         self._index = IndexBars(data / "history")
         self._loaded: tuple[Path, dict] | None = None
@@ -240,7 +240,8 @@ class RealSource:
             )
             index = db.execute("SELECT * FROM bars WHERE kind = 'INDEX'").fetchnumpy()
             rows = db.execute(
-                """WITH chain AS (SELECT * FROM read_parquet(?) WHERE kind IN ('CE', 'PE'))
+                """WITH chain AS (SELECT * FROM read_parquet(?)
+                               WHERE kind IN ('CE', 'PE') AND underlying = 'BANKNIFTY')
                 SELECT bar, (chain.kind = 'PE')::INT AS side, strike, expiry,
                        open, high, low, close, oi, half_spread,
                        total_volume - lag(total_volume, 1, 0)

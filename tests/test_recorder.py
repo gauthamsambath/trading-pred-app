@@ -4,15 +4,15 @@ from datetime import timedelta
 
 import duckdb
 import pytest
-from fakes import SPOT, TOKEN, FakeUpstox, fake_session
+from fakes import NIFTY_SPOT, SPOT, TOKEN, FakeUpstox, fake_session
 
 from collector import cli, market
 from collector.config import Config, RecorderConfig
 from collector.dayreport import check_day
+from collector.indexes import NIFTY
 from collector.storage import LiveStore
 from collector.upstox import recorder as recorder_module
 from collector.upstox.api import UpstoxApi, UpstoxAuthError
-from collector.upstox.instruments import Universe
 from collector.upstox.recorder import INDEX_KEY, Recorder
 
 
@@ -24,7 +24,7 @@ def short_close(monkeypatch):
 def record(tmp_path, seconds, stale_seconds=1.0, token=TOKEN, change=None, **behaviour):
     config = Config(
         tmp_path,
-        RecorderConfig(stocks=["HDFCBANK"], flush_seconds=0.5, stale_seconds=stale_seconds),
+        RecorderConfig(flush_seconds=0.5, stale_seconds=stale_seconds),
     )
     session = fake_session(seconds)
     fake = FakeUpstox(session.day)
@@ -35,8 +35,8 @@ def record(tmp_path, seconds, stale_seconds=1.0, token=TOKEN, change=None, **beh
     async def scenario():
         async with fake.running():
             api = UpstoxApi(token, fake.url, f"{fake.url}/NSE.json.gz")
-            universe = Universe(await api.instruments(), session.day, config.recorder)
-            recorder = Recorder(api, config, universe, store, session)
+            universes = cli.universes_from(await api.instruments(), config, session.day)
+            recorder = Recorder(api, config, list(universes.values()), store, session)
             work = asyncio.create_task(recorder.run())
             if change:
                 await asyncio.sleep(seconds / 2)
@@ -63,8 +63,9 @@ def test_records_every_tick_and_merges_the_day(tmp_path):
     assert store.files() == [str(store.day_file)]
     assert not store.parts_dir.exists()
 
-    # 41 near strikes and 11 next strikes, two sides each, plus index, VIX, future and share.
-    assert len(fake.subscribed[0]) == (41 + 11) * 2 + 4
+    # 41 near strikes and 11 next strikes, two sides each, in both indexes, plus the
+    # two indexes, two futures, VIX and share.
+    assert len(fake.subscribed[0]) == 2 * (41 + 11) * 2 + 6
     row = query(
         store,
         "SELECT DISTINCT price, open_interest, iv, delta, bid_price_1, ask_price_5, "
@@ -73,6 +74,12 @@ def test_records_every_tick_and_merges_the_day(tmp_path):
     assert row == [(900.5, 45_000, 0.13, 0.52, 900, 905, 60, 0)]
     index = query(store, f"SELECT DISTINCT price, volume, iv FROM ticks WHERE key = '{INDEX_KEY}'")
     assert index == [(SPOT, None, None)]
+    nifty = query(
+        store,
+        "SELECT min(symbol), max(symbol), min(price) FILTER (kind = 'INDEX') FROM ticks "
+        f"WHERE key = '{NIFTY.key}' OR (kind = 'CE' AND symbol LIKE 'NIFTY %')",
+    )[0]
+    assert nifty[0].startswith("NIFTY 24400 CE") and nifty[2] == NIFTY_SPOT
     assert check_day(store, session).complete
 
 
@@ -97,7 +104,8 @@ def test_new_strikes_are_added_when_the_index_moves(tmp_path):
 
     fake, store, _, _ = record(tmp_path, seconds=3, change=jump)
     strikes = query(
-        store, "SELECT min(symbol), max(symbol) FROM ticks WHERE kind = 'CE' AND symbol LIKE '%'"
+        store,
+        "SELECT min(symbol), max(symbol) FROM ticks WHERE kind = 'CE' AND symbol LIKE 'BANK%'",
     )[0]
     assert strikes[0].startswith("BANKNIFTY 61400 CE")
     assert strikes[1].startswith("BANKNIFTY 66400 CE")
@@ -138,8 +146,8 @@ def test_gap_report_finds_a_missing_stretch(tmp_path):
         session.day, session.start, session.end + timedelta(seconds=30), session.end
     )
     report = check_day(store, longer)
-    assert [gap[0] for gap in report.gaps] == ["option prices"]
-    assert "1 gap(s) found" in report.text()
+    assert [gap[0] for gap in report.gaps] == ["Nifty 50 options", "Bank Nifty options"]
+    assert "2 gap(s) found" in report.text()
 
 
 def test_session_hours_come_from_upstox(tmp_path):
