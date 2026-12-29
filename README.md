@@ -94,17 +94,17 @@ The engine picks the best data it has:
 
 ### What it does
 
-1. For each minute from 9:30 am to 2:30 pm, it works out what buying the first in-the-money call or put would have made. This includes all charges, slippage, one minute for you to act, the stop, the target and the 3:10 pm exit.
+1. For each minute from 9:30 am to 2:30 pm, it works out what buying a call or put would have made. It picks the first in-the-money strike up to ₹600 a unit, or else the nearest cheaper strike with a delta of at least 0.45. This includes all charges, slippage, one minute for you to act, the stop, the target and the 3:10 pm exit.
 2. It trains three methods on past days only, then tests each on the next month, and repeats this through the whole history.
 3. It replays those unseen days with the daily loss rules: 55% confidence to trade, more after losses, half size at 5% down, and a stop at 10%.
-4. A method must pass every check in the report: profit after costs, profit with slippage doubled, better than simple rules, at least 200 trades, several market conditions, a 95% chance that it is skill and not luck, and honest confidence.
-5. A model that passes is frozen and judged on at least 20 new trading days. Only then is it marked live. A live model that loses money over 40 signals is switched off.
+4. It learns when holding is no longer worth its risk, and would show SELL before the stop or target. This is switched on only if it clearly improves trades on unseen days. The report says whether it did.
+5. A method must pass every check in the report: profit after costs, profit with slippage doubled, better than simple rules, at least 200 trades, several market conditions, a 95% chance that it is skill and not luck, and honest confidence.
+6. A model that passes is frozen and judged on at least 20 new trading days. Only then is it marked live. A live model that loses money over 40 signals is switched off.
 
 If nothing passes, the meters should stay neutral.
 
 ### What it does not do yet
 
-- **Early exits:** trades end at the target, the stop or 3:10 pm. The signal to sell early because holding is no longer worth it comes later.
 - **Heavyweight shares, order book and event days:** these are not used, because the history does not contain them. The recorder is saving the shares and order book for later.
 - **Estimated prices are too smooth:** real options can move before the index does, and Bank Nifty volatility is assumed to be 1.2 times India VIX. Treat good estimated results with suspicion.
 
