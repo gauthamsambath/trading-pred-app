@@ -6,9 +6,8 @@ It has never been tested on real prices, so it is not used with them.
 import numpy as np
 from scipy.special import expit, logit
 
-BASE = 0.40  # a coin-flip market reaches +45 before -30 about 40% of the time
-STRENGTH = 0.55
-WEIGHTS = {"move_5m": 0.45, "move_15m": 0.45, "from_day_average": 0.4}
+from engine.rules import BASE, STRENGTH, WEIGHTS
+
 FLAT = 0.25
 WORDS = {
     "move_5m": ("Rising over 5 minutes", "Falling over 5 minutes", "Little movement in 5 minutes"),

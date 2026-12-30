@@ -174,8 +174,9 @@ def _years(evening: Evening) -> str:
     return (
         "<h2>If each day's money was carried into the next</h2>"
         f"<p>Each year starts with {money(evening.settings.capital)}. Each trade "
-        "buys as many whole lots as the account can pay for, so gains and losses both compound. "
-        "Larger orders pay more slippage. The other tables start every day with fresh money and "
+        "buys as many whole lots as the account can pay for, at most 100, so gains and "
+        "losses both compound. Larger orders pay more slippage. The other tables start "
+        "every day with fresh money and "
         "trade the lots set in config.toml.</p>" + _table(heads, rows, set(range(2, 8)))
     )
 

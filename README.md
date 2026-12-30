@@ -119,7 +119,7 @@ The engine picks the best data it has:
 3. It replays those unseen days with the daily loss rules: 55% confidence to trade, more after losses, no more trades once the day is 10% down, and no limit on profit.
 4. It learns when holding is no longer worth its risk, and would show SELL before the stop or target. This is switched on only if it clearly improves trades on unseen days. The report says whether it did.
 5. A method must pass every check in the report: profit after costs, profit with slippage doubled, better than simple rules, growth of an account that carries each day's gain or loss into the next without ever halving, at least 200 trades, several market conditions, a 95% chance that it is skill and not luck, and honest confidence.
-6. It chooses between the methods by that carried account. Each year starts with your capital, each trade buys as many whole lots as the account can pay for, and larger orders pay more slippage. A gain can be used from the next day. The report shows what every year ended with.
+6. It chooses between the methods by that carried account. Each year starts with your capital, each trade buys as many whole lots as the account can pay for (at most 100), and larger orders pay more slippage. A gain can be used from the next day. The report shows what every year ended with.
 7. A model that passes is frozen and judged on at least 20 new trading days. Only then is it marked live. A live model that loses money over 40 signals is switched off.
 
 If nothing passes, the meters should stay neutral.
@@ -261,6 +261,8 @@ At the bottom of the paper trading window, three fixed rules trade Nifty 50 by t
 - **They are not proven.** They were among the best of about 134,000 variants on days up to 30 December 2026, so good results before then say little. Only new days count, and only while their numbers stay the same. To try other numbers, add a new rule in `src/display/trial.py`.
 - **In a replay** they trade the replayed day too, so you can see what they would have done.
 - The training engine does not read these trades.
+
+**Trained models** is a fourth account, shown first, when `data\engine\NIFTY\pair.json` is on the computer. It has two models trained on real option prices. The first says how many points a call or a put should earn, and buys the better one when that is enough. The second alone decides when to sell, apart from a safety stop, the 10% day loss and the close at 3:29 pm. The money rules are the same as above. The file says when it was trained and how much a trade must promise. Delete it to stop the account. **These models are not proven.** The buy model expects a small loss even at its best moments, so the mark a trade must reach is set at the best 5% of moments of the last 250 days instead of at a gain.
 
 ### What is saved for training
 

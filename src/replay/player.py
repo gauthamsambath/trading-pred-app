@@ -21,6 +21,7 @@ from display.board import Board
 from display.chart import Chart
 from display.desk import Desk
 from display.guide import Choice, Guide
+from display.pair import pair_trials
 from display.record import let_winners_run, trial_rules
 from display.server import Screen
 from display.trial import Trials
@@ -76,7 +77,12 @@ class Player:
         self.guide = Guide(desk, window, choice=choice)
         self.trials = None
         if trial_rules(self._home):
-            self.trials = Trials(boards, folder / "trials", lambda c: depth_on(boards, c))
+            self.trials = Trials(
+                boards,
+                folder / "trials",
+                lambda c: depth_on(boards, c),
+                more=pair_trials(self._home),
+            )
         self._second = 0.0
         self.playing, self.problem = False, ""
         self._show(None)

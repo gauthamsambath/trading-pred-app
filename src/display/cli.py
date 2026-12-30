@@ -16,6 +16,7 @@ from collector.cli import find_session, keep_awake, load_universes
 from collector.config import CollectorError, Config
 from collector.upstox.api import open_upstox
 from engine import settings as engine_settings
+from engine import upstox_index
 from paper.account import Account
 from paper.fills import Contract
 from paper.window import Window, depth_on
@@ -28,6 +29,7 @@ from .chart import Chart
 from .desk import Desk
 from .feed import Feed, earlier_today
 from .guide import Choice, Guide
+from .pair import pair_trials
 from .record import Recorder, let_winners_run, trial_rules, untested_signals
 from .server import PORT, Screen
 from .trial import Trials
@@ -51,6 +53,14 @@ def known(boards: list[Board], index: str, side: str, strike: float, expiry: str
         if (board.index.id, str(board.expiry)) == (index, expiry) and strike in board.strikes:
             return Contract(index, side, strike, expiry, board.lot_size)
     return None
+
+
+def yesterday(config: Config, today) -> None:
+    """The trained models compare today with the days before it, so fetch any that are missing."""
+    try:
+        upstox_index.download(config.upstox_token, config.history_dir, today)
+    except (CollectorError, httpx.HTTPError, OSError, ValueError) as error:
+        log.warning("Earlier index prices could not be fetched (%s)", type(error).__name__)
 
 
 async def show(config: Config, window: bool) -> str | None:
@@ -95,8 +105,9 @@ async def show(config: Config, window: bool) -> str | None:
     guide = Guide(desk, paper, config.live_dir / "paper" / "guide.json", Choice(on=True))
     trials = None
     if trial_rules(config.home):
-        folder = config.live_dir / "trials"
-        trials = Trials(boards, folder, lambda c: depth_on(boards, c), config.mock)
+        folder, more = config.live_dir / "trials", pair_trials(config.home)
+        await asyncio.to_thread(yesterday, config, today)
+        trials = Trials(boards, folder, lambda c: depth_on(boards, c), config.mock, more)
     screen = Screen(
         desk, paper, zerodha=zerodha, chart=chart, auto=auto, guide=guide, trials=trials
     )

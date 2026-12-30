@@ -28,6 +28,7 @@ from .day import (
     strike_grid,
 )
 from .features import column, itm_strike, pick
+from .gaps import fill_gaps
 from .pricing import price
 
 log = logging.getLogger("engine")
@@ -221,7 +222,7 @@ class RealSource:
         vix = self._bars.days(VIX).get(item.date, np.full((MINUTES, 4), np.nan))[:, 3]
         step = self.index.step
         day = Day(item.date, expiry, spot, vix, strikes, options, None, item.stamp, step=step)
-        return day if _usable(day) else None
+        return fill_gaps(day) if _usable(day) else None
 
     def _read_expiry(self, path: Path) -> dict[date, dict[str, np.ndarray]]:
         """Its prices by day, from both the time it was the nearest contract and the one after."""

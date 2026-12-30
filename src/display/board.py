@@ -73,6 +73,7 @@ class Board:
         self._vix = np.full(self._minutes, np.nan)
         self._grid = strike_grid(self.strikes[0], self.strikes[-1], self.index.step)
         self._options = empty_options(len(self._grid), self._minutes)
+        self._traded: dict[str, tuple[int, float, float]] = {}  # bar, total before it, total now
         self._choice: dict[int, tuple[float, bool]] | None = None
 
     def bar(self, now: datetime) -> int:
@@ -114,7 +115,21 @@ class Board:
                 if 0 <= self.bar(now) < self._minutes and strike % step == 0:
                     place = round((strike - self._grid[0]) / step)
                     side = PUT if is_put else CALL
-                    self._options["close"][side, self.bar(now), place] = price
+                    spot = side, self.bar(now), place
+                    self._options["close"][spot] = price
+                    if row.get("open_interest"):
+                        self._options["oi"][spot] = row["open_interest"]
+                    if row.get("volume") is not None:
+                        self._options["volume"][spot] = self._volume(key, now, row["volume"])
+
+    def _volume(self, key: str, now: datetime, total: float) -> float:
+        """What was traded in this minute. The feed only gives the total since the open."""
+        bar = self.bar(now)
+        last, before, newest = self._traded.get(key, (bar, total if bar else 0, total))
+        if bar > last:
+            before = newest
+        self._traded[key] = bar, before, total
+        return total - before
 
     def add_index(self, bar: int, first: float, high: float, low: float, last: float) -> None:
         if not 0 <= bar < self._minutes:
@@ -178,6 +193,15 @@ class Board:
     def closes(self) -> np.ndarray:
         """The index at the end of every minute."""
         return self._spot[:, 3].copy()
+
+    def inputs(self, past: Past) -> np.ndarray:
+        """Everything the engine's models look at, for the strikes the screen would buy."""
+        day = self._day()
+        return features(day, past, choose_strikes(day, self.settings)[0])
+
+    def path(self, side: int, strike: float) -> np.ndarray:
+        """An option's last price in every minute."""
+        return self._options["close"][side, :, round((strike - self._grid[0]) / self.index.step)]
 
     def readings(self) -> dict[str, np.ndarray]:
         """The engine's index inputs for calls, as one value a minute."""
