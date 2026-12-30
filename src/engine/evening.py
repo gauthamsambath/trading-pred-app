@@ -41,6 +41,7 @@ class RecipeResult:
     peak: float = 0.0  # highest confidence seen on unseen days
     ranking: list[tuple[float, float, int]] = field(default_factory=list)
     years: list[Year] = field(default_factory=list)  # one account carried from day to day
+    fixed_years: list[Year] = field(default_factory=list)  # the same, without buying more lots
 
     @property
     def passed(self) -> bool:
@@ -168,7 +169,7 @@ class Engine:
                 if rival:
                     against["the live model's method"] = sum(t.rupees for t in rival.trades)
             result.checks = gate.backtest_checks(result.trades, tested, tried, against)
-            result.checks += gate.account_checks(result.years)
+            result.checks += gate.account_checks(result.years, result.fixed_years)
 
         evening = Evening(
             self.source.name, self.source.can_go_live, self.settings, samples, tested, results,
@@ -237,7 +238,9 @@ class Engine:
             reading, break_even, hold = opinions[day.date]
             return replay_day(day, reading, break_even, settings, hold)
 
-        result.years = carry(samples[plan[0][1].start :], self.settings, play)
+        unseen = samples[plan[0][1].start :]
+        result.years = carry(unseen, self.settings, play)
+        result.fixed_years = carry(unseen, self.settings, play, self.settings.lots)
         order = np.argsort(said, kind="stable")
         for part in np.array_split(order, 10):
             result.ranking.append((float(said[part].mean()), float(did[part].mean()), len(part)))
