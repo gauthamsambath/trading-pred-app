@@ -262,6 +262,8 @@ At the bottom of the paper trading window, three fixed rules trade Nifty 50 by t
 - **In a replay** they trade the replayed day too, so you can see what they would have done.
 - The training engine does not read these trades.
 
+**Trained models** is a fourth account, shown first, when `data\engine\NIFTY\pair.json` is on the computer. It has two models trained on real option prices. The first says how many points a call or a put should earn, and buys the better one when that is enough. The second alone decides when to sell, apart from a safety stop, the 10% day loss and the close at 3:29 pm. The money rules are the same as above. The file says when it was trained and how much a trade must promise. Delete it to stop the account. **These models are not proven.**
+
 ### What is saved for training
 
 Every minute, signal and trade goes into `data\live\signals`, one file per day with one JSON row per line. Signals you did not act on are saved too, because learning only from the trades you picked would teach the engine your choices, not the market. The training engine does not read these files yet. Practice market data goes to `data\mock\live\signals`.
