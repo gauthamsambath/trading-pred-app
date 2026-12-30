@@ -172,7 +172,8 @@ def _own_trades(evening: Evening) -> str:
         + _table(["App", "Trades", "In profit", "Per trade", "Total"], rows, {1, 2, 3, 4})
         + f"<p>After charges. The models can learn from {learned} of these {len(evening.own)}. The "
         "rest were bought outside the hours for signals, or on a day whose prices are not stored "
-        "yet. Your trades never count in the checks above.</p>"
+        "yet. These trades never count in the checks above. Automated contest trades teach "
+        "less than yours: all of a day's together count for no more than one of yours.</p>"
     )
 
 

@@ -734,7 +734,7 @@ def test_what_a_trade_teaches(tmp_path):
         save_trades(folder, day.date, "paper", own_row(day.date, bought, points, **more))
         return Lived(read_trades(folder, "BANKNIFTY"), Settings()).rows([day])
 
-    x, won = lesson(39)
+    x, won, _ = lesson(39)
     np.testing.assert_array_equal(x[0], day.x[CALL, at])
     assert won.tolist() == [True]
     # Only the market knows which came first when you sold elsewhere. A trade without a target
@@ -762,6 +762,20 @@ def test_your_trades_change_only_models_trained_after_them(tmp_path, recipe):
     before, after = reading(days[:44], None), reading(days[:44], lived)
     assert after.mean() > before.mean() + 0.1  # the raw score, before it is made honest
     assert lived.mark(days[:40]) == [] and len(lived.mark(days[:44])) == 50
+
+
+def test_automated_trades_count_for_less_than_yours(tmp_path):
+    (day,) = SampleStore(tmp_path / "s", Settings()).build(PracticeSource(1))
+    save_trades(tmp_path, day.date, "paper", own_row(day.date, 100, 39))
+
+    def weights(automated):
+        rows = [own_row(day.date, bar, 39) for bar in range(110, 110 + automated)]
+        save_trades(tmp_path, day.date, "contest", *rows)
+        lived = Lived(read_trades(tmp_path, "BANKNIFTY"), Settings())
+        return lived.rows([day])[2].tolist()
+
+    assert weights(1) == [20, 5]
+    assert weights(40) == [20] + [0.5] * 40  # one market move, however often it was bought
 
 
 def test_the_report_shows_your_trades(planted):

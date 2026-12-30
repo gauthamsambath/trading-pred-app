@@ -6,6 +6,9 @@ kept in another folder and never read here.
 A trade is one more example of what buying at that minute led to, at a price that was really on
 offer. Your trades only ever add to what a model learns. The unseen days that judge a model stay
 as the market made them, so a lucky streak of yours can never make a model pass.
+
+Trades made by a program in a separate account can be added as `<day>-contest.json`. They count
+for less than yours, and together never for more in a day than one of yours.
 """
 
 import json
@@ -26,11 +29,15 @@ from .settings import Settings
 
 log = logging.getLogger("engine")
 
-APPS = {"paper": "Paper", "zerodha": "Zerodha"}
+CONTEST = "contest"
+APPS = {"paper": "Paper", "zerodha": "Zerodha", CONTEST: "Automated contest"}
 SIDES = {"call": CALL, "put": PUT}
 # How much one trade counts for, next to one minute of market history. An assumption: high enough
 # to matter as trades add up, low enough that a few of them cannot outweigh years of prices.
 TRADE_WEIGHT = 20
+# A program can buy many times in one market move, which is still only one piece of evidence.
+CONTEST_WEIGHT = 5
+CONTEST_DAY = TRADE_WEIGHT  # the most that all its trades of one day count for
 LESSON = 3  # goes up when what a trade teaches changes
 
 
@@ -106,18 +113,28 @@ class Lived:
         for trade in trades:
             self._by_day[trade.date].append(trade)
 
-    def rows(self, days: list[DaySamples]) -> tuple[np.ndarray, np.ndarray]:
-        """Features and wins, only for trades made on one of `days`."""
-        found = [
-            (day.x[trade.side, at], won)
-            for day in days
-            for trade in self._by_day.get(day.date, ())
-            for at, won in [self.lesson(day, trade)]
-            if won is not None
-        ]
+    def rows(self, days: list[DaySamples]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Features, wins and weights, only for trades made on one of `days`."""
+        x, wins, weights = [], [], []
+        for day in days:
+            found = [
+                (day.x[trade.side, at], won, trade.app == CONTEST)
+                for trade in self._by_day.get(day.date, ())
+                for at, won in [self.lesson(day, trade)]
+                if won is not None
+            ]
+            automated = sum(by_program for _, _, by_program in found)
+            small = min(CONTEST_WEIGHT, CONTEST_DAY / max(automated, 1))
+            for row, won, by_program in found:
+                x.append(row)
+                wins.append(won)
+                weights.append(small if by_program else TRADE_WEIGHT)
         width = days[0].x.shape[2]
-        x = np.array([row for row, _ in found], np.float32).reshape(-1, width)
-        return x, np.array([won for _, won in found], bool)
+        return (
+            np.array(x, np.float32).reshape(-1, width),
+            np.array(wins, bool),
+            np.array(weights, float),
+        )
 
     def lesson(self, day: DaySamples, trade: OwnTrade) -> tuple[int, bool | None]:
         """The signal minute, and whether the target came before the stop. None if unknown."""
