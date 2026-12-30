@@ -20,6 +20,7 @@ from display.auto import Auto
 from display.board import Board
 from display.chart import Chart
 from display.desk import Desk
+from display.guide import Choice, Guide
 from display.record import let_winners_run
 from display.server import Screen
 from engine import settings as engine_settings
@@ -49,6 +50,7 @@ class Player:
         self.problem = ""
         self._task: asyncio.Task | None = None
         self.auto: Auto | None = None
+        self.guide: Guide | None = None
 
     # The day
 
@@ -66,8 +68,10 @@ class Player:
         desk = Desk(boards, False, journal, account, replay=True, ride=ride)
         self.chart = Chart(desk, "Replay", self._api, live=False)
         self.past, self.boards, self.window, self.desk = past, boards, window, desk
-        # The switch stays as it was when another day is opened, but not when the app is closed.
+        # The switches stay as they were when another day is opened, but not when the app is closed.
         self.auto = Auto(desk, window, on=bool(self.auto and self.auto.on))
+        choice = self.guide.choice if self.guide else Choice(on=True)
+        self.guide = Guide(desk, window, choice=choice)
         self._second = 0.0
         self.playing, self.problem = False, ""
         self._show(None)
@@ -95,6 +99,7 @@ class Player:
     def _decide(self) -> None:
         self.desk.update(self.now)
         self.auto.update(self.now)
+        self.guide.update(self.now)
 
     def move(self, seconds: float) -> None:
         """Play on by this much market time."""
@@ -233,6 +238,10 @@ class ReplayScreen(Screen):
     @property
     def _auto(self) -> Auto | None:
         return self._player.auto
+
+    @property
+    def _guide(self) -> Guide | None:
+        return self._player.guide
 
     def _update(self) -> None:
         real = time.monotonic()

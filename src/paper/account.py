@@ -42,7 +42,8 @@ class Order:
     state: str = WAITING
     note: str = ""
     resting: bool = False  # it has reached the market and is waiting for its limit price
-    auto: bool = False  # placed by auto mode
+    auto: bool = False  # placed by auto mode or the after-buy guide
+    by: str = ""  # which of the two
 
 
 @dataclass(frozen=True)
@@ -104,7 +105,7 @@ class Account:
         lots: int,
         limit: float | None,
         now: datetime,
-        auto: bool = False,
+        by: str = "",
     ) -> Order:
         if action not in (BUY, SELL):
             raise CollectorError("An order must be a buy or a sell.")
@@ -133,7 +134,9 @@ class Account:
                     f"This needs ₹{cost:,.0f} and the account has ₹{self.cash:,.0f}."
                 )
         now_ms = int(now.timestamp() * 1000)
-        order = Order(len(self.orders) + 1, action, contract, lots, limit, now_ms, auto=auto)
+        order = Order(
+            len(self.orders) + 1, action, contract, lots, limit, now_ms, auto=bool(by), by=by
+        )
         self.orders.append(order)
         self._save(now_ms)
         return order

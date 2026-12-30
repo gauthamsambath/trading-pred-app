@@ -23,6 +23,7 @@ from zerodha.reader import Reader
 from .auto import Auto
 from .chart import Chart
 from .desk import Desk
+from .guide import Guide
 
 log = logging.getLogger("display")
 
@@ -35,6 +36,7 @@ PAGES = {
     "/view.js": (WEB / "view.js", "text/javascript"),
     "/replay.js": (WEB / "replay.js", "text/javascript"),
     "/auto.js": (WEB / "auto.js", "text/javascript"),
+    "/guide.js": (WEB / "guide.js", "text/javascript"),
     "/live.js": (WEB / "live.js", "text/javascript"),
     "/chart": (WEB / "chart.html", "text/html"),
     "/chart.css": (WEB / "chart.css", "text/css"),
@@ -85,8 +87,9 @@ class Screen:
         clock: Callable[[], datetime] = market.now,
         chart: Chart | None = None,
         auto: Auto | None = None,
+        guide: Guide | None = None,
     ):
-        self._chart, self._own_auto = chart, auto
+        self._chart, self._own_auto, self._own_guide = chart, auto, guide
         self._zerodha, self._clock = zerodha, clock
         self._parts = {SIGNALS: desk} | ({PAPER: paper} if paper else {})
         self._port = port
@@ -124,6 +127,10 @@ class Screen:
     def _auto(self) -> Auto | None:
         return self._own_auto
 
+    @property
+    def _guide(self) -> Guide | None:
+        return self._own_guide
+
     def _state(self, path: str) -> str:
         now, parts = self._clock(), urlsplit(path)
         if parts.path == CHART:
@@ -132,6 +139,8 @@ class Screen:
             state = self._parts[path].snapshot(now)
             if path == SIGNALS and PAPER in self._parts:
                 state["selling"] = self._parts[PAPER].selling
+            if path == SIGNALS and self._guide:
+                state["guide"] = self._guide.snapshot()
             if self._auto:
                 state["auto"] = self._auto.snapshot(now)
         return json.dumps(state, allow_nan=False)
@@ -139,6 +148,8 @@ class Screen:
     def _act(self, path: str, action: dict) -> None:
         if action.get("type") == "auto" and self._auto:
             self._auto.switch(action.get("value"))
+        elif action.get("type") == "guide" and self._guide:
+            self._guide.switch(action.get("name"), action.get("value"))
         elif action.get("type") == "sell_paper" and PAPER in self._parts:
             self._parts[PAPER].act({"type": "sell_held"}, self._clock())
         else:
@@ -181,6 +192,8 @@ class Screen:
                 self._parts[path].update(self._clock())
         if self._auto:
             self._auto.update(self._clock())
+        if self._guide:
+            self._guide.update(self._clock())
 
     async def run(self, ready=lambda url: None) -> None:
         # Only this app's own page may connect, not a website open in another tab.

@@ -26,6 +26,7 @@ from .board import Board
 from .chart import Chart
 from .desk import Desk
 from .feed import Feed, earlier_today
+from .guide import Choice, Guide
 from .record import Recorder, let_winners_run, untested_signals
 from .server import PORT, Screen
 
@@ -88,7 +89,8 @@ async def show(config: Config, window: bool) -> None:
     )
     chart = Chart(desk, "Simulated prices" if config.mock else "Live Upstox prices", api)
     auto = Auto(desk, paper, config.live_dir / "paper" / "auto.json")
-    screen = Screen(desk, paper, zerodha=zerodha, chart=chart, auto=auto)
+    guide = Guide(desk, paper, config.live_dir / "paper" / "guide.json", Choice(on=True))
+    screen = Screen(desk, paper, zerodha=zerodha, chart=chart, auto=auto, guide=guide)
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universes, boards).run())
         if zerodha:

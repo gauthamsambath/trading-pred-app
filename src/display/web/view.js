@@ -184,11 +184,13 @@ const View = (() => {
       return;
     }
     // Without a target, leave some room above the price paid.
-    const top = held.target ?? held.entry + 1.5 * (held.entry - held.stop);
+    const top = held.target ?? Math.max(held.top, held.guide?.reach.usual?.price ?? 0);
     const low = Math.min(held.stop, held.bid) , high = Math.max(top, held.bid);
     const at = (value) => ((value - low) / (high - low)) * 100;
     for (const rung of document.querySelectorAll(".rung")) {
-      rung.hidden = held[rung.dataset.k] == null;
+      // The guide moves the stop up to the price paid, and then the two are one line.
+      rung.hidden = held[rung.dataset.k] == null || (rung.dataset.k === "stop" && held.stop === held.entry);
+      if (rung.dataset.k === "entry") put(rung.firstElementChild, held.stop === held.entry ? "You paid, and stop" : "You paid");
       if (rung.hidden) continue;
       rung.style.bottom = `${at(held[rung.dataset.k])}%`;
       put(rung.querySelector("b"), price(held[rung.dataset.k]));
@@ -228,9 +230,9 @@ const View = (() => {
       return;
     }
     const cell = (value, className = "") => make("td", { textContent: value, className });
-    const head = make("tr", {}, ...["Time", "Option", "Bought, sold", "Result"].map((t) => make("th", { textContent: t })));
+    const head = make("tr", {}, ...["Time", "Option", "Bought, sold", "Best price", "Result"].map((t) => make("th", { textContent: t })));
     $("trades").replaceChildren(make("table", {}, make("tbody", {}, head, ...state.trades.map((t) => make("tr", {},
-      cell(`${t.from}–${t.to}`), cell(`${t.name} ${t.side === "call" ? "Call" : "Put"} ${number(t.strike)} × ${t.lots}`), cell(`${price(t.entry)}, ${price(t.exit)}`), cell(rupees(t.rupees), tone(t.rupees)))))));
+      cell(`${t.from}–${t.to}`), cell(`${t.name} ${t.side === "call" ? "Call" : "Put"} ${number(t.strike)} × ${t.lots}`), cell(`${price(t.entry)}, ${price(t.exit)}`), cell(price(t.best)), cell(rupees(t.rupees), tone(t.rupees)))))));
   }
 
   /* The chart is a page of its own, so it can also be opened in a tab. */

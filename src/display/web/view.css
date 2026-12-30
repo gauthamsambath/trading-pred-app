@@ -167,7 +167,36 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #auto p { margin: 0; }
 #auto p b { display: block; }
 #auto p span { color: var(--soft); }
-#autoSwitch { flex: none; width: 76px; padding: 4px; border-radius: 22px; background: var(--rule); }
-#autoSwitch i { display: block; width: 34px; height: 34px; border-radius: 50%; background: var(--bg); box-shadow: 0 1px 3px #0006; transition: transform .2s; }
-#autoSwitch[aria-checked="true"] { background: var(--buy); border-color: var(--buy); }
-#autoSwitch[aria-checked="true"] i { transform: translateX(32px); background: #fff; }
+#autoSwitch, .switch { flex: none; width: 76px; padding: 4px; border-radius: 22px; background: var(--rule); }
+#autoSwitch i, .switch i { display: block; width: 34px; height: 34px; border-radius: 50%; background: var(--bg); box-shadow: 0 1px 3px #0006; transition: transform .2s; }
+#autoSwitch[aria-checked="true"], .switch[aria-checked="true"] { background: var(--buy); border-color: var(--buy); }
+#autoSwitch[aria-checked="true"] i, .switch[aria-checked="true"] i { transform: translateX(32px); background: #fff; }
+
+#guide { margin: 12px 0 0; padding: 10px 14px; border: 1px solid var(--rule); border-radius: 8px; }
+#guide.on { border-color: var(--hold); box-shadow: inset 0 0 0 1px var(--hold); }
+#guide .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
+#guide .bar p { margin: 0; flex: 1 1 280px; }
+#guide .bar p b { display: block; }
+#guide span, #guide small { color: var(--soft); }
+#guide small { display: block; font-size: 14px; }
+#guide .modes { display: inline-flex; }
+#guide .modes button { border-radius: 6px 0 0 6px; }
+#guide .modes button + button { border-radius: 0 6px 6px 0; margin-left: -1px; }
+#guide .modes [aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+#guide .early { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+#guide .early > span { color: var(--ink); }
+#guide .early input { width: 22px; min-height: 22px; height: 22px; flex: none; accent-color: var(--hold); }
+#guide .held { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); display: grid; gap: 14px; }
+#guide .advice { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 8px 12px; border-radius: 6px; background: var(--panel); }
+#guide .title { font: 600 24px/1.2 var(--signs); }
+#guide .held[data-action="could"] .title { color: var(--warn); }
+#guide .held[data-action="sell"] .advice { background: var(--sell); }
+#guide .held[data-action="sell"] .advice * { color: #fff; }
+#guide .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 20px; align-items: start; }
+#guide .facts b { display: block; font: 600 20px/1.25 var(--signs); }
+#guide .facts b.gain { color: var(--gain); }
+#guide .facts b.loss { color: var(--loss); }
+#guide .signs span { font-size: 14px; }
+#guide .signs ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 24px; }
+#guide .signs li { display: flex; gap: 8px; }
+#guide .signs li span { color: var(--ink); font-size: 15px; }
