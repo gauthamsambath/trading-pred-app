@@ -17,7 +17,9 @@ from .replay import Trade
 from .samples import DaySamples
 from .settings import Settings
 
-ALL_IT_CAN_BUY = 1_000_000_000  # lots, so only the money in the account sets the size
+# The money in the account sets the size, up to this many lots. Slippage has doubled by then, and
+# without an end to it even a method with a strong edge grew until its own orders ruined it.
+ALL_IT_CAN_BUY = 100
 
 Play = Callable[[DaySamples, Settings], list[Trade]]
 

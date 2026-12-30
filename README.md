@@ -119,7 +119,7 @@ The engine picks the best data it has:
 3. It replays those unseen days with the daily loss rules: 55% confidence to trade, more after losses, no more trades once the day is 10% down, and no limit on profit.
 4. It learns when holding is no longer worth its risk, and would show SELL before the stop or target. This is switched on only if it clearly improves trades on unseen days. The report says whether it did.
 5. A method must pass every check in the report: profit after costs, profit with slippage doubled, better than simple rules, growth of an account that carries each day's gain or loss into the next without ever halving, at least 200 trades, several market conditions, a 95% chance that it is skill and not luck, and honest confidence.
-6. It chooses between the methods by that carried account. Each year starts with your capital, each trade buys as many whole lots as the account can pay for, and larger orders pay more slippage. A gain can be used from the next day. The report shows what every year ended with.
+6. It chooses between the methods by that carried account. Each year starts with your capital, each trade buys as many whole lots as the account can pay for (at most 100), and larger orders pay more slippage. A gain can be used from the next day. The report shows what every year ended with.
 7. A model that passes is frozen and judged on at least 20 new trading days. Only then is it marked live. A live model that loses money over 40 signals is switched off.
 
 If nothing passes, the meters should stay neutral.

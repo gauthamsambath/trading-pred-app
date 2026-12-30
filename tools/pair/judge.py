@@ -20,7 +20,7 @@ def run(ex,k,days):
     op={D[d].date:0.55+.05*(BUY[ex,k][d]+2*lift-MARGIN) for d in range(F_,len(D))}
     play=lambda day,s:replay_day(day,np.minimum(op[day.date],.99),0.,s)
     one=[t for day in days for t in play(day,SET)]
-    return one,carry(days,SET,play),carry(days,SET,play,1)
+    return one,carry(days,SET,play,100),carry(days,SET,play,1)
 def line(name,one,al,fx):
     r=np.array([t.rupees for t in one]);days={}
     for t in one: days[t.date]=days.get(t.date,0)+t.rupees
