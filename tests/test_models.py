@@ -46,7 +46,9 @@ def test_both_lists_start_on_the_simple_trend_and_offer_the_trained_models(tmp_p
     assert [o["id"] for o in choices["buy"]["options"]] == [
         TREND, "steady-1", "midday-1", "midday-trend-1", "buy-a", MIXED,
     ]  # fmt: skip
-    assert [o["id"] for o in choices["sell"]["options"]] == [TREND, "sell-a", MIXED]
+    assert [o["id"] for o in choices["sell"]["options"]] == [
+        TREND, "sell-rules-1", "sell-a", MIXED,
+    ]  # fmt: skip
     assert choices["buy"]["chosen"] == choices["sell"]["chosen"] == TREND
     with pytest.raises(CollectorError):
         made.desk.choose_model("buy", "sell-a")
@@ -132,6 +134,25 @@ def test_mixed_buys_when_one_model_wants_to_but_not_when_two_disagree(tmp_path, 
     assert "another the put" in made.desk.snapshot(made.now)["sides"]["put"]["why"]
 
 
+def test_the_simple_sell_rules_protect_a_gain_of_20_points(tmp_path):
+    made = replay(tmp_path, NEVER)
+    made.desk.choose_model("sell", "sell-rules-1")
+    run(made, 1200, 30)
+    hand_buy(made)
+    held, (rules,) = made.desk.position, made.desk.models.active("sell", "NIFTY")
+    board, first = made.desk.live["NIFTY"].board, held.bar
+
+    def after(*gains):
+        path = board.path(0, held.strike)
+        path[first : first + len(gains)] = [held.entry + gain for gain in gains]
+        return rules.leaves(held, first + len(gains) - 1)
+
+    assert not after(5, 19, 2)  # never 20 points up
+    assert not after(5, 30, 21) and "Sells at 20.0 or less" in rules.holding_says(held, first + 2)
+    assert after(5, 30, 19)
+    assert not after(30) and "Just bought" in rules.holding_says(held, first - 1)
+
+
 def test_every_choice_keeps_the_stop_and_the_close(tmp_path):
     made = replay(tmp_path, NEVER, STAYS)
     made.desk.choose_model("sell", "sell-a")
@@ -140,7 +161,8 @@ def test_every_choice_keeps_the_stop_and_the_close(tmp_path):
     held = made.desk.position
     assert made.desk.levels(held) == (held.entry - 12, None)
     held.entry = 1.0  # so that no stop comes first
-    run(made, 374 * 60 - 5, 60)
+    made._second = 374 * 60 - 60  # straight to the end of the day
+    run(made, 374 * 60 - 5, 5)
     assert made.desk.paper_seller == ""
     run(made, 374 * 60 + 5, 5)
     assert made.desk.position.sell == "time" and made.desk.paper_seller == "the end of the day"
@@ -204,7 +226,7 @@ def test_both_windows_show_and_change_the_same_choice(tmp_path):
     screen._act(SIGNALS, {"type": "model", "kind": "sell", "value": MIXED})
     run(made, made._second + 120, 5)
     says = json.loads(screen._state(SIGNALS))["models"]["sell"]["says"]
-    assert "Holding on is worth +0.50" in says[0]["text"]
+    assert "Holding on is worth +0.50" in says[1]["text"]
 
 
 def test_watching_the_models_starts_with_them_chosen_and_auto_mode_on(tmp_path):

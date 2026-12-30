@@ -178,6 +178,7 @@ Two lists at the top of both windows choose who decides. They count for the BUY 
 | Model that sells after a buy | When it sells |
 |---|---|
 | Simple trend | The target if there is one, and what the after-buy guide says when that is on |
+| Simple sell rules | Once a trade has been 20 points up, when a third of its best gain is lost. Otherwise it holds to the stop or 3:29 pm. This limits what a winner gives back. In past tests it was about 0.4 points a trade behind holding on, too close to call |
 | model-after-buy-a | When the trained sell model finds holding on worse than selling. **That is rare.** In past tests it sold early in 2 of 365 trades, and the rest ran to the stop or to 3:29 pm. It is not made to take profits |
 | Mixed: any one model | As soon as one of them says sell |
 

@@ -136,7 +136,7 @@ class Desk:
         self.mock, self._replay = mock, replay
         self._file, self._paper, self._untested, self._record = file, paper, untested, record
         self._zerodha, self._ride = zerodha, ride
-        self.models = models or Models()
+        self.models = models or Models(boards=boards)
         self.hands_free = False  # whether auto mode acts on what the screen says
         self._buyer = ""  # who asked for the paper order that is on its way
         self.guide = Choice()  # for paper trades only, because its rules are not proven
@@ -335,12 +335,14 @@ class Desk:
         trend = practice.trend(live.readings, bar)
         return None if trend is None else practice.chance(trend if side == "call" else -trend)
 
-    def update(self, now: datetime) -> None:
-        """Call this about twice a second."""
+    def update(self, now: datetime, shown_only: bool = False) -> None:
+        """Call this about twice a second. With `shown_only`, the signals of an index that is not
+        on screen wait. A fast replay does that inside a minute, because they take most time."""
         self._saver.retry()
         self.models.retry()
         self.follow()
-        finished = {name: self._judge(live, now) for name, live in self.live.items()}
+        judged = {n: live for n, live in self.live.items() if not shown_only or n == self.index}
+        finished = {name: self._judge(live, now) for name, live in judged.items()}
         for name, book in self.books.items():
             for held in (book.position, *book.others):
                 if held:
@@ -351,7 +353,7 @@ class Desk:
                 book.others[book.others.index(urgent)] = book.position
                 book.position = urgent
                 self._save(name)
-        for name, live in self.live.items():
+        for name, live in judged.items():
             self._note(live, now, finished[name])
 
     def _judge(self, live: Live, now: datetime) -> bool:

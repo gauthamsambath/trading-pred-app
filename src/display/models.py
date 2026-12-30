@@ -10,7 +10,10 @@ then appears in both lists. Any other model needs `id`, `name`, `text`, `index`,
 
 import json
 import logging
+from collections.abc import Sequence
 from pathlib import Path
+
+import numpy as np
 
 from collector.config import CollectorError
 from collector.files import Saver
@@ -125,6 +128,48 @@ class KronosSell(TrainedSell):
         )
 
 
+class SellRules:
+    """A few fixed rules after a buy. Fixed on 30 December 2026: a change needs a new id."""
+
+    AHEAD, SHARE = 20, 1 / 3  # option points, and the share of the best gain that may be lost
+
+    def __init__(self, board: Board):
+        self.id, self.name = "sell-rules-1", "Simple sell rules"
+        self._board, self.index = board, board.index.id
+        self.text = (
+            f"Once a trade has been {self.AHEAD} points up, sells when a third of its best gain is "
+            "lost. Otherwise it holds to the stop or 3:29 pm. It limits what a winner gives back. "
+            "In past tests it did not earn more than holding on."
+        )
+
+    def _gains(self, held, finished: int) -> tuple[float, float] | None:
+        """The best gain and the gain now, by the prices at the end of each minute."""
+        side = CALL if held.side == "call" else PUT
+        prices = self._board.path(side, held.strike)[held.bar : finished + 1]
+        prices = prices[np.isfinite(prices)]
+        return (
+            (float(prices.max() - held.entry), float(prices[-1] - held.entry))
+            if len(prices)
+            else None
+        )
+
+    def leaves(self, held, finished: int) -> bool:
+        gains = self._gains(held, finished)
+        return bool(gains and gains[0] >= self.AHEAD and gains[1] <= gains[0] * (1 - self.SHARE))
+
+    def holding_says(self, held, finished: int) -> str:
+        gains = self._gains(held, finished)
+        if gains is None:
+            return "Just bought. It looks when the minute ends."
+        best, now = gains
+        if best < self.AHEAD:
+            return (
+                f"Best gain {max(best, 0):.1f} points. It starts to protect a gain at {self.AHEAD}."
+            )
+        mark = best * (1 - self.SHARE)
+        return f"Best gain {best:.1f} points, now {now:.1f}. Sells at {mark:.1f} or less."
+
+
 class Models:
     """The two lists, and what is chosen in them. For paper trades only."""
 
@@ -132,12 +177,15 @@ class Models:
         self,
         brains: dict[str, Brain] | None = None,
         file: Path | None = None,
+        boards: Sequence[Board] = (),
         kronos: KronosBrain | None = None,
     ):
         """With a `file`, the choice is remembered when the app is closed."""
         brains = brains or {}
         self._buyers = [*map(RuleModel, RULES), *(TrainedBuy(k, b) for k, b in brains.items())]
-        self._sellers = [TrainedSell(k, b) for k, b in brains.items()]
+        # The sell rules were only tested on Nifty 50.
+        self._sellers = [SellRules(board) for board in boards if board.index.id == "NIFTY"]
+        self._sellers += [TrainedSell(k, b) for k, b in brains.items()]
         if kronos:
             self._buyers.append(KronosBuy(kronos))
             self._sellers.append(KronosSell(kronos))

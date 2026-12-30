@@ -47,6 +47,7 @@ CHOICES = {
     "simple": {"buy": TREND, "sell": TREND},
     "trained": {"buy": "buy-a", "sell": "sell-a"},
     "kronos": {"buy": "buy-kronos", "sell": "sell-kronos"},
+    "rules": {"buy": "buy-a", "sell": "sell-rules-1"},
 }
 
 
@@ -84,7 +85,9 @@ class Player:
         window = Window(boards, account, mock=False, replay=True)
         journal = folder / "journal" / f"{past.day}.json"
         ride = let_winners_run(self._home)
-        models = self._choose(on_this_computer(self._home, boards), kronos_for(self._home, boards))
+        models = self._choose(
+            on_this_computer(self._home, boards), boards, kronos_for(self._home, boards)
+        )
         desk = Desk(boards, False, journal, account, replay=True, ride=ride, models=models)
         if not self.desk or past.day != self.past.day:
             self.rounds = []
@@ -107,13 +110,13 @@ class Player:
         self._show(None)
         self._decide()
 
-    def _choose(self, brains, kronos) -> Models:
+    def _choose(self, brains, boards, kronos) -> Models:
         """The models chosen on screen stay chosen when another day is opened."""
-        if "trained" in self._models and not brains:
+        if {"trained", "rules"} & {*self._models} and not brains:
             raise CollectorError("The trained models (pair.json) are not on this computer.")
         if "kronos" in self._models and not kronos and not self.desk:
             raise CollectorError("There are no Kronos forecasts for this day on this computer.")
-        models = Models(brains, kronos=kronos)
+        models = Models(brains, boards=boards, kronos=kronos)
         before = self.desk.models.chosen if self.desk else {}
         if not before and self._models:
             before = CHOICES[self._models[0]]
@@ -145,7 +148,7 @@ class Player:
         self.window.update(now)
 
     def _decide(self) -> None:
-        self.desk.update(self.now)
+        self.desk.update(self.now, shown_only=self._second % 60 != 0)
         self.auto.update(self.now)
         self.guide.update(self.now)
         if self.trials:
