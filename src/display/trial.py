@@ -21,7 +21,7 @@ import numpy as np
 from collector.config import CollectorError
 from collector.files import Saver
 from collector.market import from_ms
-from engine.rules import fill, midday, steady
+from engine.rules import Minutes, fill, midday, midday_trend, steady
 from paper.account import Account, Depth, charges, walk
 from paper.fills import BUY, SELL, Contract
 from paper.window import Window
@@ -49,7 +49,7 @@ class Rule:
     id: str
     name: str
     text: str
-    signal: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]
+    signal: Callable[[Minutes], tuple[np.ndarray, np.ndarray]]
     setups: tuple[Setup, ...]
 
 
@@ -70,6 +70,14 @@ RULES = (
         "until 3:29.",
         midday,
         (Setup(12),),
+    ),
+    Rule(
+        "midday-trend-1",
+        "Midday trend rule",
+        "Follows the trend score between 11:30 and 2:00 when it is 65% or more for two minutes. "
+        "Stop 8 points, then holds until 3:29.",
+        midday_trend,
+        (Setup(8),),
     ),
 )
 
@@ -122,9 +130,9 @@ class Trial:
         return results
 
     def signals(self) -> tuple[np.ndarray, np.ndarray]:
-        board = self._board
-        vol = fill(board.readings()["implied_vol"].astype(float))
-        return self.rule.signal(fill(board.closes), vol)
+        readings = self._board.readings()
+        vol = fill(readings["implied_vol"].astype(float))
+        return self.rule.signal({**readings, "close": fill(self._board.closes), "vol": vol})
 
     def update(self, now: datetime) -> None:
         """Call this about twice a second, after the prices."""

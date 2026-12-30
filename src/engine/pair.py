@@ -21,7 +21,7 @@ from .day import EXIT_BAR, Day, Past, empty_options
 from .features import NAMES
 from .features import VERSION as FEATURES
 from .pricing import CALL
-from .rules import fill, midday, steady
+from .rules import fill, midday, midday_trend, steady
 from .sources import MIN_SPOT_MINUTES, VIX, IndexBars
 
 log = logging.getLogger("engine")
@@ -32,10 +32,6 @@ PATH_NAMES = (
     "roughness", "minutes_held", "minutes_left", "gain_share", "worst",
 )  # fmt: skip
 RULE_NAMES = ("steady_rule", "midday_rule", "midday_trend_rule")
-# The third rule: the signal screen's trend at 65% or more for two minutes, from 11:30 to 2:00.
-TREND = {"move_5m": 0.45, "move_15m": 0.45, "from_day_average": 0.4}
-TREND_LINE = 1.863  # where the screen shows 65%
-TREND_MINUTES = 135, 285  # finished minutes since 9:15
 SELL_BELOW = -0.1  # share of the stop
 POINTS_PER_STEP = 20  # one point of confidence in the daily rules is worth 0.2 option points
 
@@ -66,15 +62,10 @@ def rule_inputs(x: np.ndarray, closes: np.ndarray) -> np.ndarray:
 
     `x` has the usual inputs of (side, minute), and both arguments start at 9:15.
     """
-    calls = x[CALL]
-    closes, vol = fill(np.asarray(closes, float)), calls[:, NAMES.index("implied_vol")]
-    trend = np.nan_to_num(calls[:, [NAMES.index(n) for n in TREND]]) @ list(TREND.values())
-    trend = np.where(np.isfinite(calls[:, NAMES.index("move_5m")]), trend, 0)
-    minutes, (first, last) = np.arange(len(calls)), TREND_MINUTES
-    strong = np.where(np.abs(trend) >= TREND_LINE, np.sign(trend), 0)
-    strong = np.where((strong == np.r_[0, strong[:-1]]) & (minutes >= first), strong, 0)
-    way = [rule(closes, fill(vol.astype(float)))[0] for rule in (steady, midday)]
-    way = np.column_stack([*way, np.where(minutes <= last, strong, 0)])
+    minutes = {name: x[CALL, :, place] for place, name in enumerate(NAMES)}
+    vol = fill(minutes["implied_vol"].astype(float))
+    minutes |= {"close": fill(np.asarray(closes, float)), "vol": vol}
+    way = np.column_stack([rule(minutes)[0] for rule in (steady, midday, midday_trend)])
     return np.stack([way, -way]).astype(np.float32)
 
 
