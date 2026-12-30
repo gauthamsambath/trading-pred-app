@@ -12,7 +12,7 @@ from collector.files import write_text
 
 from .features import NAMES, VERSION
 from .holding import HoldModel
-from .journal import TRADE_WEIGHT, Lived
+from .journal import Lived
 from .samples import DaySamples
 
 try:
@@ -139,11 +139,11 @@ class Scorer:
 
 
 def _fit(kind: str, x, won, settings: dict, own: tuple | None = None) -> Scorer:
-    """`own` is what your trades add, as features and wins."""
+    """`own` is what your trades add, as features, wins and weights."""
     weight = np.ones(len(won))
     if own is not None and len(own[1]):
         x, won = np.concatenate([x, own[0]]), np.concatenate([won, own[1]])
-        weight = np.concatenate([weight, np.full(len(own[1]), float(TRADE_WEIGHT))])
+        weight = np.concatenate([weight, own[2]])
     return Scorer(kind, (_fit_trees if kind == "trees" else _fit_linear)(x, won, weight, settings))
 
 
