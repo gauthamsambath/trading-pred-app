@@ -61,7 +61,7 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument(
         "--by-hand",
         action="store_true",
-        help="only show signals: auto mode starts off, and the day pauses at each new signal",
+        help="only show signals: auto mode starts off, and you do the trading",
     )
     parser.add_argument("--play", action="store_true", help="start playing at once")
     options = parser.parse_args(arguments)

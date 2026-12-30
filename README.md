@@ -313,7 +313,7 @@ Double-click `scripts\replay-day.bat` to trade a past market day as if it were l
 
 **Compare models on one day.** `replay --models mixed simple trained` starts with Mixed. When the day is over, a button plays it again with the next choice and a fresh account. The result of every round of that day stays in a table at the top.
 
-**Only signals, and you trade.** `replay --models strict --by-hand`, or `scripts\watch-signals.bat`, starts paused with auto mode off. The day pauses at each new BUY or SELL, and you place the orders in the paper window. Nothing sells by itself except just before the close.
+**Only signals, and you trade.** `replay --models strict --by-hand`, or `scripts\watch-signals.bat`, starts paused with auto mode off. You place the orders in the paper window. Tick **Pause at each new signal** if you want the day to stop there; an order then fills when you press Play. Nothing sells by itself except just before the close.
 
 The line under the buttons says which prices are real:
 

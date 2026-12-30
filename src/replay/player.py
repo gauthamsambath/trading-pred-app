@@ -60,10 +60,10 @@ class Player:
 
         `models` are names in CHOICES. Auto mode then starts switched on with the first of them
         chosen, and a button plays the same day again with the next. With `by_hand` it stays off:
-        the screen only shows signals, and the day pauses at each new one.
+        the screen only shows signals.
         """
         self._api, self._models, self._by_hand = api, models, by_hand
-        self.pauses = by_hand  # whether a new signal pauses the day
+        self.pauses = False  # whether a new signal pauses the day
         self._told: dict[tuple[str, str], float] = {}  # when each signal was last on
         self._next = list(models[1:])
         self.rounds: list[dict] = []  # how each finished round of this day ended

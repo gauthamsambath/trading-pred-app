@@ -306,7 +306,7 @@ def test_strict_mixed_needs_two_models_within_five_minutes(tmp_path, monkeypatch
     assert live.buy["put"]
 
 
-def test_by_hand_only_shows_signals_and_pauses_at_a_new_one(tmp_path, monkeypatch):
+def test_by_hand_only_shows_signals_and_can_pause_at_a_new_one(tmp_path, monkeypatch):
     made, ways, live = strict(tmp_path, monkeypatch, models=["strict"], by_hand=True)
     assert not made.auto.on and made.speed == 10
     assert made.desk.models.chosen == {"buy": STRICT, "sell": "sell-a"}
@@ -314,6 +314,10 @@ def test_by_hand_only_shows_signals_and_pauses_at_a_new_one(tmp_path, monkeypatc
     run(made, 12 * 60, 30)
     made._told.clear()
     made.act({"do": "play"})
+    made.move(30)
+    assert made.playing and live.buy["call"]  # it runs on unless you ask for the pause
+    made._told.clear()
+    made.act({"do": "pauses", "value": True})
     made.move(30)
     assert not made.playing and "BUY the call" in made.snapshot("NIFTY")["text"]
     assert not made.window.account.orders
