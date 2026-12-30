@@ -21,6 +21,7 @@ from paper.fills import Contract
 from paper.window import Window, depth_on
 from zerodha.reader import Reader
 
+from .auto import Auto
 from .board import Board
 from .desk import Desk
 from .feed import Feed, earlier_today
@@ -83,7 +84,8 @@ async def show(config: Config, window: bool) -> None:
         Recorder(config.live_dir / "signals" / f"{today}.jsonl"),
         zerodha,
     )
-    screen = Screen(desk, paper, zerodha=zerodha)
+    auto = Auto(desk, paper, config.live_dir / "paper" / "auto.json")
+    screen = Screen(desk, paper, zerodha=zerodha, auto=auto)
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universes, boards).run())
         if zerodha:

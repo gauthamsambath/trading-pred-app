@@ -183,6 +183,18 @@ Press **Open paper trading** on the signal screen. It is a pretend trading accou
 - **Reset** starts again with any amount you type.
 - **Not the same as real trading:** your order does not move the market, never waits in a queue and is never rejected by a broker. Expect real results to be a little worse.
 
+### Auto mode
+
+Turn on **Auto mode** at the top of the signal screen or the paper trading window, and the app makes the paper trades for you. It is one switch, shown in both places.
+
+- **Buys** when the screen says BUY on the index you have on screen, with the strike and lots the screen shows. It holds one option at a time.
+- **Sells** when the screen says SELL: at the stop, the target, 3:10 pm, or when the market turns. It also sells an option you bought yourself, and cancels a waiting limit order of yours if that is in the way.
+- **Limits:** the same daily loss limits and confidence line as on the screen. After the loss limit it buys nothing more that day.
+- **Paper only.** It cannot place an order at Zerodha. It does not buy while the screen follows Zerodha, but still sells what the paper account holds.
+- **The app has to be open** with the laptop awake. Auto mode does not start the app. The switch stays as you left it when you close the app. If you turn it off while holding, selling is up to you again.
+- **Its signals are untested,** like all signals on live prices today. Orders it placed say so in the list of orders.
+- **In a replay** it works too, so you can watch it trade a past day in a few minutes. That switch is separate from the live one and starts switched off.
+
 ### What is saved for training
 
 Every minute, signal and trade goes into `data\live\signals`, one file per day with one JSON row per line. Signals you did not act on are saved too, because learning only from the trades you picked would teach the engine your choices, not the market. The training engine does not read these files yet. Practice market data goes to `data\mock\live\signals`.
@@ -191,7 +203,7 @@ Every minute, signal and trade goes into `data\live\signals`, one file per day w
 |---|---|
 | `minute` | At the end of each minute: index, VIX, the rule's inputs, and for the call and the put the strike, confidence, what the screen showed, and five levels of prices |
 | `signal` | The same, at the moment a side changes, such as WAIT to BUY |
-| `fill` | Each paper order that filled: price, charges, when you pressed the button, and what the screen showed |
+| `fill` | Each paper order that filled: price, charges, when you pressed the button, what the screen showed, and whether auto mode placed it |
 | `trade` | Each finished trade, paper or Zerodha: prices, result after charges, and why the screen said to sell |
 
 ## Replay a past day

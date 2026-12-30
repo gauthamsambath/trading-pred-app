@@ -41,6 +41,7 @@ class Order:
     state: str = WAITING
     note: str = ""
     resting: bool = False  # it has reached the market and is waiting for its limit price
+    auto: bool = False  # placed by auto mode
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,13 @@ class Account:
     # Orders
 
     def place(
-        self, action: str, contract: Contract, lots: int, limit: float | None, now: datetime
+        self,
+        action: str,
+        contract: Contract,
+        lots: int,
+        limit: float | None,
+        now: datetime,
+        auto: bool = False,
     ) -> Order:
         if action not in (BUY, SELL):
             raise CollectorError("An order must be a buy or a sell.")
@@ -124,7 +131,7 @@ class Account:
                     f"This needs ₹{cost:,.0f} and the account has ₹{self.cash:,.0f}."
                 )
         now_ms = int(now.timestamp() * 1000)
-        order = Order(len(self.orders) + 1, action, contract, lots, limit, now_ms)
+        order = Order(len(self.orders) + 1, action, contract, lots, limit, now_ms, auto=auto)
         self.orders.append(order)
         self._save(now_ms)
         return order
@@ -133,10 +140,10 @@ class Account:
     def waiting(self) -> Order | None:
         return self.orders[-1] if self.orders and self.orders[-1].state == WAITING else None
 
-    def cancel(self, now: datetime) -> None:
+    def cancel(self, now: datetime, note: str = "Cancelled by you") -> None:
         if not self.waiting:
             raise CollectorError("That order has already been filled or cancelled.")
-        self._finish(CANCELLED, "Cancelled by you", now)
+        self._finish(CANCELLED, note, now)
 
     def reset(self, value: float, now: datetime) -> None:
         if type(value) not in (int, float) or not 0 < value < 1e12:
@@ -208,7 +215,7 @@ class Account:
         best = levels[0][0] if levels else None
         fill = Fill(
             f"paper-{len(self.fills) + 1}", now_ms, order.action, order.contract, order.lots,
-            price, fee, order.placed_ms, best,
+            price, fee, order.placed_ms, best, order.auto,
         )  # fmt: skip
         self.fills.append(fill)
         self._save(now_ms)
