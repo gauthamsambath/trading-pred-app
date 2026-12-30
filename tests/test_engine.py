@@ -16,7 +16,16 @@ from collector.market import IST, at
 from collector.storage import TICK_SCHEMA, write_parquet
 from engine import cli, upstox_index
 from engine.costs import round_trip
-from engine.day import EXIT_BAR, FIRST_SIGNAL, MINUTES, Day, Past, empty_options
+from engine.day import (
+    EXIT_BAR,
+    FIRST_SIGNAL,
+    MINUTES,
+    PARTS,
+    Day,
+    Past,
+    clock,
+    empty_options,
+)
 from engine.evening import PAPER_DAYS, Engine, Registry, folds
 from engine.features import NAMES, choose_strikes, features, itm_strike
 from engine.holding import Lessons, first_sell, held_minutes, train_hold
@@ -177,7 +186,7 @@ def test_options_the_cash_cannot_buy_are_skipped(tmp_path):
     assert replay_day(day, sure, 0.4, Settings(capital=50_000, lots=5))[0].lots == 2
     day.paid[PUT, 100:] = 600.0
     first = replay_day(day, sure, 0.4, Settings(capital=20_000))[0]
-    assert first.side == PUT and first.signal_bar == 100 + 14
+    assert first.side == PUT and first.signal_bar == 100 + FIRST_SIGNAL
     # Losses shrink the cash: 900 rupees down, 640 no longer fits.
     day.paid[:] = 640.0
     assert len(replay_day(day, sure, 0.4, Settings(capital=20_000))) == 1
@@ -246,13 +255,14 @@ def test_sell_needs_two_low_minutes_in_a_row():
 def test_an_early_sale_is_filled_after_the_delay(tmp_path):
     (day,) = SampleStore(tmp_path, RICH).build(PracticeSource(1))
     signal = np.zeros(day.net.shape)
-    signal[CALL, 9:11] = 0.99  # bought on signal bar 24, filled in bar 26
-    day.exit_bar[CALL, 10], day.touch[CALL, 10], day.reason[CALL, 10] = 200, 198, STOP
+    at = 24 - FIRST_SIGNAL
+    signal[CALL, at - 1 : at + 1] = 0.99  # bought on signal bar 24, filled in bar 26
+    day.exit_bar[CALL, at], day.touch[CALL, at], day.reason[CALL, at] = 200, 198, STOP
     (trade,) = replay_day(day, signal, 0.4, RICH, Opinion(5))
     # Low when bars 30 and 31 end, so SELL shows after bar 31 and is filled in bar 33.
     assert (trade.reason, trade.exit_bar) == (TURNED, 33)
-    place = day.contract[CALL, 10]
-    paid, got = float(day.paid[CALL, 10]), float(day.now_price[CALL, 31, place])
+    place = day.contract[CALL, at]
+    paid, got = float(day.paid[CALL, at]), float(day.now_price[CALL, 31, place])
     expected = (got - paid) * 30 - float(round_trip(paid, got, 30))
     assert trade.rupees == pytest.approx(expected, abs=0.1)
     assert trade.rupees_wide < trade.rupees
@@ -501,6 +511,32 @@ def test_index_download_resumes_and_never_repeats_a_month(tmp_path):
     assert bars.days("NIFTY")[date(2026, 2, 1)][:2, 3].tolist() == [1.5, 1.5]
 
 
+def test_today_is_added_after_the_close_and_replaced_the_next_day(tmp_path):
+    today, asked = date(2026, 3, 10), []
+
+    def handle(method, path, headers, body):
+        asked.append(path)
+        live = "/intraday/" in path
+        day = today if live else date.fromisoformat(path.split("/")[-1])
+        price = 7 if live else 1.5
+        rows = [[f"{day}T09:{15 + n}:00+05:30", 1, 9, 0.5, price, 0, 0] for n in (1, 0)]
+        return 200, {"data": {"candles": rows}}
+
+    def closes():
+        bars = EstimatedSource(tmp_path.parent / "none", NIFTY)._bars
+        bars._folders = [tmp_path / "upstox_index"]
+        return {day: values[:2, 3].tolist() for day, values in bars.days("NIFTY").items()}
+
+    with http_server(handle) as url:
+        upstox_index.download("", tmp_path, today, url, first=date(2026, 3, 1))
+        for _ in range(2):  # training twice in one evening changes nothing
+            upstox_index.add_today("", tmp_path, today, url)
+            assert closes() == {date(2026, 3, 1): [1.5, 1.5], today: [7, 7]}
+        asked.clear()
+        upstox_index.download("", tmp_path, date(2026, 3, 11), url, first=date(2026, 3, 1))
+    assert len(asked) == 3 and today not in closes()  # the whole month was fetched again
+
+
 def test_index_download_works_without_a_token(tmp_path):
     seen = []
 
@@ -743,7 +779,7 @@ def test_what_a_trade_teaches(tmp_path):
         for first in (True, False):
             day.won[CALL, at] = first
             assert lesson(points)[1].tolist() == [first]
-    # A target reached after 15:10 is later than the backtest holds, so the market decides too.
+    # A target reached after 15:29 is later than the backtest holds, so the market decides too.
     assert lesson(39, sold_ms=seconds(day.date, EXIT_BAR + 5) * 1000)[1].tolist() == [False]
     assert len(lesson(39, bought=3)[1]) == 0  # before signals are allowed
 
@@ -778,11 +814,20 @@ def test_automated_trades_count_for_less_than_yours(tmp_path):
     assert weights(40) == [20] + [0.5] * 40  # one market move, however often it was bought
 
 
+def test_the_report_scores_each_part_of_the_day(planted):
+    _, evening = planted
+    page = render(evening)
+    assert [name for name, _ in PARTS] == ["Before 9:30", "9:30 to 14:30", "After 14:30"]
+    assert all(f"<td>{name}</td>" in page for name, _ in PARTS)
+    ends = [clock(end + 1) for _, end in PARTS]  # a signal shows when its bar ends
+    assert ends == ["09:30", "14:31", "15:26"]
+
+
 def test_the_report_shows_your_trades(planted):
     engine, evening = planted
     assert "None yet" in render(evening)
     day = evening.days[-1].date
     mine = OwnTrade(day, "paper", "BANKNIFTY", CALL, 50_000.0, 100, 1, 500.0, 520.0, 450.0)
-    late = replace(mine, app="zerodha", bar=330, rupees=-700.0)
+    late = replace(mine, app="zerodha", bar=373, rupees=-700.0)
     page = render(replace(evening, own=[mine, late]))
     assert "Paper" in page and "Zerodha" in page and "learn from 1 of these 2" in page

@@ -28,7 +28,7 @@ class Outcomes:
     paid: np.ndarray  # premium paid for each unit, with slippage
     lost_sight: np.ndarray  # price history ended early, so the last known price was used
     price_at_entry: np.ndarray  # premium when bought, before slippage
-    touch: np.ndarray  # bar that reached the stop or the target, or the 15:10 bar
+    touch: np.ndarray  # bar that reached the stop or the target, or the last bar
     contract: np.ndarray  # position of the option bought in the held prices, or -1
     price: np.ndarray  # (side, minute, contract): last price at the end of each bar
     now_price: np.ndarray  # same shape: what selling gets if SELL is shown at the end of the bar

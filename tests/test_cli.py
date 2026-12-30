@@ -7,6 +7,7 @@ from fakes import NIFTY_SPOT, SPOT, TOKEN, FakeUpstox
 
 from collector import cli, market
 from collector.config import Config, RecorderConfig
+from collector.market import Session
 from collector.storage import LiveStore
 from collector.upstox import api as api_module
 from collector.upstox import recorder as recorder_module
@@ -30,6 +31,8 @@ def with_fake(monkeypatch, config, work, open_for=None):
                 "end_time": int(end.timestamp() * 1000),
             }
         ]
+        # Between 15:30 and 15:45 these hours look real, and would be stretched to 15:45.
+        monkeypatch.setattr(api_module, "session_for", lambda day, a, b: Session(day, a, b, b))
 
     async def scenario():
         async with fake.running():
