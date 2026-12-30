@@ -272,7 +272,7 @@ class Desk:
         if live.board.bar(now) >= EXIT_BAR:
             reason = "time"
         if quote:
-            bid, stop, target = quote.sell_at, *self._levels(held)
+            bid, stop, target = quote.sell_at, *self.levels(held)
             if bid <= stop:
                 reason = "stop"
             elif bid >= target:
@@ -290,7 +290,7 @@ class Desk:
             held.sell = reason
             self._save(name)
 
-    def _levels(self, held: Position) -> tuple[float, float]:
+    def levels(self, held: Position) -> tuple[float, float]:
         s = self.live[held.index].board.settings
         return max(held.entry - s.stop_points, 0.05), held.entry + s.target_points
 
@@ -303,7 +303,7 @@ class Desk:
         trend = practice.trend(live.readings, bar) if bar < len(live.readings["vix"]) else None
         if trend is None:
             return None
-        stop, target = self._levels(held)
+        stop, target = self.levels(held)
         base = (bid - stop) / (target - stop)
         return practice.chance(trend if held.side == "call" else -trend, base)
 
@@ -608,15 +608,6 @@ class Desk:
         notice = ""
         if not board.fresh(now) and board.session.start <= now < board.session.end:
             notice = "Prices are not arriving. Do not trade from this screen until they return."
-        marks = [
-            {"minute": bar, "kind": kind}
-            for t in self.trades
-            if t["index"] == self.index
-            for bar, kind in zip(t["bars"], ("buy", "sell"), strict=True)
-        ]
-        if self.position:
-            marks.append({"minute": self.position.bar, "kind": "buy"})
-        start = board.session.start
         return {
             "source": {
                 "real": not (self.mock or self._replay),
@@ -640,9 +631,6 @@ class Desk:
                 "price": board.spot,
                 "change": change,
                 "share": share,
-                "start": start.hour * 60 + start.minute,
-                "minutes": board.minutes(),
-                "marks": marks,
             },
             "vix": board.vix,
             "day": {
@@ -765,7 +753,7 @@ class Desk:
         chance = self._holding(self.following, held, quote.sell_at, now) if quote else None
         if chance is None:
             return "Neither your target nor your stop has been reached."
-        stop, target = self._levels(held)
+        stop, target = self.levels(held)
         needed = min(max((quote.sell_at - stop) / (target - stop), 0), 1)
         return (
             f"{chance * 100:.0f}% chance of reaching the target before the stop. "
@@ -775,7 +763,7 @@ class Desk:
     def _held(self, held: Position, now: datetime) -> dict:
         quote = self.live[held.index].board.quote(SIDES[held.side], held.strike)
         bid = quote.sell_at if quote else held.entry
-        stop, target = self._levels(held)
+        stop, target = self.levels(held)
         return {
             "side": held.side,
             "strike": held.strike,

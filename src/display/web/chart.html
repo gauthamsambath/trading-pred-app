@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chart</title>
+<link rel="stylesheet" href="view.css">
+<link rel="stylesheet" href="chart.css">
+</head>
+<body>
+<header id="bar">
+  <label class="unseen" for="index">Index</label><select id="index"></select>
+  <label class="unseen" for="option">Index or option</label><select id="option"></select>
+  <div id="quote"><b id="price">–</b> <span id="change"></span></div>
+  <div id="intervals" role="group" aria-label="Interval"></div>
+  <label class="unseen" for="moreIntervals">More intervals</label><select id="moreIntervals"></select>
+  <label class="unseen" for="type">Chart style</label><select id="type"></select>
+  <details id="indicators"><summary>Indicators</summary><div id="list"></div></details>
+  <div id="view">
+    <button type="button" id="latest" title="Go to the newest candle">Latest</button>
+    <button type="button" id="full" title="Full screen (F)">Expand</button>
+    <button type="button" id="tab" title="Open this chart in a new tab">New tab</button>
+  </div>
+</header>
+<p id="problem" role="alert" hidden></p>
+<main id="stage">
+  <div id="tools" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical"></div>
+  <div id="chart"></div>
+</main>
+<footer id="foot"><span id="source"></span><span id="clock"></span><span id="note" role="status"></span>
+  <button type="button" id="out" title="Zoom out (or scroll the mouse wheel)" aria-label="Zoom out">−</button>
+  <button type="button" id="in" title="Zoom in (or scroll the mouse wheel)" aria-label="Zoom in">+</button>
+  <label class="unseen" for="scale">Price scale</label><select id="scale"></select>
+<button type="button" id="picture" title="Save a picture of the chart">Save picture</button>
+</footer>
+<script src="klinecharts.js"></script>
+<script src="indicators.js"></script>
+<script src="chart.js"></script>
+</body>
+</html>

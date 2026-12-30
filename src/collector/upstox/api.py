@@ -23,7 +23,9 @@ class UpstoxApi:
     def __init__(self, token: str, api_url: str = API_URL, instruments_url: str = INSTRUMENTS_URL):
         self._instruments_url = instruments_url
         self._api_url = api_url
-        self._headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        self._headers = {"Accept": "application/json"}
+        if token:  # prices of past days are open to everyone
+            self._headers["Authorization"] = f"Bearer {token}"
 
     async def _get(self, path: str) -> dict:
         async with httpx.AsyncClient(timeout=20) as client:
@@ -54,11 +56,19 @@ class UpstoxApi:
         return None
 
     async def candles_today(self, key: str) -> list[tuple]:
-        """Today's one-minute prices so far: time, open, high, low, close."""
-        path = f"/v3/historical-candle/intraday/{quote(key, safe='')}/minutes/1"
+        """Today's one-minute prices so far: time, open, high, low, close, volume."""
+        return await self._candles(f"intraday/{quote(key, safe='')}/minutes/1")
+
+    async def candles(self, key: str, unit: str, first: date, last: date) -> list[tuple]:
+        """The same for past days, by `minutes` or `days`. Upstox sends at most a month of
+        minutes at a time."""
+        return await self._candles(f"{quote(key, safe='')}/{unit}/1/{last}/{first}")
+
+    async def _candles(self, path: str) -> list[tuple]:
+        path = f"/v3/historical-candle/{path}"
         candles = ((await self._get(path)).get("data") or {}).get("candles") or []
         return [
-            (datetime.fromisoformat(row[0]).astimezone(IST), *(float(v) for v in row[1:5]))
+            (datetime.fromisoformat(row[0]).astimezone(IST), *(float(v) for v in row[1:6]))
             for row in candles
         ]
 

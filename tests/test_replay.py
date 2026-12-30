@@ -1,3 +1,4 @@
+import asyncio
 import gzip
 import json
 from datetime import date, timedelta
@@ -166,7 +167,32 @@ def test_only_the_past_is_known(tmp_path):
     made = player(tmp_path)
     run(made, 600, 30)
     assert np.isnan(made.boards[0]._spot[11:]).all()
-    assert len(made.desk.snapshot(made.now)["index"]["minutes"]) == 11
+    page = asyncio.run(made.chart.bars({"symbol": "NIFTY"}, made.now))
+    assert len(page["bars"]) == 11 and page["bars"][-1][0] == made.now.timestamp() * 1000
+
+
+def test_the_chart_has_the_days_before_the_replayed_one(tmp_path):
+    asked = []
+
+    class Api:
+        async def candles(self, key, unit, first, last):
+            asked.append((key, unit, last))
+            return [(market.at(last, 9, 15), 1.0, 2.0, 0.5, 1.5, 0.0)]
+
+        async def candles_today(self, key):
+            raise AssertionError("this would show how the day ends")
+
+    made = Player(tmp_path, tmp_path / "trades", shelf(tmp_path), Api())
+    made.start(shelf(tmp_path).load(DAY))
+    page = asyncio.run(made.chart.bars({"symbol": "NIFTY"}, made.now))
+    assert len(page["bars"]) == 2 and page["more"]
+    late = {"symbol": "NIFTY", "before": str(DAY + timedelta(days=1))}
+    assert not asyncio.run(made.chart.bars(late, made.now))["bars"]
+    # Estimated options have names that Upstox does not know, so it is not asked.
+    option = made.chart.snapshot(made.now, "NIFTY-call-25300")
+    assert option["name"] == "Nifty 50 25,300 call" and option["minutes"]
+    asyncio.run(made.chart.bars({"symbol": "NIFTY-call-25300"}, made.now))
+    assert asked == [(NIFTY.key, "minutes", DAY - timedelta(days=1))]
 
 
 def test_a_paper_trade_in_a_replay(tmp_path):

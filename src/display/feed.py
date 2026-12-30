@@ -98,6 +98,6 @@ async def earlier_today(api: UpstoxApi, board: Board) -> None:
         log.warning("Earlier prices could not be read (%s)", type(error).__name__)
         return
     now = board.bar(market.now())
-    for moment, first, high, low, last in candles:
+    for moment, first, high, low, last, *_ in candles:
         if (bar := board.bar(moment)) < now:
             board.add_index(bar, first, high, low, last)

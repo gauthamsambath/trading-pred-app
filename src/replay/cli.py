@@ -9,6 +9,7 @@ from datetime import date
 from collector import config as collector_config
 from collector.cli import keep_awake
 from collector.config import CollectorError
+from collector.upstox.api import UpstoxApi
 from display.cli import open_window
 
 from .player import PORT, Player, ReplayScreen
@@ -24,7 +25,7 @@ async def show(day: date | None, window: bool) -> None:
     past = await asyncio.to_thread(shelf.load, day) if day else await asyncio.to_thread(
         shelf.latest
     )  # fmt: skip
-    player = Player(config.home, folder / "trades", shelf)
+    player = Player(config.home, folder / "trades", shelf, UpstoxApi(""))
     player.start(past)
     await ReplayScreen(player).run(open_window if window else lambda url: None)
 

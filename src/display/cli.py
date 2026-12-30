@@ -23,6 +23,7 @@ from zerodha.reader import Reader
 
 from .auto import Auto
 from .board import Board
+from .chart import Chart
 from .desk import Desk
 from .feed import Feed, earlier_today
 from .record import Recorder, untested_signals
@@ -84,8 +85,9 @@ async def show(config: Config, window: bool) -> None:
         Recorder(config.live_dir / "signals" / f"{today}.jsonl"),
         zerodha,
     )
+    chart = Chart(desk, "Simulated prices" if config.mock else "Live Upstox prices", api)
     auto = Auto(desk, paper, config.live_dir / "paper" / "auto.json")
-    screen = Screen(desk, paper, zerodha=zerodha, auto=auto)
+    screen = Screen(desk, paper, zerodha=zerodha, chart=chart, auto=auto)
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universes, boards).run())
         if zerodha:

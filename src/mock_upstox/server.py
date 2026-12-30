@@ -23,6 +23,7 @@ from collector.config import MOCK_TOKEN
 from collector.indexes import INDEXES, VIX_KEY, Index
 from collector.upstox.proto import MarketDataFeedV3_pb2 as pb
 
+from . import past
 from .contracts import file_rows
 from .feed import MODES, feed_message, status_message
 from .hours import OpenNow, RealHours
@@ -34,6 +35,7 @@ HOST = "127.0.0.1"  # this computer only
 MAX_CONNECTIONS = 2  # Upstox allows two feed connections for each user
 MAX_QUOTES = 500  # instruments in one quote request
 STEP_SECONDS = 0.5
+PAST = re.compile(r"/v3/historical-candle/([^/]+)/(minutes|days)/1/([\d-]+)/([\d-]+)")
 CANDLES = re.compile(r"/v3/historical-candle/intraday/([^/]+)/(minutes|hours|days)/(\d+)")
 
 
@@ -296,6 +298,12 @@ class MockUpstox:
                 "status": "success",
                 "data": {"candles": self._candles(unquote(key), unit, int(interval))},
             }
+        if found := PAST.fullmatch(path):
+            key, unit, last, first = found.groups()
+            return {
+                "status": "success",
+                "data": {"candles": self._past(unquote(key), unit, first, last)},
+            }
         raise Refused(404, f"The practice server does not have {path}")
 
     def _refresh_day(self) -> None:
@@ -371,6 +379,23 @@ class MockUpstox:
             [market.from_ms(start).isoformat(), *groups[start], quote.open_interest]
             for start in sorted(groups, reverse=True)
         ]
+
+    def _past(self, key: str, unit: str, first: str, last: str) -> list[list]:
+        """Candles of earlier days, newest first. Only one-minute and one-day ones."""
+        quote = self.simulator.quotes.get(key)
+        if quote is None:
+            raise Refused(400, "Invalid instrument key")
+        try:
+            start, end = date.fromisoformat(first), date.fromisoformat(last)
+        except ValueError:
+            raise Refused(400, "Dates must look like 2026-12-28") from None
+        if not timedelta(0) <= end - start <= timedelta(days=31 if unit == "minutes" else 3660):
+            raise Refused(400, "Invalid date range")
+        contract, close = quote.contract, quote.previous_close
+        today = self.simulator.day
+        return past.candles(
+            key, contract.kind, contract.lot, close, today, start, end, daily=unit == "days"
+        )
 
     # Practice controls
 

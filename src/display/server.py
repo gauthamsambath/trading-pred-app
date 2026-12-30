@@ -21,6 +21,7 @@ from paper.window import Window
 from zerodha.reader import Reader
 
 from .auto import Auto
+from .chart import Chart
 from .desk import Desk
 
 log = logging.getLogger("display")
@@ -35,17 +36,23 @@ PAGES = {
     "/replay.js": (WEB / "replay.js", "text/javascript"),
     "/auto.js": (WEB / "auto.js", "text/javascript"),
     "/live.js": (WEB / "live.js", "text/javascript"),
+    "/chart": (WEB / "chart.html", "text/html"),
+    "/chart.css": (WEB / "chart.css", "text/css"),
+    "/chart.js": (WEB / "chart.js", "text/javascript"),
+    "/indicators.js": (WEB / "indicators.js", "text/javascript"),
+    "/klinecharts.js": (WEB / "vendor" / "klinecharts.min.js", "text/javascript"),
     "/paper": (PAPER_WEB / "index.html", "text/html"),
     "/paper.css": (PAPER_WEB / "paper.css", "text/css"),
     "/paper.js": (PAPER_WEB / "paper.js", "text/javascript"),
 }
 SIGNALS, PAPER = "/live", "/paper/live"  # live connections of the two windows
+CHART, BARS = "/chart/live", "/chart/bars"  # a chart adds ?symbol= to both
 SIGN_IN, SIGNED_IN = "/zerodha/login", "/zerodha"  # Zerodha sends the browser to the second
 REFRESH_SECONDS = 0.5
 
 
 def page(_: ServerConnection, request: Request) -> Response | None:
-    if request.path in (SIGNALS, PAPER):
+    if urlsplit(request.path).path in (SIGNALS, PAPER, CHART):
         return None  # carry on and open the live connection
     if request.path not in PAGES:
         return Response(http.HTTPStatus.NOT_FOUND, "Not Found", Headers(), b"")
@@ -67,7 +74,7 @@ def answer(body: bytes, kind: str) -> Response:
 
 
 class Screen:
-    """The signal screen and the paper trading window. Both share one live price feed."""
+    """The signal screen, the paper trading window and the charts. All share one price feed."""
 
     def __init__(
         self,
@@ -76,16 +83,20 @@ class Screen:
         port: int = PORT,
         zerodha: Reader | None = None,
         clock: Callable[[], datetime] = market.now,
+        chart: Chart | None = None,
         auto: Auto | None = None,
     ):
-        self._own_auto = auto
+        self._chart, self._own_auto = chart, auto
         self._zerodha, self._clock = zerodha, clock
         self._parts = {SIGNALS: desk} | ({PAPER: paper} if paper else {})
         self._port = port
-        self._windows: dict[str, set[ServerConnection]] = {path: set() for path in self._parts}
+        self._windows: dict[str, set[ServerConnection]] = {}
 
     async def _page(self, socket: ServerConnection, request: Request) -> Response | None:
         parts = urlsplit(request.path)
+        if self._chart and parts.path == BARS:
+            bars = await self._chart.bars(dict(parse_qsl(parts.query)), self._clock())
+            return answer(json.dumps(bars, allow_nan=False).encode(), "application/json")
         if not self._zerodha or parts.path not in (SIGN_IN, SIGNED_IN):
             return page(socket, request)
         if parts.path == SIGN_IN:
@@ -114,10 +125,13 @@ class Screen:
         return self._own_auto
 
     def _state(self, path: str) -> str:
-        now = self._clock()
-        state = self._parts[path].snapshot(now)
-        if self._auto:
-            state["auto"] = self._auto.snapshot(now)
+        now, parts = self._clock(), urlsplit(path)
+        if parts.path == CHART:
+            state = self._chart.snapshot(now, dict(parse_qsl(parts.query)).get("symbol", ""))
+        else:
+            state = self._parts[path].snapshot(now)
+            if self._auto:
+                state["auto"] = self._auto.snapshot(now)
         return json.dumps(state, allow_nan=False)
 
     def _act(self, path: str, action: dict) -> None:
@@ -133,12 +147,15 @@ class Screen:
 
     async def _window(self, socket: ServerConnection) -> None:
         path = socket.request.path
-        if path not in self._parts:
+        is_chart = self._chart is not None and urlsplit(path).path == CHART
+        if path not in self._parts and not is_chart:
             return
-        self._windows[path].add(socket)
+        self._windows.setdefault(path, set()).add(socket)
         try:
             await socket.send(self._state(path))
             async for text in socket:
+                if is_chart:
+                    continue  # a chart only listens
                 try:
                     self._act(path, json.loads(text))
                 except CollectorError as error:
@@ -150,6 +167,8 @@ class Screen:
             pass
         finally:
             self._windows[path].discard(socket)
+            if not self._windows[path]:
+                del self._windows[path]
 
     def _update(self) -> None:
         # Paper orders fill first, so the signal screen shows them straight away.

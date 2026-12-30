@@ -310,7 +310,7 @@ def test_a_loss_in_one_index_counts_in_the_other(tmp_path):
     assert result < -2000
     state = m.act(type="index", value="BANKNIFTY")
     assert state["day"]["result"] == result and state["day"]["line"] is None
-    assert state["index"]["marks"] == [] and len(state["trades"]) == 2
+    assert len(state["trades"]) == 2
     assert "loss limit" in state["sides"]["call"]["why"]
 
 
@@ -358,7 +358,7 @@ async def _from_the_feed_to_the_window(tmp_path):
         try:
             url = await ready
             async with httpx.AsyncClient() as client:
-                for path in ("/", "/view.js", "/view.css", "/live.js"):
+                for path in ("/", "/view.js", "/view.css", "/live.js", "/chart", "/klinecharts.js"):
                     assert (await client.get(url + path)).status_code == 200
                 assert (await client.get(url + "/../desk.py")).status_code == 404
             live = f"ws://127.0.0.1:{port}/live"

@@ -223,40 +223,14 @@ const View = (() => {
       cell(`${t.from}–${t.to}`), cell(`${t.name} ${t.side === "call" ? "Call" : "Put"} ${number(t.strike)} × ${t.lots}`), cell(`${price(t.entry)}, ${price(t.exit)}`), cell(rupees(t.rupees), tone(t.rupees)))))));
   }
 
-  let pointer = null;
+  /* The chart is a page of its own, so it can also be opened in a tab. */
   function drawChart() {
-    const svg = $("chart"), width = svg.clientWidth, height = svg.clientHeight, prices = state.index.minutes;
-    if (!width || !prices.length) return;
-    const known = prices.filter((v) => v != null);
-    if (!known.length) return;
-    const [left, right, top, bottom] = [6, 66, 12, 24];
-    const low = Math.min(...known), high = Math.max(...known), pad = Math.max((high - low) * 0.08, 5);
-    const x = (n) => left + (n / 375) * (width - left - right);
-    const y = (v) => top + ((high + pad - v) / (high - low + 2 * pad)) * (height - top - bottom);
-    const size = [10, 20, 50, 100, 200, 500, 1000].find((n) => (high - low + 2 * pad) / n <= 4) || 2000;
-    let out = "";
-    for (let v = Math.ceil((low - pad) / size) * size; v < high + pad; v += size) out += `<line class="grid" x1="${left}" x2="${width - right}" y1="${y(v)}" y2="${y(v)}"/><text x="${width - right + 8}" y="${y(v) + 4}">${number(v)}</text>`;
-    const start = state.index.start;
-    const clock = (t, minutes) => `${Math.floor(t / 60) % 12 || 12}${minutes ? `:${String(t % 60).padStart(2, "0")}` : ""} ${t % 1440 < 720 ? "am" : "pm"}`;
-    for (let t = Math.ceil((start + 20) / 60) * 60; t < start + 355; t += 120) out += `<text x="${x(t - start)}" y="${height - 5}" text-anchor="middle">${clock(t)}</text>`;
-    let path = "", pen = false;
-    prices.forEach((v, n) => { if (v == null) { pen = false; return; } path += `${pen ? "L" : "M"}${x(n).toFixed(1)} ${y(v).toFixed(1)}`; pen = true; });
-    out += `<path class="price" d="${path}"/>`;
-    for (const m of state.index.marks) if (prices[m.minute] != null) out += `<circle class="mark ${m.kind === "sell" ? "out" : ""}" r="5" cx="${x(m.minute)}" cy="${y(prices[m.minute])}"><title>${m.kind === "sell" ? "Sold" : "Bought"}</title></circle>`;
-    let text = "";
-    if (pointer != null) {
-      const n = Math.max(0, Math.min(prices.length - 1, Math.round(((pointer - left) / (width - left - right)) * 375)));
-      if (prices[n] != null) {
-        out += `<line class="cross" x1="${x(n)}" x2="${x(n)}" y1="${top}" y2="${height - bottom}"/><circle r="4" cx="${x(n)}" cy="${y(prices[n])}" fill="currentColor"/>`;
-        text = `${clock(start + n, true)}, ${price(prices[n])}`;
-      }
-    }
-    svg.innerHTML = out; // numbers and fixed words only
-    put($("hover"), text);
+    const frame = $("chartFrame"), address = `/chart#${state.index.id}`;
+    if (frame.dataset.address === address) return;
+    if (frame.dataset.address) frame.contentWindow.location.replace(address);
+    else frame.src = address;
+    frame.dataset.address = address;
   }
-  $("chart").addEventListener("pointermove", (event) => { pointer = event.offsetX; if (state) drawChart(); });
-  $("chart").addEventListener("pointerleave", () => { pointer = null; if (state) drawChart(); });
-  new ResizeObserver(() => state && drawChart()).observe($("chart"));
 
   $("capitalForm").onsubmit = (event) => {
     event.preventDefault();
