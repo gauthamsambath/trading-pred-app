@@ -149,10 +149,11 @@ Double-click `scripts\practice-app.bat` to try it on simulated prices at any hou
 - **Zerodha:** trade in the Zerodha app. Your option trades show here within a few seconds once you have [connected it](#connect-zerodha). Without that, press **I bought this call** or **I bought this put** and save the price you paid.
 - **Your money:** a side stays off when one lot costs more than your capital for the day, less any losses so far.
 - **Keep the laptop plugged in with the lid open.** The app keeps the screen on, but Windows can still sleep on battery or with the lid closed, and prices stop while it sleeps.
-- **Holding:** the screen shows HOLD until the stop, the target or 3:10 pm. With signals switched on, it also says SELL when the trend turns against you for a minute.
-- **Letting winners run:** with `let_winners_run_in_paper = true` in `config.toml`, paper trades have no profit target and no early SELL. They are held until the stop or 3:10 pm. Expect many small losses and a few large wins. In tests on past days this lost far less than the 18-point target, but no version was proven to make money. Zerodha trades keep the target.
+- **The whole market day:** while you follow Paper, signals run from the open until the shares stop at 3:30 pm. The trend rule needs a few minutes of prices first, so the earliest BUY is at about 9:22 am. Options trade until 3:45 pm, so you can buy in the paper window until 3:42 pm. On the day an option expires it stops at 3:30 pm, so signals and buying end at 3:27 pm. In a test of the trend rule on past Nifty 50 days, buying before 9:30 am lost money, and the screen says so on those signals. The evening training still only covers signals from 9:30 am to 2:30 pm. While you follow Zerodha, those tested hours still apply, and SELL shows at 3:10 pm.
+- **Holding:** the screen shows HOLD until the stop, the target or the end of the day. With signals switched on, it also says SELL when the trend turns against you for a minute.
+- **Letting winners run:** with `let_winners_run_in_paper = true` in `config.toml`, paper trades have no profit target and no early SELL. They are held until the stop or the end of the day. Expect many small losses and a few large wins. In tests on past days this lost far less than the 18-point target, but no version was proven to make money. Zerodha trades keep the target.
 - **Signals on live prices are untested.** No model has passed its tests yet. While you follow Paper, a simple trend rule gives signals so there is something to practise with, and the top of the screen says they are untested. While you follow Zerodha, both sides stay off. To switch the untested signals off, set `untested_signals_in_paper = false` in `config.toml`.
-- **The trend rule** is in `display.practice`. In practice, signals can start 5 minutes after the practice market opens, instead of at 9:30 am.
+- **The trend rule** is in `display.practice`. In practice, too, signals can start 5 minutes after the practice market opens.
 
 Trades are kept in the `journal` folder beside the live recordings, one file per day for each of Paper and Zerodha.
 
@@ -196,7 +197,7 @@ Press **Open paper trading** on the signal screen. It is a pretend trading accou
 
 - **Prices:** an order fills two seconds after you press the button. Buying pays the sellers' prices and selling gets the buyers' prices, using all five levels when the order is large. Zerodha's charges are taken off.
 - **Orders:** market or limit. You can buy options and sell what you hold, one option at a time. It does not write options.
-- **End of the day:** anything still held is sold at 3:20 pm, ten minutes after the signal screen says SELL.
+- **End of the day:** SELL shows 3 minutes before the options stop trading, and buying stops. Anything still held is sold 1 minute before they stop: at 3:44 pm, or at 3:29 pm on their expiry day.
 - **Reset** starts again with any amount you type.
 - **Not the same as real trading:** your order does not move the market, never waits in a queue and is never rejected by a broker. Expect real results to be a little worse.
 
@@ -205,7 +206,7 @@ Press **Open paper trading** on the signal screen. It is a pretend trading accou
 Turn on **Auto mode** at the top of the signal screen or the paper trading window, and the app makes the paper trades for you. It is one switch, shown in both places.
 
 - **Buys** when the screen says BUY on the index you have on screen, with the strike and lots the screen shows. It holds one option at a time.
-- **Sells** when the screen says SELL: at the stop, the target, 3:10 pm, or when the market turns. It also sells an option you bought yourself, and cancels a waiting limit order of yours if that is in the way.
+- **Sells** when the screen says SELL: at the stop, the target, the end of the day, or when the market turns. It also sells an option you bought yourself, and cancels a waiting limit order of yours if that is in the way.
 - **Limits:** the same daily loss limits and confidence line as on the screen. After the loss limit it buys nothing more that day.
 - **Paper only.** It cannot place an order at Zerodha. It does not buy while the screen follows Zerodha, but still sells what the paper account holds.
 - **The app has to be open** with the laptop awake. Auto mode does not start the app. The switch stays as you left it when you close the app. If you turn it off while holding, selling is up to you again.

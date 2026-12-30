@@ -1,19 +1,23 @@
 """The paper account, and the signal screen following its trades."""
 
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from test_display import DAY, SPOT, START, TwoIndexes
 
+from collector import market
 from collector.config import CollectorError
+from collector.upstox.instruments import Instrument
+from display.board import Board
 from display.desk import Desk
 from display.record import Recorder, untested_signals
 from engine.costs import round_trip
 from engine.journal import read_trades
+from engine.settings import Settings
 from paper.account import Account, Depth, walk
 from paper.fills import Contract
-from paper.window import CLOSE_BAR, Window, depth_on
+from paper.window import Window, depth_on
 
 CALL = Contract("BANKNIFTY", "call", 63_300.0, "2027-01-25", 30)
 OTHER = Contract("BANKNIFTY", "put", 63_600.0, "2027-01-25", 30)
@@ -239,9 +243,70 @@ def test_what_is_held_is_sold_before_the_close(tmp_path):
     m = Both(tmp_path)
     m.walk(1, 0, SPOT)
     m.order("buy")
-    state = m.tick(CLOSE_BAR, SPOT)
+    state = m.tick(386.5, SPOT)  # 3:41:30 pm, and these options trade until 3:45 pm
+    assert state["sides"]["call"]["status"] == "HOLD"
+    state = m.tick(387, SPOT)
+    assert state["sides"]["call"]["status"] == "SELL" and "about to close" in str(state["sides"])
+    with pytest.raises(CollectorError, match="about to close"):
+        m.order("buy")
+    state = m.tick(389, SPOT)
     assert state["position"] is None and state["trades"][0]["why"] == "time"
     assert m.account.orders[-1].note.startswith("Sold automatically")
+
+
+def test_paper_signals_go_on_until_the_close(tmp_path):
+    m = Both(tmp_path, mock=False)
+    m.time = 350
+    m.walk(361, 0, SPOT)
+    state = m.walk(374, 15, SPOT)  # 3:29 pm
+    call = state["sides"]["call"]
+    assert call["status"] == "BUY" and "past days" not in call["why"]
+    assert m.desk.paper_buy()
+    state = m.order("buy")
+    assert state["sides"]["call"]["status"] == "HOLD"
+    m.order("sell")
+    # The shares stop before the options do. That ends the signals, but not the trading.
+    last = m.board.spot_seen
+    m.walk(382, 0, m.spot)
+    m.board.spot_seen = last
+    now = START + timedelta(minutes=m.time)
+    assert "shares have stopped" in m.desk.snapshot(now)["sides"]["call"]["why"]
+    assert not m.paper.snapshot(now)["notice"]
+    m.paper.act({"type": "buy", "side": "call", "strike": 63_300.0, "lots": 1}, now)
+
+
+def test_paper_signals_start_soon_after_the_open(tmp_path):
+    m = Both(tmp_path, mock=False)
+    state = m.walk(4, 25, SPOT)
+    assert "Watching the first prices" in state["sides"]["call"]["why"]
+    state = m.walk(8, 25, m.spot)  # 9:23 am
+    assert state["sides"]["call"]["status"] == "BUY"
+    assert "before 9:30 am" in state["sides"]["call"]["why"]
+
+
+def test_zerodha_keeps_the_tested_hours(tmp_path):
+    m = Both(tmp_path)
+    m.desk.follow_app("zerodha")
+    m.time = 320
+    state = m.walk(325, 0, SPOT)
+    assert "too late in the day" in state["sides"]["call"]["why"]
+
+
+def test_options_stop_earlier_on_the_day_they_expire():
+    day = date(2026, 12, 29)
+    session = market.session_for(day)
+    options = [
+        Instrument(f"{k}{s}", "x", k, day, s, 30)
+        for s in (63_000.0, 63_100.0)
+        for k in ("CE", "PE")
+    ]
+    board = Board(session, options, Settings())
+    assert f"{board.close:%H:%M}" == "15:30" and f"{session.end:%H:%M}" == "15:45"
+    assert board.left(market.at(day, 15, 27)) == 3
+    assert market.option_close(session, date(2027, 1, 25)) == session.end
+    # An evening practice session is not a market day, so it is not cut short.
+    start, end = market.at(day, 19, 0), market.at(day, 23, 59)
+    assert Board(market.Session(day, start, end, end), options, Settings()).left(start) == 299
 
 
 def test_one_paper_account_trades_both_indexes(tmp_path):

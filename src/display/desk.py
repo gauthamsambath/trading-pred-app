@@ -12,7 +12,7 @@ all of them together, so changing the index never resets a loss.
 import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import isfinite
 from pathlib import Path
 
@@ -26,6 +26,7 @@ from engine.risk import CAUTION_AT, STOP_AT, DayRisk, Permission
 from paper.account import charges
 from paper.fills import BUY, Fill, TradeSource
 from paper.fills import SELL as SOLD
+from paper.window import LAST_MINUTES
 from zerodha.reader import Reader
 
 from . import practice
@@ -34,7 +35,7 @@ from .board import Board
 SIDES = {"call": CALL, "put": PUT}
 PAPER, ZERODHA = "paper", "zerodha"
 CLEARS_BELOW = 0.05  # BUY goes away once confidence is this far under the line
-PRACTICE_FIRST_BAR = 5  # practice sessions start at any hour, so do not wait 15 minutes
+FIRST_BAR = 5  # the trend rule needs five minutes of prices before it can say anything
 TURNED_SHARE = 0.1  # sell early when holding is expected to lose this share of the stop
 RULES = [
     ("Three wins in a row, and in profit", "52%"),
@@ -113,7 +114,7 @@ class Desk:
         """The first board is on screen at the start. `untested` lets the trend rule
         give signals for paper trades on live prices. `replay` is for a past day, where only
         paper trades make sense. `ride` holds paper trades without a profit target, until the
-        stop or 3:10 pm.
+        stop or the end of the day.
         """
         self.live = {board.index.id: Live(board) for board in boards}
         self._chosen = boards[0].index.id
@@ -204,13 +205,21 @@ class Desk:
             return "The day’s loss limit is reached."
         if not self._signals(self.following):
             return "No model has passed its tests yet, so there are no signals on real prices."
-        first = PRACTICE_FIRST_BAR if self.mock else FIRST_SIGNAL + 1
+        first = FIRST_BAR if self.mock or self.following == PAPER else FIRST_SIGNAL + 1
         if bar < first:
             left = first - bar
             return f"Watching the first prices. Signals can start in about {left} min."
-        if bar > LAST_SIGNAL + 1:
+        if self.following == PAPER:
+            if board.left(now) <= LAST_MINUTES:
+                return "The market is about to close."
+            if now >= board.session.cash_end:
+                return (
+                    "The shares have stopped trading, so there are no new signals today. "
+                    "You can still buy in the paper trading window."
+                )
+        elif bar > LAST_SIGNAL + 1:
             return "It is too late in the day for a new trade."
-        if not board.fresh(now):
+        if not board.index_fresh(now):
             return "Prices have stopped arriving."
         quote = board.quote(SIDES[side], board.strike(SIDES[side]))
         if quote is None:
@@ -277,7 +286,7 @@ class Desk:
         if held.sell:
             return
         reason = None
-        if live.board.bar(now) >= EXIT_BAR:
+        if now >= self._time_up(name, live.board):
             reason = "time"
         if quote:
             bid, stop, target = quote.sell_at, *self.levels(held, name)
@@ -300,6 +309,14 @@ class Desk:
             held.sell = reason
             self._save(name)
 
+    @staticmethod
+    def _time_up(name: str, board: Board) -> datetime:
+        """When whatever is still held should be sold. Paper trades can use the whole day. The
+        others keep the time that the backtests use."""
+        if name == PAPER:
+            return board.close - timedelta(minutes=LAST_MINUTES)
+        return board.session.start + timedelta(minutes=EXIT_BAR)
+
     def levels(self, held: Position, name: str | None = None) -> tuple[float, float | None]:
         """Stop and target, in the app being followed unless `name` is given. The target is None
         when winners may run."""
@@ -310,7 +327,7 @@ class Desk:
     def _holding(self, name: str, held: Position, bid: float, now: datetime) -> float | None:
         """Chance of reaching the target before the stop from here."""
         live = self.live[held.index]
-        if not self._signals(name) or live.readings is None or not live.board.fresh(now):
+        if not self._signals(name) or live.readings is None or not live.board.index_fresh(now):
             return None
         bar = live.board.bar(now)
         trend = practice.trend(live.readings, bar) if bar < len(live.readings["vix"]) else None
@@ -729,10 +746,14 @@ class Desk:
             status, why = "HOLD", self._hold_text(held, now)
             if held.sell:
                 status, why = "SELL", SELL[held.sell]
+                if held.sell == "time" and self.following == PAPER:
+                    why = "The market is about to close. Sell now, or it is sold by itself."
         elif closed := self._closed(live, side, now):
             status, why = "OFF", closed
         elif live.buy[side]:
             status, why = "BUY", f"{confidence * 100:.0f}% confidence, and it has held steady."
+            if not self.mock and board.bar(now) <= FIRST_SIGNAL:
+                why += " In tests on past days, buying before 9:30 am lost money."
         elif confidence is None:
             status, why = "WAIT", "Waiting for enough prices."
         elif confidence >= line:
@@ -756,7 +777,9 @@ class Desk:
 
     def _hold_text(self, held: Position, now: datetime) -> str:
         if self._rides(self.following):
-            return "Letting it run. SELL shows at the stop, or at 3:10 pm. No profit target."
+            end = self._time_up(self.following, self.live[held.index].board)
+            shown = f"{end:%I:%M %p}".lstrip("0").lower()
+            return f"Letting it run. SELL shows at the stop, or at {shown}. No profit target."
         quote = self.live[held.index].board.quote(SIDES[held.side], held.strike)
         chance = self._holding(self.following, held, quote.sell_at, now) if quote else None
         if chance is None:

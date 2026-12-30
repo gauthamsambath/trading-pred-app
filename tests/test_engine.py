@@ -702,6 +702,7 @@ def own_row(day: date, bar: int, points: float, **more) -> dict:
     row = {
         "index": "BANKNIFTY", "side": "call", "strike": 50_000.0, "lots": 1, "entry": 500.0,
         "exit": 500.0 + points, "bought_ms": seconds(day, bar) * 1000 + 2_000, "rupees": points,
+        "sold_ms": seconds(day, bar + 5) * 1000,
     }  # fmt: skip
     return row | more
 
@@ -729,8 +730,8 @@ def test_what_a_trade_teaches(tmp_path):
     folder, bar = tmp_path / "journal", 100
     at = bar - 2 - FIRST_SIGNAL  # one bar to close, one minute to act
 
-    def lesson(points, bought=bar):
-        save_trades(folder, day.date, "paper", own_row(day.date, bought, points))
+    def lesson(points, bought=bar, **more):
+        save_trades(folder, day.date, "paper", own_row(day.date, bought, points, **more))
         return Lived(read_trades(folder, "BANKNIFTY"), Settings()).rows([day])
 
     x, won = lesson(39)
@@ -742,6 +743,8 @@ def test_what_a_trade_teaches(tmp_path):
         for first in (True, False):
             day.won[CALL, at] = first
             assert lesson(points)[1].tolist() == [first]
+    # A target reached after 15:10 is later than the backtest holds, so the market decides too.
+    assert lesson(39, sold_ms=seconds(day.date, EXIT_BAR + 5) * 1000)[1].tolist() == [False]
     assert len(lesson(39, bought=3)[1]) == 0  # before signals are allowed
 
 

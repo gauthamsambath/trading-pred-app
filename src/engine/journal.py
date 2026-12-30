@@ -19,7 +19,7 @@ import numpy as np
 
 from collector.market import from_ms
 
-from .day import FIRST_SIGNAL, OPEN_MINUTE
+from .day import EXIT_BAR, FIRST_SIGNAL, OPEN_MINUTE
 from .pricing import CALL, PUT
 from .samples import DaySamples
 from .settings import Settings
@@ -31,7 +31,7 @@ SIDES = {"call": CALL, "put": PUT}
 # How much one trade counts for, next to one minute of market history. An assumption: high enough
 # to matter as trades add up, low enough that a few of them cannot outweigh years of prices.
 TRADE_WEIGHT = 20
-LESSON = 2  # goes up when what a trade teaches changes
+LESSON = 3  # goes up when what a trade teaches changes
 
 
 @dataclass(frozen=True)
@@ -46,6 +46,7 @@ class OwnTrade:
     entry: float
     exit: float  # average, when it was sold in parts
     rupees: float  # after charges
+    late: bool = False  # part of it was held past 15:10, when the backtest sells everything
 
 
 def read_trades(folder: Path, index: str) -> list[OwnTrade]:
@@ -61,6 +62,11 @@ def read_trades(folder: Path, index: str) -> list[OwnTrade]:
     return sorted((t for t in found if t.index == index), key=lambda t: (t.date, t.bar))
 
 
+def _bar(milliseconds: int) -> int:
+    moment = from_ms(milliseconds)
+    return moment.hour * 60 + moment.minute - OPEN_MINUTE
+
+
 def _join(day: date, app: str, rows: list[dict]) -> list[OwnTrade]:
     """Selling in parts gives a row for each part, but it was one decision to buy."""
     parts = defaultdict(list)
@@ -69,7 +75,6 @@ def _join(day: date, app: str, rows: list[dict]) -> list[OwnTrade]:
     result = []
     for (index, side, strike, bought_ms), sold in parts.items():
         lots = sum(row["lots"] for row in sold)
-        bought = from_ms(bought_ms)
 
         def average(name, sold=sold, lots=lots):
             return sum(row[name] * row["lots"] for row in sold) / lots
@@ -81,11 +86,12 @@ def _join(day: date, app: str, rows: list[dict]) -> list[OwnTrade]:
                 index,
                 SIDES[side],
                 float(strike),
-                bought.hour * 60 + bought.minute - OPEN_MINUTE,
+                _bar(bought_ms),
                 lots,
                 average("entry"),
                 average("exit"),
                 float(sum(row["rupees"] for row in sold)),
+                max(_bar(row["sold_ms"]) for row in sold) > EXIT_BAR,
             )
         )
     return result
@@ -121,7 +127,7 @@ class Lived:
         if not (0 <= at < day.net.shape[1] and day.usable[trade.side, at]):
             return at, None
         points = trade.exit - trade.entry
-        if points >= s.target_points - s.slippage_points:
+        if points >= s.target_points - s.slippage_points and not trade.late:
             return at, True
         # Any other sale does not say which came first. Paper trades run on past the target, so
         # even one that ended at its stop may have reached the target before. Ask the market.
