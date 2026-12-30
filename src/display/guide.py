@@ -10,8 +10,8 @@ estimated option prices and the screen's own BUY signals:
     stop moves to the price paid, `protect`       +61,000   -26,000   always used
     sell when the trend turns, `early`            -63,000  -126,000   only if switched on
 
-With a correction for real options losing value faster, from only 4 real days, `protect` lost
-256,000 over 2023 to 2026 and holding lost 177,000. So it may well cost money next to holding.
+Two later tests, corrected for real options losing value faster, disagree on whether `protect` is
+better or worse than holding. Treat them as equal.
 
 Trailing the best price, and selling once a gain stalls or half of it is gone, lost more too.
 """
