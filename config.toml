@@ -29,6 +29,9 @@ untested_signals_in_paper = true
 # prices this lost much less than selling at the target, but it is not proven to make money.
 # Set this to false to sell at target_points again. Zerodha trades always keep the target.
 let_winners_run_in_paper = true
+# Two fixed rules trade Nifty 50 by themselves, each in its own paper account, to find out whether
+# they work on new days. They never touch your paper account. Set this to false to stop them.
+trial_rules_in_paper = true
 
 [engine]
 # Your trading capital for the day in rupees. The 5% and 10% loss steps are measured on this.

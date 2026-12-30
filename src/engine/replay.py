@@ -5,6 +5,7 @@ from datetime import date
 
 import numpy as np
 
+from .costs import extra_for_size
 from .day import FIRST_SIGNAL
 from .holding import HoldModel, first_sell, held_minutes
 from .outcomes import TURNED
@@ -35,8 +36,7 @@ def replay_day(
     hold: HoldModel | None = None,
 ) -> list[Trade]:
     """`confidence` is (side, bar). One position at a time. `hold` turns on early SELL."""
-    worst = settings.lot_size * (settings.stop_points + 4 * settings.slippage_points)
-    risk = DayRisk(settings.capital, settings.lots, worst)
+    risk = DayRisk(settings.capital, settings.lots)
     trades: list[Trade] = []
     # BUY needs a full minute above the line, so take the weaker of two readings in a row.
     steady = np.minimum(confidence[:, 1:], confidence[:, :-1])
@@ -69,7 +69,11 @@ def replay_day(
         ):
             net, net_wide = float(held.net_now[sell]), float(held.net_now_wide[sell])
             exit_bar, reason = int(held.sold_bar[sell]), TURNED
-        rupees = net * units
+        slip = settings.slippage_points
+        rupees = net * units - extra_for_size(lots, settings.lot_size, settings.index.id, slip)
+        wide = net_wide * units - extra_for_size(
+            lots, settings.lot_size, settings.index.id, 2 * slip
+        )
         trade = Trade(
             day.date,
             side,
@@ -80,7 +84,7 @@ def replay_day(
             reason,
             lots,
             rupees,
-            net_wide * units,
+            wide,
         )
         trades.append(trade)
         risk.record(rupees)

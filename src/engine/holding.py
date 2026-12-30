@@ -2,8 +2,8 @@
 
 Without skill, an option that can still reach its target is worth exactly what it sells for
 now, so waiting and selling are equal. This model looks for moments when waiting loses. It
-estimates how many points holding to the stop, the target or 15:10 should gain over selling
-now. The meters may use it only after it has improved trades on days it had never seen.
+estimates how many points holding to the stop, the target or the end of the day should gain over
+selling now. The meters may use it only after it has improved trades on days it had never seen.
 """
 
 import hashlib

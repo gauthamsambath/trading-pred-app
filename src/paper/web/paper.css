@@ -27,4 +27,9 @@
 #buy:disabled { background: var(--rule); border-color: var(--rule); color: var(--soft); cursor: default; }
 input:disabled { opacity: .5; }
 #orders small { color: var(--soft); display: block; }
+#trials > p { margin: 0 0 8px; color: var(--soft); }
+.trial { display: flex; justify-content: space-between; gap: 20px; padding: 10px 0; border-top: 1px solid var(--rule); }
+.trial p { margin: 0; }
+.trial p:last-child { flex: none; text-align: right; }
+.trial small { color: var(--soft); display: block; }
 @media (max-width: 760px) { #desk { grid-template-columns: minmax(0, 1fr); } #reset { margin-left: 0; } }

@@ -53,7 +53,7 @@ class OwnTrade:
     entry: float
     exit: float  # average, when it was sold in parts
     rupees: float  # after charges
-    late: bool = False  # part of it was held past 15:10, when the backtest sells everything
+    late: bool = False  # part of it was held past 15:29, when the backtest sells everything
 
 
 def read_trades(folder: Path, index: str) -> list[OwnTrade]:

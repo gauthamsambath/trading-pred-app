@@ -21,8 +21,9 @@ from display.board import Board
 from display.chart import Chart
 from display.desk import Desk
 from display.guide import Choice, Guide
-from display.record import let_winners_run
+from display.record import let_winners_run, trial_rules
 from display.server import Screen
+from display.trial import Trials
 from engine import settings as engine_settings
 from paper.account import Account
 from paper.window import Window, depth_on
@@ -51,6 +52,7 @@ class Player:
         self._task: asyncio.Task | None = None
         self.auto: Auto | None = None
         self.guide: Guide | None = None
+        self.trials: Trials | None = None
 
     # The day
 
@@ -72,6 +74,9 @@ class Player:
         self.auto = Auto(desk, window, on=bool(self.auto and self.auto.on))
         choice = self.guide.choice if self.guide else Choice(on=True)
         self.guide = Guide(desk, window, choice=choice)
+        self.trials = None
+        if trial_rules(self._home):
+            self.trials = Trials(boards, folder / "trials", lambda c: depth_on(boards, c))
         self._second = 0.0
         self.playing, self.problem = False, ""
         self._show(None)
@@ -100,6 +105,8 @@ class Player:
         self.desk.update(self.now)
         self.auto.update(self.now)
         self.guide.update(self.now)
+        if self.trials:
+            self.trials.update(self.now)
 
     def move(self, seconds: float) -> None:
         """Play on by this much market time."""
@@ -114,6 +121,8 @@ class Player:
             # target matters only while something is held.
             if self._second % 60 == 0 or self.desk.position or self.window.account.holding:
                 self._decide()
+            elif self.trials and self.trials.holding:
+                self.trials.update(self.now)
         self._decide()
         if self.over:
             self.playing = False
@@ -242,6 +251,10 @@ class ReplayScreen(Screen):
     @property
     def _guide(self) -> Guide | None:
         return self._player.guide
+
+    @property
+    def _trials(self) -> Trials | None:
+        return self._player.trials
 
     def _update(self) -> None:
         real = time.monotonic()

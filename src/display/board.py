@@ -174,6 +174,11 @@ class Board:
         """The index's finished minutes, as rows of open, high, low and close."""
         return self._spot[: max(before, 0)]
 
+    @property
+    def closes(self) -> np.ndarray:
+        """The index at the end of every minute."""
+        return self._spot[:, 3].copy()
+
     def readings(self) -> dict[str, np.ndarray]:
         """The engine's index inputs for calls, as one value a minute."""
         table = features(self._day(), Past())[CALL]

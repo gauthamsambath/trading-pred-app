@@ -69,6 +69,8 @@ This needs a Dhan account with the paid Data API plan.
 3. Run `scripts\test-dhan.bat`. It makes a few small requests and reports how far back each index goes and how long the full download will take.
 4. If the result looks right, run `scripts\download-history.bat`. It can be stopped and run again, and it continues where it left off. If the token expires, create a new one and run it again.
 
+It first gets what training needs most, for both indexes and every month: strikes up to 4 from the money, and next week's contract on days that one expires. Strikes further away follow. Dhan gives two days of one strike per request, and stops answering for a while after about 10,000 requests. The download then waits and tries again every 15 minutes, so leave the window open.
+
 The history has no buy and sell quotes, so spreads must be estimated in backtests.
 
 ## Where the data goes
@@ -83,6 +85,7 @@ Everything is in the `data` folder, as Parquet files that DuckDB and pandas can 
 | `data\live\signals` | Every minute, signal and trade from the signal screen |
 | `data\live\zerodha` | Your Zerodha option trades, one file per day |
 | `data\live\paper` | The paper trading account, one file per day |
+| `data\live\trials` | The accounts of the rules on trial, with a folder for each rule |
 | `data\mock\live` | Practice recordings with invented prices, in the same layout |
 | `data\replay` | Days opened in the replay, and the pretend trades made there. The training engine never reads this |
 | `data\history\options` | Dhan's data as downloaded, by distance from the money, with a folder for each index |
@@ -98,23 +101,26 @@ Dhan does not send expiry dates. They are worked out from NSE's expiry-day rules
 
 Double-click `scripts\train-now.bat`. It fetches index prices, trains, tests and opens a one-page report. The first run trains on every past month and takes a while. Later runs only work on what is new. Nifty 50 and Bank Nifty are trained one after the other, each on its own prices, with its own report. To train only one, run `uv run --extra engine engine train --index NIFTY`.
 
+After the close it also fetches the same day's index prices, so an evening's training includes that day.
+
 To run it by itself at 4:15 pm each day, right-click `scripts\train-every-evening.ps1` and choose **Run with PowerShell**.
 
 The engine picks the best data it has:
 
 | Data | When | What the result means |
 |---|---|---|
-| Estimated | Until 312 days of option prices are stored | Real index and India VIX prices from Upstox (free, from 2022, no token needed), with option prices worked out by formula. Shows whether direction was predictable. No model can go live from this. |
+| Estimated | Until 312 days of option prices are stored | Real index and India VIX prices from Upstox (free, from 2022, no token needed), with option prices worked out by formula. How much options move by time of day and days to expiry is measured on real prices. Shows whether direction was predictable. No model can go live from this. |
 | Real | Once 312 days of option prices are stored | Real option prices from Dhan, Upstox or your own recordings. Only days that really have prices count. Only these can put a model on the meters. |
 
 ### What it does
 
-1. For each minute from 9:30 am to 2:30 pm, it works out what buying a call or put would have made. It picks the first in-the-money strike up to a price limit (₹275 a unit for Nifty 50, ₹600 for Bank Nifty), or else the nearest cheaper strike with a delta of at least 0.45. This includes all charges, slippage, one minute for you to act, the stop, the target and the 3:10 pm exit.
+1. For each minute from 9:21 am to 3:25 pm, it works out what buying a call or put would have made. It picks the first in-the-money strike up to a price limit (₹275 a unit for Nifty 50, ₹600 for Bank Nifty), or else the nearest cheaper strike with a delta of at least 0.45. This includes all charges, slippage, one minute for you to act, the stop, the target and the 3:29 pm exit. The report scores the time before 9:30 am and after 2:30 pm apart from the middle of the day.
 2. It trains three methods on past days only, then tests each on the next month, and repeats this through the whole history.
-3. It replays those unseen days with the daily loss rules: 55% confidence to trade, more after losses, half size at 5% down, and a stop at 10%.
+3. It replays those unseen days with the daily loss rules: 55% confidence to trade, more after losses, no more trades once the day is 10% down, and no limit on profit.
 4. It learns when holding is no longer worth its risk, and would show SELL before the stop or target. This is switched on only if it clearly improves trades on unseen days. The report says whether it did.
-5. A method must pass every check in the report: profit after costs, profit with slippage doubled, better than simple rules, at least 200 trades, several market conditions, a 95% chance that it is skill and not luck, and honest confidence.
-6. A model that passes is frozen and judged on at least 20 new trading days. Only then is it marked live. A live model that loses money over 40 signals is switched off.
+5. A method must pass every check in the report: profit after costs, profit with slippage doubled, better than simple rules, growth of an account that carries each day's gain or loss into the next without ever halving, at least 200 trades, several market conditions, a 95% chance that it is skill and not luck, and honest confidence.
+6. It chooses between the methods by that carried account. Each year starts with your capital, each trade buys as many whole lots as the account can pay for, and larger orders pay more slippage. A gain can be used from the next day. The report shows what every year ended with.
+7. A model that passes is frozen and judged on at least 20 new trading days. Only then is it marked live. A live model that loses money over 40 signals is switched off.
 
 If nothing passes, the meters should stay neutral.
 
@@ -142,6 +148,8 @@ Your capital and lots are in `config.toml` under `[engine]`. The target, stop an
 
 Double-click `scripts\practice-app.bat` to try it on simulated prices at any hour. `scripts\open-app.bat` opens it on live Upstox prices during market hours. Closing the black window stops the app. Your trades and capital for the day are saved and come back when you open it again.
 
+When the market is closed, `scripts\open-app.bat` opens a page with your past trades instead, one day at a time. You can only look there, not trade. It closes by itself at 8 am, so it is never in the way of the live app.
+
 - **Index:** choose Nifty 50 or Bank Nifty at the top left. The app opens on Nifty 50. Both are followed all the time, so changing is instant. While you hold an option the screen stays on its index. The daily loss limit counts trades in both together.
 - **Bars and line:** a bar is the confidence that the trade reaches its target before its stop. The line is the confidence needed right now, and it rises as the day's losses grow. BUY shows after two finished minutes in a row above the line.
 - **Strike:** each side shows the strike the backtest would buy: the first in-the-money one, or a cheaper one if that costs more than `max_premium`.
@@ -150,7 +158,7 @@ Double-click `scripts\practice-app.bat` to try it on simulated prices at any hou
 - **Zerodha:** trade in the Zerodha app. Your option trades show here within a few seconds once you have [connected it](#connect-zerodha). Without that, press **I bought this call** or **I bought this put** and save the price you paid.
 - **Your money:** a side stays off when one lot costs more than your capital for the day, less any losses so far.
 - **Keep the laptop plugged in with the lid open.** The app keeps the screen on, but Windows can still sleep on battery or with the lid closed, and prices stop while it sleeps.
-- **The whole market day:** while you follow Paper, signals run from the open until the shares stop at 3:30 pm. The trend rule needs a few minutes of prices first, so the earliest BUY is at about 9:22 am. Options trade until 3:45 pm, so you can buy in the paper window until 3:42 pm. On the day an option expires it stops at 3:30 pm, so signals and buying end at 3:27 pm. In a test of the trend rule on past Nifty 50 days, buying before 9:30 am lost money, and the screen says so on those signals. The evening training still only covers signals from 9:30 am to 2:30 pm. While you follow Zerodha, those tested hours still apply, and SELL shows at 3:10 pm.
+- **The whole market day:** while you follow Paper, signals run from the open until the shares stop at 3:30 pm. The trend rule needs a few minutes of prices first, so the earliest BUY is at about 9:22 am. Options trade until 3:45 pm, so you can buy in the paper window until 3:42 pm. On the day an option expires it stops at 3:30 pm, so signals and buying end at 3:27 pm. In a test of the trend rule on past Nifty 50 days, buying before 9:30 am lost money, and the screen says so on those signals. The evening training covers signals from 9:21 am to 3:25 pm. While you follow Zerodha, signals run from 9:30 am to 2:30 pm, and SELL shows at 3:10 pm.
 - **Holding:** the screen shows HOLD until the stop, the target or the end of the day. With signals switched on, it also says SELL when the trend turns against you for a minute.
 - **Letting winners run:** with `let_winners_run_in_paper = true` in `config.toml`, paper trades have no profit target and no early SELL. They are held until the stop or the end of the day. Expect many small losses and a few large wins. In tests on past days this lost far less than the 18-point target, but no version was proven to make money. Zerodha trades keep the target.
 - **Signals on live prices are untested.** No model has passed its tests yet. While you follow Paper, a simple trend rule gives signals so there is something to practise with, and the top of the screen says they are untested. While you follow Zerodha, both sides stay off. To switch the untested signals off, set `untested_signals_in_paper = false` in `config.toml`.
@@ -236,6 +244,22 @@ Turn on **Auto mode** at the top of the signal screen or the paper trading windo
 - **The app has to be open** with the laptop awake. Auto mode does not start the app. The switch stays as you left it when you close the app. If you turn it off while holding, selling is up to you again.
 - **Its signals are untested,** like all signals on live prices today. Orders it placed say so in the list of orders.
 - **In a replay** it works too, so you can watch it trade a past day in a few minutes. That switch is separate from the live one and starts switched off.
+
+### Rules on trial
+
+At the bottom of the paper trading window, two fixed rules trade Nifty 50 by themselves, each in a paper account of its own. They run whenever the app is open on live prices, whether auto mode is on or off, and never touch your paper account. Set `trial_rules_in_paper = false` in `config.toml` to stop them.
+
+| Rule | Buys | Sells |
+|---|---|---|
+| Steady rule | When Nifty has run straight for 30 minutes, in the direction of a strong 15-minute move. Otherwise, on a small dip within an hour-long move | At a 20-point stop. A dip trade is also sold when the rule points the other way |
+| Midday rule | Between 11:30 am and 2:00 pm, in the direction of a very strong 15-minute move | At a 12-point stop |
+
+- **The money is carried from day to day.** Each account starts with the money in `config.toml` and buys as many lots as it can pay for, keeping 2% back because the price can rise before the order fills.
+- **A day ends at a 10% loss,** measured on the money that day opened with. What is held is sold at once and nothing more is bought until the next day. The sale takes two seconds, so the loss can end a little above 10%.
+- **Profit has no cap.** Whatever is still held is sold at 3:29 pm.
+- **They are not proven.** They were the best of about 134,000 variants on days up to 30 December 2026, so good results before then say little. Only new days count, and only while their numbers stay the same. To try other numbers, add a new rule in `src/display/trial.py`.
+- **In a replay** they trade the replayed day too, so you can see what they would have done.
+- The training engine does not read these trades.
 
 ### What is saved for training
 

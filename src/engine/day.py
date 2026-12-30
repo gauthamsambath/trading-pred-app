@@ -8,10 +8,17 @@ import numpy as np
 from collector.market import at
 
 OPEN_MINUTE = 9 * 60 + 15
-MINUTES = 360  # bars from 9:15 to 15:14
-EXIT_BAR = 15 * 60 + 10 - OPEN_MINUTE  # everything is sold at 15:10
-FIRST_SIGNAL = 14  # this bar ends at 9:30
-LAST_SIGNAL = 14 * 60 + 30 - OPEN_MINUTE - 1  # this bar ends at 14:30
+MINUTES = 375  # bars from 9:15 to 15:29
+EXIT_BAR = 15 * 60 + 29 - OPEN_MINUTE  # everything is sold at 15:29
+FIRST_SIGNAL = 5  # this bar ends at 9:21. Earlier there is too little to go on
+LAST_SIGNAL = 15 * 60 + 25 - OPEN_MINUTE - 1  # this bar ends at 15:25
+# The first and last hours behave differently, so the report scores them apart. Each part is a
+# name and the first signal bar that no longer belongs to it.
+PARTS = (
+    ("Before 9:30", 9 * 60 + 30 - OPEN_MINUTE - 1),
+    ("9:30 to 14:30", 14 * 60 + 30 - OPEN_MINUTE),
+    ("After 14:30", LAST_SIGNAL + 1),
+)
 FIELDS = ("open", "high", "low", "close", "volume", "oi")
 
 

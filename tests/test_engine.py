@@ -15,21 +15,32 @@ from collector.indexes import BANKNIFTY, NIFTY
 from collector.market import IST, at
 from collector.storage import TICK_SCHEMA, write_parquet
 from engine import cli, upstox_index
-from engine.costs import round_trip
-from engine.day import EXIT_BAR, FIRST_SIGNAL, MINUTES, Day, Past, empty_options
+from engine.account import carry, growth
+from engine.costs import extra_for_size, round_trip
+from engine.day import (
+    EXIT_BAR,
+    FIRST_SIGNAL,
+    MINUTES,
+    PARTS,
+    Day,
+    Past,
+    clock,
+    empty_options,
+)
 from engine.evening import PAPER_DAYS, Engine, Registry, folds
 from engine.features import NAMES, choose_strikes, features, itm_strike
+from engine.gate import account_checks
 from engine.holding import Lessons, first_sell, held_minutes, train_hold
 from engine.journal import Lived, OwnTrade, read_trades
 from engine.models import RECIPES, Model, Recipe, train
 from engine.outcomes import STOP, TARGET, TIME, TURNED, outcomes
 from engine.pricing import CALL, PUT, implied_vol, price
-from engine.replay import replay_day
+from engine.replay import Trade, replay_day
 from engine.report import render, verdict
 from engine.risk import DayRisk
 from engine.samples import SampleStore
 from engine.settings import Settings, load
-from engine.sources import EstimatedSource, RealSource
+from engine.sources import EstimatedSource, RealSource, usual_vol
 from engine.stats import deflated_sharpe, longest_losing_run
 
 QUICK = [Recipe("Weighted sum", "linear", {"shrink": 300.0})]
@@ -153,7 +164,7 @@ def test_features_never_use_the_future():
 
 
 def test_the_line_rises_with_losses_and_eases_after_wins():
-    risk = DayRisk(50_000, 4, 1_140)
+    risk = DayRisk(50_000, 4)
     assert risk.permission(0.4).line == pytest.approx(0.55)
     for _ in range(3):
         risk.record(500)
@@ -161,10 +172,10 @@ def test_the_line_rises_with_losses_and_eases_after_wins():
     risk.record(-3_500)  # now 2,000 down, which is 4%
     assert risk.permission(0.4).line == pytest.approx(0.63)
     risk.record(-500)  # 5% down
-    assert (risk.permission(0.4).line, risk.permission(0.4).lots) == (pytest.approx(0.65), 2)
-    risk.record(-2_500)  # 10% down is 5,000, but one more stop would pass 12%
+    assert (risk.permission(0.4).line, risk.permission(0.4).lots) == (pytest.approx(0.65), 4)
+    risk.record(-2_500)  # 10% down ends the day
     assert risk.permission(0.4) is None
-    assert DayRisk(50_000, 1, 1_140).permission(0.6).line == pytest.approx(0.62)
+    assert DayRisk(50_000, 1).permission(0.6).line == pytest.approx(0.62)
 
 
 def test_options_the_cash_cannot_buy_are_skipped(tmp_path):
@@ -177,19 +188,41 @@ def test_options_the_cash_cannot_buy_are_skipped(tmp_path):
     assert replay_day(day, sure, 0.4, Settings(capital=50_000, lots=5))[0].lots == 2
     day.paid[PUT, 100:] = 600.0
     first = replay_day(day, sure, 0.4, Settings(capital=20_000))[0]
-    assert first.side == PUT and first.signal_bar == 100 + 14
+    assert first.side == PUT and first.signal_bar == 100 + FIRST_SIGNAL
     # Losses shrink the cash: 900 rupees down, 640 no longer fits.
     day.paid[:] = 640.0
     assert len(replay_day(day, sure, 0.4, Settings(capital=20_000))) == 1
 
 
-def test_one_exception_after_ten_percent():
-    risk = DayRisk(500_000, 5, 1_140)
-    risk.record(-50_000)
-    assert (risk.permission(0.4).line, risk.permission(0.4).lots) == (0.85, 1)
-    risk.record(1_000)
-    risk.record(-1_000)
+def test_trades_grow_and_shrink_with_the_cash(tmp_path):
+    (day,) = SampleStore(tmp_path, Settings()).build(PracticeSource(1))
+    day.allowed[:], day.paid[:] = True, 100.0
+    day.net[:], day.net_wide[:], day.reason[:] = -6.0, -10.0, STOP
+    sure = np.full(day.net.shape, 0.99)
+    trades = replay_day(day, sure, 0.4, Settings(capital=100_000, lots=10**9))
+    # 33 lots of 3,000 each. The 6% loss leaves cash for 31, and the next one ends the day.
+    assert [t.lots for t in trades] == [33, 31]
+    extra = extra_for_size(33, 30, "BANKNIFTY", 2)
+    assert trades[0].rupees == pytest.approx(-6 * 990 - extra)
+
+
+def test_a_big_trade_pays_brokerage_for_each_order():
+    assert extra_for_size(1, 65, "NIFTY", 1) == 0
+    # 27 lots are 1,755 units, the most in one order. One more lot needs a second order.
+    slip = lambda lots: 2 * 0.01 * (lots - 1) * lots * 65  # noqa: E731
+    assert extra_for_size(27, 65, "NIFTY", 1) == pytest.approx(slip(27) - 26 * 47.2)
+    assert extra_for_size(28, 65, "NIFTY", 1) == pytest.approx(slip(28) - 26 * 47.2)
+
+
+def test_ten_percent_down_ends_the_day_and_profit_never_does():
+    risk = DayRisk(500_000, 5)
+    risk.record(-49_999)
+    assert risk.permission(0.4)
+    risk.record(-1)
     assert risk.permission(0.4) is None
+    winning = DayRisk(500_000, 5)
+    winning.record(5_000_000)
+    assert winning.permission(0.4).lots == 5
 
 
 # Strike rule
@@ -246,13 +279,14 @@ def test_sell_needs_two_low_minutes_in_a_row():
 def test_an_early_sale_is_filled_after_the_delay(tmp_path):
     (day,) = SampleStore(tmp_path, RICH).build(PracticeSource(1))
     signal = np.zeros(day.net.shape)
-    signal[CALL, 9:11] = 0.99  # bought on signal bar 24, filled in bar 26
-    day.exit_bar[CALL, 10], day.touch[CALL, 10], day.reason[CALL, 10] = 200, 198, STOP
+    at = 24 - FIRST_SIGNAL
+    signal[CALL, at - 1 : at + 1] = 0.99  # bought on signal bar 24, filled in bar 26
+    day.exit_bar[CALL, at], day.touch[CALL, at], day.reason[CALL, at] = 200, 198, STOP
     (trade,) = replay_day(day, signal, 0.4, RICH, Opinion(5))
     # Low when bars 30 and 31 end, so SELL shows after bar 31 and is filled in bar 33.
     assert (trade.reason, trade.exit_bar) == (TURNED, 33)
-    place = day.contract[CALL, 10]
-    paid, got = float(day.paid[CALL, 10]), float(day.now_price[CALL, 31, place])
+    place = day.contract[CALL, at]
+    paid, got = float(day.paid[CALL, at]), float(day.now_price[CALL, 31, place])
     expected = (got - paid) * 30 - float(round_trip(paid, got, 30))
     assert trade.rupees == pytest.approx(expected, abs=0.1)
     assert trade.rupees_wide < trade.rupees
@@ -365,6 +399,36 @@ def test_a_saved_model_gives_the_same_confidence(tmp_path, kind):
     assert again.break_even == model.break_even
 
 
+def test_each_day_uses_what_the_last_one_left(tmp_path):
+    settings = replace(Settings(), capital=20_000)
+    days = SampleStore(tmp_path, settings).build(PracticeSource(3))
+    for day, year in zip(days, (2024, 2024, 2025), strict=True):
+        day.date, day.allowed[:], day.paid[:] = date(year, 1, day.date.day), True, 500.0
+    seen = []
+
+    def play(points):
+        def trade(day, now):
+            seen.append(now.capital)
+            lots = int(now.capital // (500 * 30))
+            rupees = points * lots * 30
+            return [Trade(day.date, CALL, 50, 60, 0.6, True, TARGET, lots, rupees, rupees)]
+
+        return trade
+
+    first, second = carry(days, settings, play(1_000))
+    # 30,000 made on one lot pays for three lots the next day.
+    assert seen == [20_000, 50_000, 20_000]
+    assert (first.end, first.trades, first.most_lots) == (50_000 + 90_000, 2, 3)
+    assert (second.start, second.end, second.fall) == (20_000, 50_000, 0)
+
+    # After losing 10,500 the account cannot buy a lot for 15,000, so the year stops there.
+    first, _ = carry(days, settings, play(-350))
+    assert (first.end, first.trades, first.too_poor) == (9_500, 1, 1)
+    assert first.lowest == 9_500 and first.fall == pytest.approx(0.525)
+    checks = account_checks([first, second], [first, second])
+    assert [c.passed for c in checks] == [True, False] and growth([first, second]) > 0
+
+
 # Stored data
 
 
@@ -475,6 +539,17 @@ def test_estimated_prices_use_the_real_index(tmp_path, practice_day):
     np.testing.assert_allclose(loaded.spot, day.spot)
     assert np.isfinite(loaded.options["close"]).all()
     assert not source.can_go_live
+    # Volatility falls through the day, as it did in real prices, so waiting costs more.
+    vol = np.nanmedian(
+        features(loaded, Past())[CALL][:, NAMES.index("implied_vol")].reshape(-1, 25), 1
+    )
+    assert vol[1] / vol[-1] == pytest.approx(1.119 / 1.095, rel=0.02)
+
+
+def test_options_near_expiry_move_more():
+    near, far = usual_vol(NIFTY, 1), usual_vol(NIFTY, 6)
+    assert (near > 1.1).all() and (far < 0.95).all()
+    assert near[0] > near[-1] and far[0] > far[-1]
 
 
 # Free index history
@@ -499,6 +574,32 @@ def test_index_download_resumes_and_never_repeats_a_month(tmp_path):
     bars = EstimatedSource(tmp_path.parent / "none", NIFTY)._bars
     bars._folders = [tmp_path / "upstox_index"]
     assert bars.days("NIFTY")[date(2026, 2, 1)][:2, 3].tolist() == [1.5, 1.5]
+
+
+def test_today_is_added_after_the_close_and_replaced_the_next_day(tmp_path):
+    today, asked = date(2026, 3, 10), []
+
+    def handle(method, path, headers, body):
+        asked.append(path)
+        live = "/intraday/" in path
+        day = today if live else date.fromisoformat(path.split("/")[-1])
+        price = 7 if live else 1.5
+        rows = [[f"{day}T09:{15 + n}:00+05:30", 1, 9, 0.5, price, 0, 0] for n in (1, 0)]
+        return 200, {"data": {"candles": rows}}
+
+    def closes():
+        bars = EstimatedSource(tmp_path.parent / "none", NIFTY)._bars
+        bars._folders = [tmp_path / "upstox_index"]
+        return {day: values[:2, 3].tolist() for day, values in bars.days("NIFTY").items()}
+
+    with http_server(handle) as url:
+        upstox_index.download("", tmp_path, today, url, first=date(2026, 3, 1))
+        for _ in range(2):  # training twice in one evening changes nothing
+            upstox_index.add_today("", tmp_path, today, url)
+            assert closes() == {date(2026, 3, 1): [1.5, 1.5], today: [7, 7]}
+        asked.clear()
+        upstox_index.download("", tmp_path, date(2026, 3, 11), url, first=date(2026, 3, 1))
+    assert len(asked) == 3 and today not in closes()  # the whole month was fetched again
 
 
 def test_index_download_works_without_a_token(tmp_path):
@@ -743,7 +844,7 @@ def test_what_a_trade_teaches(tmp_path):
         for first in (True, False):
             day.won[CALL, at] = first
             assert lesson(points)[1].tolist() == [first]
-    # A target reached after 15:10 is later than the backtest holds, so the market decides too.
+    # A target reached after 15:29 is later than the backtest holds, so the market decides too.
     assert lesson(39, sold_ms=seconds(day.date, EXIT_BAR + 5) * 1000)[1].tolist() == [False]
     assert len(lesson(39, bought=3)[1]) == 0  # before signals are allowed
 
@@ -778,11 +879,20 @@ def test_automated_trades_count_for_less_than_yours(tmp_path):
     assert weights(40) == [20] + [0.5] * 40  # one market move, however often it was bought
 
 
+def test_the_report_scores_each_part_of_the_day(planted):
+    _, evening = planted
+    page = render(evening)
+    assert [name for name, _ in PARTS] == ["Before 9:30", "9:30 to 14:30", "After 14:30"]
+    assert all(f"<td>{name}</td>" in page for name, _ in PARTS)
+    ends = [clock(end + 1) for _, end in PARTS]  # a signal shows when its bar ends
+    assert ends == ["09:30", "14:31", "15:26"]
+
+
 def test_the_report_shows_your_trades(planted):
     engine, evening = planted
     assert "None yet" in render(evening)
     day = evening.days[-1].date
     mine = OwnTrade(day, "paper", "BANKNIFTY", CALL, 50_000.0, 100, 1, 500.0, 520.0, 450.0)
-    late = replace(mine, app="zerodha", bar=330, rupees=-700.0)
+    late = replace(mine, app="zerodha", bar=373, rupees=-700.0)
     page = render(replace(evening, own=[mine, late]))
     assert "Paper" in page and "Zerodha" in page and "learn from 1 of these 2" in page

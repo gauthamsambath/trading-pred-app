@@ -20,7 +20,7 @@ from collector.config import CollectorError
 from collector.files import Saver
 from collector.market import from_ms
 from engine.costs import round_trip
-from engine.day import EXIT_BAR, FIRST_SIGNAL, LAST_SIGNAL
+from engine.day import OPEN_MINUTE
 from engine.pricing import CALL, PUT
 from engine.risk import CAUTION_AT, STOP_AT, DayRisk, Permission
 from paper.account import charges
@@ -36,6 +36,10 @@ from .guide import AHEAD, STALLED, Choice, candle_signs, reach, trend_words, tur
 SIDES = {"call": CALL, "put": PUT}
 PAPER, ZERODHA = "paper", "zerodha"
 CLEARS_BELOW = 0.05  # BUY goes away once confidence is this far under the line
+# Real trades keep shorter hours than paper ones: signals 9:30 to 14:30, sold by 15:10.
+ZERODHA_FIRST = 9 * 60 + 30 - OPEN_MINUTE
+ZERODHA_LAST = 14 * 60 + 30 - OPEN_MINUTE
+ZERODHA_EXIT = 15 * 60 + 10 - OPEN_MINUTE
 FIRST_BAR = 5  # the trend rule needs five minutes of prices before it can say anything
 TURNED_SHARE = 0.1  # sell early when holding is expected to lose this share of the stop
 RULES = [
@@ -43,7 +47,7 @@ RULES = [
     ("Level or in profit", "55%"),
     ("Down 0 to 5%", "55 to 65%"),
     ("Down 5 to 10%", "65 to 75%"),
-    ("Down 10% or more", "Stop, or 85% once"),
+    ("Down 10% or more", "Stop for the day"),
 ]
 SELL = {
     "stop": "Your stop was hit. Sell now to keep the loss small.",
@@ -92,12 +96,6 @@ class Live:
     judged: int = -1  # last finished bar that was used for a signal
     readings: dict | None = None
     shown: dict[str, str] = field(default_factory=lambda: dict.fromkeys(SIDES, "OFF"))
-
-    @property
-    def worst(self) -> float:
-        """Rupees lost on one lot when a trade hits its stop."""
-        s = self.board.settings
-        return self.board.lot_size * (s.stop_points + 4 * s.slippage_points)
 
 
 def when(milliseconds: int) -> str:
@@ -174,7 +172,7 @@ class Desk:
 
     def risk(self, live: Live) -> DayRisk:
         """All of today's trades count, whichever index they were in."""
-        risk = DayRisk(self.capital, live.board.settings.lots, live.worst)
+        risk = DayRisk(self.capital, live.board.settings.lots)
         for trade in self.trades:
             risk.record(trade["rupees"])
         return risk
@@ -212,7 +210,7 @@ class Desk:
             return "The day’s loss limit is reached."
         if not self._signals(self.following):
             return "No model has passed its tests yet, so there are no signals on real prices."
-        first = FIRST_BAR if self.mock or self.following == PAPER else FIRST_SIGNAL + 1
+        first = FIRST_BAR if self.mock or self.following == PAPER else ZERODHA_FIRST
         if bar < first:
             left = first - bar
             return f"Watching the first prices. Signals can start in about {left} min."
@@ -224,7 +222,7 @@ class Desk:
                     "The shares have stopped trading, so there are no new signals today. "
                     "You can still buy in the paper trading window."
                 )
-        elif bar > LAST_SIGNAL + 1:
+        elif bar > ZERODHA_LAST:
             return "It is too late in the day for a new trade."
         if not board.index_fresh(now):
             return "Prices have stopped arriving."
@@ -322,10 +320,10 @@ class Desk:
     @staticmethod
     def _time_up(name: str, board: Board) -> datetime:
         """When whatever is still held should be sold. Paper trades can use the whole day. The
-        others keep the time that the backtests use."""
+        others keep a time that leaves room to sell by hand."""
         if name == PAPER:
             return board.close - timedelta(minutes=LAST_MINUTES)
-        return board.session.start + timedelta(minutes=EXIT_BAR)
+        return board.session.start + timedelta(minutes=ZERODHA_EXIT)
 
     def levels(self, held: Position, name: str | None = None) -> tuple[float, float | None]:
         """Stop and target, in the app being followed unless `name` is given. The target is None
@@ -853,7 +851,7 @@ class Desk:
     def _rule(self, risk: DayRisk, allowed: Permission | None) -> dict:
         down = round(-risk.result / risk.capital, 9)
         if down >= STOP_AT:
-            title, place = "Stopped, unless 85% sure", 4
+            title, place = "Stopped for today", 4
         elif down >= CAUTION_AT:
             title, place = "Caution", 3
         elif down > 0:
@@ -896,7 +894,7 @@ class Desk:
             status, why = "OFF", closed
         elif live.buy[side]:
             status, why = "BUY", f"{confidence * 100:.0f}% confidence, and it has held steady."
-            if not self.mock and board.bar(now) <= FIRST_SIGNAL:
+            if not self.mock and board.bar(now) < ZERODHA_FIRST:
                 why += " In tests on past days, buying before 9:30 am lost money."
         elif confidence is None:
             status, why = "WAIT", "Waiting for enough prices."

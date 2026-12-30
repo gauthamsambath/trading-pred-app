@@ -53,7 +53,7 @@ class DaySamples:
 
     @property
     def x_all(self) -> np.ndarray:
-        """Features from the first signal bar until 15:10."""
+        """Features from the first signal bar until everything is sold."""
         return np.concatenate([self.x, self.x_after], axis=1)
 
     @property
