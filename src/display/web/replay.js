@@ -29,13 +29,15 @@ const Replay = (() => {
   slider.onchange = () => act("speed", speedOf(slider.value));
   const own = make("form", { className: "own-speed" }, slider, make("label", {}, custom, " ×"), make("button", { textContent: "Set speed" }));
   own.onsubmit = (event) => { event.preventDefault(); act("speed", custom.valueAsNumber); };
+  const pauses = make("input", { type: "checkbox", onchange: () => act("pauses", pauses.checked) });
+  const pausesRow = make("label", {}, pauses, " Pause at each new signal");
   let shown = null;
   const next = make("button", { type: "button", className: "play", onclick: () => act("next") });
   const rounds = make("table");
   const money = (v) => `${Math.round(v) < 0 ? "−" : "+"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
-  const NAMES = { mixed: "Mixed", simple: "Simple trend", trained: "Trained models", rules: "trained buying and simple sell rules" };
+  const NAMES = { mixed: "Mixed", simple: "Simple trend", trained: "Trained models", strict: "Strict Mixed", rules: "trained buying and simple sell rules" };
   const title = make("b"), text = make("span");
-  box.append(form, random, play, speeds, own, again, next, make("p", {}, title, " ", text), rounds);
+  box.append(form, random, play, speeds, own, again, next, pausesRow, make("p", {}, title, " ", text), rounds);
 
   function drawRounds() {
     next.hidden = !state.next;
@@ -67,6 +69,7 @@ const Replay = (() => {
     put(play, state.playing ? "Pause" : "Play");
     play.disabled = state.loading || state.over;
     for (const node of [random, again, form.lastElementChild]) node.disabled = state.loading;
+    pauses.checked = state.pauses;
     put(title, state.title);
     put(text, state.text);
   }

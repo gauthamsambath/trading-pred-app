@@ -174,6 +174,7 @@ Two lists at the top of both windows choose who decides. They count for the BUY 
 | Steady, Midday, Midday trend rule | The [rules on trial](#rules-on-trial). Only their buying is used, with the stop of the screen, so results differ from their trial accounts |
 | model-recommend-a | The trained buy model. It buys about once a day |
 | Mixed: any one model | As soon as one of them says buy. If one wants the call and another the put, it waits |
+| Strict Mixed: two must agree | When two of them want the same side within 5 minutes and none wants the other. Not proven to beat one model alone |
 
 | Model that sells after a buy | When it sells |
 |---|---|
@@ -311,6 +312,8 @@ Double-click `scripts\replay-day.bat` to trade a past market day as if it were l
 **Watch the models trade.** Choose them in the two lists, turn **Auto mode** on, and press **Play**. Only the models you chose trade the account on screen. You can change them at any moment, pause, or press **Sell** yourself. `scripts\watch-models.bat` does the same with the trained models already chosen, auto mode on and 75× set.
 
 **Compare models on one day.** `replay --models mixed simple trained` starts with Mixed. When the day is over, a button plays it again with the next choice and a fresh account. The result of every round of that day stays in a table at the top.
+
+**Only signals, and you trade.** `replay --models strict --by-hand`, or `scripts\watch-signals.bat`, starts paused with auto mode off. The day pauses at each new BUY or SELL, and you place the orders in the paper window. Nothing sells by itself except just before the close.
 
 The line under the buttons says which prices are real:
 

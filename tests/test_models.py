@@ -10,7 +10,7 @@ from test_pair import line, pair
 from test_replay import DAY, run, shelf
 
 from collector.config import CollectorError
-from display.models import MIXED, TREND, Models
+from display.models import MIXED, STRICT, TREND, Models
 from display.server import PAPER, SIGNALS
 from engine.features import NAMES
 from engine.pair import PATH_NAMES
@@ -22,9 +22,9 @@ STAYS = line((*NAMES, *PATH_NAMES), shift=0.5)
 LEAVES = line((*NAMES, *PATH_NAMES), shift=-3.0)  # wants to sell once it may speak
 
 
-def replay(folder, buy=EAGER, leave=STAYS, models=()) -> Player:
+def replay(folder, buy=EAGER, leave=STAYS, models=(), **more) -> Player:
     pair(buy, leave).save(folder / "data" / "engine" / "NIFTY" / "pair.json")
-    made = Player(folder, folder / "trades", shelf(folder), models=models)
+    made = Player(folder, folder / "trades", shelf(folder), models=models, **more)
     made.start(made.shelf.load(DAY))
     return made
 
@@ -44,7 +44,7 @@ def test_both_lists_start_on_the_simple_trend_and_offer_the_trained_models(tmp_p
     made = replay(tmp_path)
     choices = made.desk.model_choices(made.now)
     assert [o["id"] for o in choices["buy"]["options"]] == [
-        TREND, "steady-1", "midday-1", "midday-trend-1", "buy-a", MIXED,
+        TREND, "steady-1", "midday-1", "midday-trend-1", "buy-a", MIXED, STRICT,
     ]  # fmt: skip
     assert [o["id"] for o in choices["sell"]["options"]] == [
         TREND, "sell-rules-1", "sell-a", MIXED,
@@ -272,3 +272,61 @@ def test_zerodha_keeps_the_simple_trend(tmp_path):
     m.act(type="follow", value="zerodha")
     m.walk(20, 0, SPOT)
     assert m.desk.snapshot(m.now)["sides"]["call"]["confidence"] is not None
+
+
+def strict(folder, monkeypatch, **more):
+    made = replay(folder, **more)
+    made.desk.choose_model("buy", STRICT)
+    ways = {"steady-1": 0, "midday-1": 0, "midday-trend-1": 0, "buy-a": 0}
+    for model in made.desk.models.active("buy", "NIFTY"):
+        monkeypatch.setattr(model, "way", lambda *_, name=model.id: ways[name])
+    monkeypatch.setattr("display.practice.chance", lambda trend, base=0: 0.1)
+    return made, ways, made.desk.live["NIFTY"]
+
+
+def test_strict_mixed_needs_two_models_within_five_minutes(tmp_path, monkeypatch):
+    made, ways, live = strict(tmp_path, monkeypatch)
+    ways["midday-1"] = -1
+    run(made, 20 * 60, 30)
+    assert not any(live.buy.values())
+    assert "Only Midday rule" in made.desk.snapshot(made.now)["sides"]["put"]["why"]
+    ways |= {"midday-1": 0, "steady-1": -1}
+    run(made, 21 * 60, 30)
+    assert live.buy == {"call": False, "put": True}
+    assert "Midday rule" in made.desk.snapshot(made.now)["sides"]["put"]["why"]
+    run(made, 25 * 60, 30)
+    assert live.buy["put"]  # the first of them spoke five minutes ago
+    run(made, 26 * 60, 30)
+    assert not live.buy["put"]
+    ways |= {"midday-1": -1, "buy-a": 1}
+    run(made, 27 * 60, 30)
+    assert not any(live.buy.values())  # a third wants the other side
+    ways["buy-a"] = 0
+    run(made, 28 * 60, 30)
+    assert live.buy["put"]
+
+
+def test_by_hand_only_shows_signals_and_pauses_at_a_new_one(tmp_path, monkeypatch):
+    made, ways, live = strict(tmp_path, monkeypatch, models=["strict"], by_hand=True)
+    assert not made.auto.on and made.speed == 10
+    assert made.desk.models.chosen == {"buy": STRICT, "sell": "sell-a"}
+    ways |= {"midday-1": 1, "steady-1": 1}
+    run(made, 12 * 60, 30)
+    made._told.clear()
+    made.act({"do": "play"})
+    made.move(30)
+    assert not made.playing and "BUY the call" in made.snapshot("NIFTY")["text"]
+    assert not made.window.account.orders
+    made.act({"do": "play"})
+    made.move(60)
+    assert made.playing  # the same signal does not pause it again
+    hand_buy(made)
+    held = made.desk.position
+    assert "You press sell" in made.desk.snapshot(made.now)["sides"]["call"]["why"]
+    assert "only says SELL" in made.desk.model_choices(made.now)["safety"]
+    held.entry += 500  # far below the stop
+    made.move(5)
+    assert not made.playing and "SELL the call" in made.snapshot("NIFTY")["text"]
+    made.act({"do": "play"})
+    made.move(20)
+    assert made.window.account.holding and len(made.window.account.orders) == 1

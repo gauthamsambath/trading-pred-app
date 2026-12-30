@@ -27,18 +27,25 @@ from .trial import LAST_BAR, RULES, Rule
 
 log = logging.getLogger("display")
 
-TREND, MIXED = "trend", "mixed"
+TREND, MIXED, STRICT = "trend", "mixed", "strict"
+AGREE_MINUTES = 5  # in strict Mixed, how far apart two models may say buy
 TREND_NAME = "Simple trend"
 BUY_TEXT = {
     TREND: "Buys when its confidence is at or above the line for two full minutes. Not proven.",
     MIXED: "Asks every buy model. One is enough to buy. If one wants the call and another the put, "
     "it waits.",
+    STRICT: f"Buys when two or more buy models want the same side within {AGREE_MINUTES} minutes "
+    "and none wants the other. In past tests this was not proven to beat one model alone.",
 }
 SELL_TEXT = {
     TREND: "Fixed rules: the target if there is one, and the after-buy guide when that is on.",
     MIXED: "Asks every after-buy model. One is enough to sell.",
 }
 SAFETY = "The safety stop, the 10% day loss and the sale before the close always work."
+BY_HAND = (
+    "You do the selling. At the safety stop and the 10% day loss the screen only says SELL. "
+    "Whatever you still hold is sold just before the close."
+)
 
 
 class RuleModel:
@@ -185,15 +192,17 @@ class Models:
         rows = [(TREND, TREND_NAME, texts[TREND])]
         rows += [(m.id, m.name, m.text) for m in self._all(kind)]
         rows += [(MIXED, "Mixed: any one model", texts[MIXED])]
+        if kind == "buy":
+            rows += [(STRICT, "Strict Mixed: two must agree", texts[STRICT])]
         return [{"id": i, "name": n, "text": t} for i, n, t in rows]
 
     def uses_trend(self, kind: str) -> bool:
-        return self.chosen[kind] in (TREND, MIXED)
+        return self.chosen[kind] in (TREND, MIXED, STRICT)
 
     def active(self, kind: str, index: str) -> list:
         """The chosen models besides the simple trend that know this index."""
         chosen = self.chosen[kind]
-        return [m for m in self._all(kind) if m.index == index and chosen in (m.id, MIXED)]
+        return [m for m in self._all(kind) if m.index == index and chosen in (m.id, MIXED, STRICT)]
 
     def names(self, ids: list[str]) -> str:
         known = {TREND: TREND_NAME} | {m.id: m.name for m in (*self._buyers, *self._sellers)}
@@ -203,6 +212,8 @@ class Models:
         """As it reads in the middle of a sentence."""
         if self.chosen[kind] == MIXED:
             return "any one model"
+        if self.chosen[kind] == STRICT:
+            return "two models together"
         return next(o["name"] for o in self.options(kind) if o["id"] == self.chosen[kind])
 
     def retry(self) -> None:

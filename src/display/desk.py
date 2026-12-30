@@ -32,7 +32,16 @@ from zerodha.reader import Reader
 from . import practice
 from .board import Board
 from .guide import AHEAD, STALLED, Choice, candle_signs, reach, trend_words, turned
-from .models import MIXED, SAFETY, TREND, TREND_NAME, Models
+from .models import (
+    AGREE_MINUTES,
+    BY_HAND,
+    MIXED,
+    SAFETY,
+    STRICT,
+    TREND,
+    TREND_NAME,
+    Models,
+)
 from .trial import SELL_BAR, SPARE
 
 SIDES = {"call": CALL, "put": PUT}
@@ -103,6 +112,8 @@ class Live:
     board: Board
     buy: dict[str, bool] = field(default_factory=lambda: dict.fromkeys(SIDES, False))
     said: dict[str, list[str]] = field(default_factory=lambda: {side: [] for side in SIDES})
+    # For strict Mixed: the last finished bar in which each model wanted this side.
+    votes: dict[str, dict[str, int]] = field(default_factory=lambda: {side: {} for side in SIDES})
     judged: int = -1  # last finished bar that was used for a signal
     readings: dict | None = None
     shown: dict[str, str] = field(default_factory=lambda: dict.fromkeys(SIDES, "OFF"))
@@ -168,6 +179,16 @@ class Desk:
             live.buy, live.said = dict.fromkeys(SIDES, False), {side: [] for side in SIDES}
 
     @property
+    def _strict(self) -> bool:
+        """Whether two models have to agree before a paper trade is bought."""
+        return self.following == PAPER and self.models.chosen["buy"] == STRICT
+
+    @property
+    def _by_hand(self) -> bool:
+        """Whether nothing but the close sells a paper trade by itself."""
+        return not (self.hands_free or (self.guide.on and self.guide.full))
+
+    @property
     def trades(self) -> list[dict]:
         return self._book.trades
 
@@ -202,6 +223,8 @@ class Desk:
         self.models.choose(kind, value)
         if kind == "buy":
             self._clear_signals()
+            for live in self.live.values():
+                live.votes = {side: {} for side in SIDES}
         elif (held := self.books[PAPER].position) and held.sell not in SAFETY_SALES:
             held.sell = held.bad_since_ms = None  # the earlier model's reason no longer counts
 
@@ -215,8 +238,10 @@ class Desk:
                 {"name": m.name, "text": m.says(board, live.readings, live.judged, risk)}
                 for m in self._buyers(live)
             ]
-            if self.models.chosen["buy"] == MIXED:
+            if self.models.chosen["buy"] in (MIXED, STRICT):
                 buying.insert(0, {"name": TREND_NAME, "text": self._trend_says(live, now)})
+            if self._strict:
+                buying.insert(0, {"name": "Agreement", "text": self._votes_say(live)})
         selling = []
         if held:
             finished = self.live[held.index].judged
@@ -224,7 +249,7 @@ class Desk:
                 {"name": m.name, "text": m.holding_says(held, finished)}
                 for m in self._sellers(PAPER, held)
             ]
-        result = {"safety": SAFETY}
+        result = {"safety": BY_HAND if self._by_hand else SAFETY}
         for kind, says in (("buy", buying), ("sell", selling)):
             if not (self.models.uses_trend(kind) or self.models.active(kind, board.index.id)):
                 only = "nothing is bought" if kind == "buy" else "only the safety rules sell"
@@ -233,6 +258,10 @@ class Desk:
             chosen, options = self.models.chosen[kind], self.models.options(kind)
             result[kind] = {"chosen": chosen, "options": options, "says": says}
         return result
+
+    def _votes_say(self, live: Live) -> str:
+        call, put = (self.models.names(self._recent(live, side)) or "nobody" for side in SIDES)
+        return f"In the last {AGREE_MINUTES} minutes, {call} for the call and {put} for the put."
 
     def _trend_says(self, live: Live, now: datetime) -> str:
         allowed, bar = self.permission(live), live.board.bar(now)
@@ -296,6 +325,8 @@ class Desk:
             return "No model has passed its tests yet, so there are no signals on real prices."
         if not (self._uses_trend("buy") or self._buyers(live)):
             return f"{self.models.name('buy')} does not know {self._name(board.index.id)}."
+        if self._strict and not self._buyers(live):
+            return f"Only one model knows {self._name(board.index.id)}, so two can never agree."
         first = FIRST_BAR if self.mock or self.following == PAPER else ZERODHA_FIRST
         if bar < first:
             left = first - bar
@@ -362,6 +393,9 @@ class Desk:
         live.readings = live.board.readings() if live.board.spot else None
         allowed, new = self.permission(live), bar - 1 > live.judged
         closed = {side: bool(self._closed(live, side, now)) for side in SIDES}
+        if self._strict:
+            self._judge_strict(live, bar, allowed, new, closed)
+            return new
         ways = self._ways(live, bar - 1) if new and not all(closed.values()) else {}
         for side in SIDES:
             if closed[side]:
@@ -378,6 +412,43 @@ class Desk:
         live.buy = {side: bool(said) and agreed for side, said in live.said.items()}
         live.judged = bar - 1
         return new
+
+    def _judge_strict(
+        self, live: Live, bar: int, allowed: Permission | None, new: bool, closed: dict[str, bool]
+    ) -> None:
+        """As in its test: decided when a minute ends, and it counts while an option is held too."""
+        if new:
+            now = self._vote(live, bar - 1, allowed) if allowed and live.readings else {}
+            wanted = [side for side in SIDES if now.get(side)]
+            live.said = {side: [] for side in SIDES}
+            if len(wanted) == 1 and len(names := self._recent(live, wanted[0], bar - 1)) >= 2:
+                live.said[wanted[0]] = names
+        for side in SIDES:
+            if closed[side]:
+                live.said[side] = []
+        live.buy = {side: bool(said) for side, said in live.said.items()}
+        live.judged = bar - 1
+
+    def _vote(self, live: Live, finished: int, allowed: Permission) -> dict[str, list[str]]:
+        """Who wants each side at the end of this minute. It is remembered in `votes`."""
+        ways, now = self._ways(live, finished), {}
+        for side, sign in (("call", 1), ("put", -1)):
+            now[side] = [name for name, way in ways.items() if way == sign]
+            before, last = (self._confidence(live, side, b) for b in (finished - 1, finished))
+            if before is not None and last is not None:
+                stays = live.votes[side].get(TREND) == finished - 1
+                if min(before, last) >= allowed.line or (
+                    stays and last >= allowed.line - CLEARS_BELOW
+                ):
+                    now[side].insert(0, TREND)
+            live.votes[side] |= dict.fromkeys(now[side], finished)
+        return now
+
+    @staticmethod
+    def _recent(live: Live, side: str, finished: int | None = None) -> list[str]:
+        """The models that wanted this side in the last few minutes."""
+        since = (live.judged if finished is None else finished) - AGREE_MINUTES
+        return [name for name, bar in live.votes[side].items() if bar >= since]
 
     def _trend_buys(self, live: Live, side: str, bar: int, allowed: Permission, new: bool) -> bool:
         chance = self._confidence(live, side, bar)
@@ -760,6 +831,16 @@ class Desk:
                 return self.index, side, strike, lots
         return None
 
+    @property
+    def signals(self) -> set[tuple[str, str]]:
+        """What the screen tells you to do with paper trades in the index on screen."""
+        held = self.books[PAPER].position
+        if self.following != PAPER:
+            return set()
+        if held:
+            return {("sell", held.side)} if self._why_sell(PAPER, held) else set()
+        return {("buy", side) for side, on in self.live[self.index].buy.items() if on}
+
     def paper_outlook(self, now: datetime) -> tuple[str, str]:
         """The index on screen, and why neither side can be bought, if so."""
         live = self.live[self.index]
@@ -1062,6 +1143,13 @@ class Desk:
             status, why = "BUY", f"{confidence * 100:.0f}% confidence, and it has held steady."
             if not self.mock and board.bar(now) < ZERODHA_FIRST:
                 why += " In tests on past days, buying before 9:30 am lost money."
+        elif self._strict:
+            recent = self._recent(live, side)
+            status, why = "WAIT", f"Fewer than two models want this {side}."
+            if len(recent) > 1:
+                why = "Two models wanted it lately, but not now, or another wants the other side."
+            elif recent:
+                why = f"Only {self.models.names(recent)} wants this {side}. It takes two."
         elif not self._uses_trend("buy"):
             status, why = "WAIT", f"{self.models.name('buy')} does not say buy now."
         elif self._buyers(live):
@@ -1090,6 +1178,8 @@ class Desk:
     def _hold_text(self, held: Position, now: datetime) -> str:
         if not self._uses_trend("sell"):
             name = self.models.name("sell")
+            if self._by_hand:
+                return f"SELL shows when {name} or the safety stop says so. You press sell."
             return f"{name} decides when to sell. The safety stop and the close also sell."
         if self._rides(self.following):
             end = self._time_up(self.following, self.live[held.index].board)
