@@ -43,8 +43,10 @@ def set_up_logging(home: Path) -> None:
 
 
 def refresh_index(config: Config) -> None:
-    today = market.now().date()
-    print(upstox_index.download(config.upstox_token, config.history_dir, today))
+    now = market.now()
+    print(upstox_index.download(config.upstox_token, config.history_dir, now.date()))
+    if now.weekday() < 5 and now >= market.session_for(now.date()).end:
+        upstox_index.add_today(config.upstox_token, config.history_dir, now.date())
 
 
 def choose_source(wanted: str, data: Path, index: Index):

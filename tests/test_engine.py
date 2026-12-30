@@ -511,6 +511,32 @@ def test_index_download_resumes_and_never_repeats_a_month(tmp_path):
     assert bars.days("NIFTY")[date(2026, 2, 1)][:2, 3].tolist() == [1.5, 1.5]
 
 
+def test_today_is_added_after_the_close_and_replaced_the_next_day(tmp_path):
+    today, asked = date(2026, 3, 10), []
+
+    def handle(method, path, headers, body):
+        asked.append(path)
+        live = "/intraday/" in path
+        day = today if live else date.fromisoformat(path.split("/")[-1])
+        price = 7 if live else 1.5
+        rows = [[f"{day}T09:{15 + n}:00+05:30", 1, 9, 0.5, price, 0, 0] for n in (1, 0)]
+        return 200, {"data": {"candles": rows}}
+
+    def closes():
+        bars = EstimatedSource(tmp_path.parent / "none", NIFTY)._bars
+        bars._folders = [tmp_path / "upstox_index"]
+        return {day: values[:2, 3].tolist() for day, values in bars.days("NIFTY").items()}
+
+    with http_server(handle) as url:
+        upstox_index.download("", tmp_path, today, url, first=date(2026, 3, 1))
+        for _ in range(2):  # training twice in one evening changes nothing
+            upstox_index.add_today("", tmp_path, today, url)
+            assert closes() == {date(2026, 3, 1): [1.5, 1.5], today: [7, 7]}
+        asked.clear()
+        upstox_index.download("", tmp_path, date(2026, 3, 11), url, first=date(2026, 3, 1))
+    assert len(asked) == 3 and today not in closes()  # the whole month was fetched again
+
+
 def test_index_download_works_without_a_token(tmp_path):
     seen = []
 

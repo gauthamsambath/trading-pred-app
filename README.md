@@ -98,6 +98,8 @@ Dhan does not send expiry dates. They are worked out from NSE's expiry-day rules
 
 Double-click `scripts\train-now.bat`. It fetches index prices, trains, tests and opens a one-page report. The first run trains on every past month and takes a while. Later runs only work on what is new. Nifty 50 and Bank Nifty are trained one after the other, each on its own prices, with its own report. To train only one, run `uv run --extra engine engine train --index NIFTY`.
 
+After the close it also fetches the same day's index prices, so an evening's training includes that day.
+
 To run it by itself at 4:15 pm each day, right-click `scripts\train-every-evening.ps1` and choose **Run with PowerShell**.
 
 The engine picks the best data it has:
