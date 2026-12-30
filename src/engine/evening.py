@@ -13,6 +13,7 @@ from collector.config import CollectorError
 from collector.files import write_text
 
 from . import gate
+from .account import Year, carry, growth
 from .features import NAMES
 from .holding import HoldModel, HoldProof, Lessons, cached_hold, prove, train_hold
 from .journal import Lived, OwnTrade
@@ -39,6 +40,7 @@ class RecipeResult:
     checks: list[gate.Check] = field(default_factory=list)
     peak: float = 0.0  # highest confidence seen on unseen days
     ranking: list[tuple[float, float, int]] = field(default_factory=list)
+    years: list[Year] = field(default_factory=list)  # one account carried from day to day
 
     @property
     def passed(self) -> bool:
@@ -60,11 +62,16 @@ class Evening:
     trial: dict | None
     early_sell: HoldProof
     own: list[OwnTrade] = field(default_factory=list)  # trades you made yourself
+    simple_years: dict[str, list[Year]] = field(default_factory=dict)
 
     @property
     def best(self) -> RecipeResult:
+        """The one that passed and grows a carried account most. Steadiness settles a tie."""
         dates = [d.date for d in self.tested]
-        return max(self.results, key=lambda r: (r.passed, sharpe(daily_rupees(r.trades, dates))))
+        return max(
+            self.results,
+            key=lambda r: (r.passed, growth(r.years), sharpe(daily_rupees(r.trades, dates))),
+        )
 
 
 class Registry:
@@ -145,6 +152,12 @@ class Engine:
             ],
             "random trades": [t for d in tested for t in random_trades(d, self.settings)],
         }
+        simple_years = {
+            "the opening-range rule": carry(
+                tested, self.settings, lambda d, s: opening_range_trades(d, s, range_column)
+            ),
+            "random trades": carry(tested, self.settings, random_trades),
+        }
         rivals = {name: sum(t.rupees for t in trades) for name, trades in simple.items()}
         tried = [entry["sharpe"] for entry in self.registry.tried.values()]
         for result in results:
@@ -155,10 +168,11 @@ class Engine:
                 if rival:
                     against["the live model's method"] = sum(t.rupees for t in rival.trades)
             result.checks = gate.backtest_checks(result.trades, tested, tried, against)
+            result.checks += gate.account_checks(result.years)
 
         evening = Evening(
             self.source.name, self.source.can_go_live, self.settings, samples, tested, results,
-            simple, {}, [], None, None, proof, self.own,
+            simple, {}, [], None, None, proof, self.own, simple_years,
         )  # fmt: skip
         recent = samples[-MAX_TRAIN_DAYS:]
         newest = train(evening.best.recipe, recent, self.settings.trade_key, self._lived)
@@ -193,6 +207,7 @@ class Engine:
         trades: list[Trade] = []
         said, did = [], []
         used = set()
+        opinions = {}
         for number, ((past, future), hold) in enumerate(zip(plan, holds, strict=True), 1):
             # A finished block never needs training again, so only new blocks take time.
             mine = self._lived.mark(samples[past])
@@ -208,6 +223,7 @@ class Engine:
             log.info("%s: tested block %s of %s", recipe.name, number, len(plan))
             for day, reading in zip(samples[future], confidence, strict=True):
                 trades += replay_day(day, reading, model.break_even, self.settings, hold)
+                opinions[day.date] = reading, model.break_even, hold
                 usable = day.usable & np.isfinite(reading)
                 said.append(reading[usable])
                 did.append(day.won[usable])
@@ -216,6 +232,12 @@ class Engine:
                 old.unlink()
         said, did = np.concatenate(said), np.concatenate(did)
         result = RecipeResult(recipe, trades, peak=float(said.max()))
+
+        def play(day, settings):
+            reading, break_even, hold = opinions[day.date]
+            return replay_day(day, reading, break_even, settings, hold)
+
+        result.years = carry(samples[plan[0][1].start :], self.settings, play)
         order = np.argsort(said, kind="stable")
         for part in np.array_split(order, 10):
             result.ranking.append((float(said[part].mean()), float(did[part].mean()), len(part)))

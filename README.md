@@ -85,6 +85,7 @@ Everything is in the `data` folder, as Parquet files that DuckDB and pandas can 
 | `data\live\signals` | Every minute, signal and trade from the signal screen |
 | `data\live\zerodha` | Your Zerodha option trades, one file per day |
 | `data\live\paper` | The paper trading account, one file per day |
+| `data\live\trials` | The accounts of the rules on trial, with a folder for each rule |
 | `data\mock\live` | Practice recordings with invented prices, in the same layout |
 | `data\replay` | Days opened in the replay, and the pretend trades made there. The training engine never reads this |
 | `data\history\options` | Dhan's data as downloaded, by distance from the money, with a folder for each index |
@@ -117,8 +118,9 @@ The engine picks the best data it has:
 2. It trains three methods on past days only, then tests each on the next month, and repeats this through the whole history.
 3. It replays those unseen days with the daily loss rules: 55% confidence to trade, more after losses, half size at 5% down, and a stop at 10%.
 4. It learns when holding is no longer worth its risk, and would show SELL before the stop or target. This is switched on only if it clearly improves trades on unseen days. The report says whether it did.
-5. A method must pass every check in the report: profit after costs, profit with slippage doubled, better than simple rules, at least 200 trades, several market conditions, a 95% chance that it is skill and not luck, and honest confidence.
-6. A model that passes is frozen and judged on at least 20 new trading days. Only then is it marked live. A live model that loses money over 40 signals is switched off.
+5. A method must pass every check in the report: profit after costs, profit with slippage doubled, better than simple rules, growth of an account that carries each day's gain or loss into the next without ever halving, at least 200 trades, several market conditions, a 95% chance that it is skill and not luck, and honest confidence.
+6. It chooses between the methods by that carried account. Each year starts with your capital, one more lot is bought each time the account grows by that much, and larger orders pay more slippage. The report shows what every year ended with.
+7. A model that passes is frozen and judged on at least 20 new trading days. Only then is it marked live. A live model that loses money over 40 signals is switched off.
 
 If nothing passes, the meters should stay neutral.
 
@@ -219,6 +221,20 @@ Turn on **Auto mode** at the top of the signal screen or the paper trading windo
 - **The app has to be open** with the laptop awake. Auto mode does not start the app. The switch stays as you left it when you close the app. If you turn it off while holding, selling is up to you again.
 - **Its signals are untested,** like all signals on live prices today. Orders it placed say so in the list of orders.
 - **In a replay** it works too, so you can watch it trade a past day in a few minutes. That switch is separate from the live one and starts switched off.
+
+### Rules on trial
+
+At the bottom of the paper trading window, two fixed rules trade Nifty 50 by themselves, each in a paper account of its own. They run whenever the app is open on live prices, whether auto mode is on or off, and never touch your paper account. Set `trial_rules_in_paper = false` in `config.toml` to stop them.
+
+| Rule | Buys | Sells |
+|---|---|---|
+| Steady rule | When Nifty has run straight for 30 minutes, in the direction of a strong 15-minute move. Otherwise, on a small dip within an hour-long move | At a 20-point stop. A dip trade is also sold when the rule points the other way |
+| Midday rule | Between 11:30 am and 2:00 pm, in the direction of a very strong 15-minute move | At a 12-point stop |
+
+- **Every day starts with the money in `config.toml`,** one lot at a time, with no target and no daily loss limit. Whatever is left is sold at 3:29 pm.
+- **They are not proven.** They were the best of about 134,000 variants on days up to 30 December 2026, so good results before then say little. Only new days count, and only while their numbers stay the same. To try other numbers, add a new rule in `src/display/trial.py`.
+- **In a replay** they trade the replayed day too, so you can see what they would have done.
+- The training engine does not read these trades.
 
 ### What is saved for training
 

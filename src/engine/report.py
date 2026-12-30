@@ -5,6 +5,7 @@ from html import escape
 
 import numpy as np
 
+from .account import MAX_LOTS
 from .day import EXIT_BAR, FIRST_SIGNAL, PARTS, clock
 from .evening import Evening, RecipeResult
 from .gate import conditions, money
@@ -148,6 +149,38 @@ def _early_sell(evening: Evening) -> str:
     )
 
 
+def _years(evening: Evening) -> str:
+    """What one account would have become each year, with every gain and loss kept in it."""
+    best = evening.best
+    rows = []
+    named = [(best.recipe.name, best.years)] + [
+        (name[0].upper() + name[1:], years) for name, years in evening.simple_years.items()
+    ]
+    for name, years in named:
+        for year in years:
+            rows.append(
+                [
+                    name,
+                    f"{year.first:%d %b} to {year.last:%d %b %Y}",
+                    money(year.end),
+                    money(year.lowest),
+                    f"{year.fall:.0%}",
+                    year.trades,
+                    year.most_lots,
+                    year.too_poor,
+                ]
+            )
+    heads = ["Method", "Days", "Ended with", "Lowest", "Deepest fall", "Trades", "Most lots",
+             "Days too poor to buy"]  # fmt: skip
+    return (
+        "<h2>If each day's money was carried into the next</h2>"
+        f"<p>Each year starts with {money(evening.settings.capital)}. One more lot is bought for "
+        "every time the account grows by that much, up to "
+        f"{MAX_LOTS} lots, and larger orders pay more slippage. The other tables start every day "
+        "with fresh money.</p>" + _table(heads, rows, set(range(2, 8)))
+    )
+
+
 def _parts(evening: Evening) -> str:
     """The opening, the middle and the end of the day, scored apart."""
     best, rows, start = evening.best, [], FIRST_SIGNAL
@@ -245,6 +278,7 @@ def render(evening: Evening) -> str:
             "and a trade needs at least 55%.</p>"
         )
 
+    parts.append(_years(evening))
     parts.append(_parts(evening))
     parts.append(_early_sell(evening))
     parts.append("<h2>Can its confidence be trusted?</h2>")

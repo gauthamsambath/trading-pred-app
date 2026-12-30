@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .account import Year, growth
 from .replay import Trade, daily_rupees
 from .samples import DaySamples
 from .stats import deflated_sharpe
@@ -11,6 +12,9 @@ from .stats import deflated_sharpe
 MIN_TRADES = 200
 MIN_SKILL = 0.95
 MIN_IN_CONDITION, MIN_CONDITIONS = 20, 3
+# An assumption, not confirmed by Gautham. A day may lose 10%, so a good method can fall 40% in a
+# bad stretch, but one that halves the account is too rough to follow.
+DEEPEST_FALL = 0.50
 
 
 @dataclass(frozen=True)
@@ -93,3 +97,21 @@ def backtest_checks(
     else:
         checks.append(Check("Honest confidence", False, "no trades to judge"))
     return checks
+
+
+def account_checks(years: list[Year]) -> list[Check]:
+    """An account that keeps its gains and losses must grow, without a fall nobody would sit out."""
+    average, start = growth(years), years[0].start
+    fall = max(year.fall for year in years)
+    return [
+        Check(
+            "Grows an account carried from day to day",
+            average > 0,
+            f"{money(start)} became {money(start * np.exp(average))} in a typical year",
+        ),
+        Check(
+            f"That account never falls more than {DEEPEST_FALL:.0%}",
+            fall <= DEEPEST_FALL,
+            f"deepest fall {fall:.0%}",
+        ),
+    ]

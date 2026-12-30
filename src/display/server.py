@@ -23,6 +23,7 @@ from zerodha.reader import Reader
 from .auto import Auto
 from .chart import Chart
 from .desk import Desk
+from .trial import Trials
 
 log = logging.getLogger("display")
 
@@ -85,8 +86,9 @@ class Screen:
         clock: Callable[[], datetime] = market.now,
         chart: Chart | None = None,
         auto: Auto | None = None,
+        trials: Trials | None = None,
     ):
-        self._chart, self._own_auto = chart, auto
+        self._chart, self._own_auto, self._own_trials = chart, auto, trials
         self._zerodha, self._clock = zerodha, clock
         self._parts = {SIGNALS: desk} | ({PAPER: paper} if paper else {})
         self._port = port
@@ -124,6 +126,10 @@ class Screen:
     def _auto(self) -> Auto | None:
         return self._own_auto
 
+    @property
+    def _trials(self) -> Trials | None:
+        return self._own_trials
+
     def _state(self, path: str) -> str:
         now, parts = self._clock(), urlsplit(path)
         if parts.path == CHART:
@@ -134,6 +140,8 @@ class Screen:
                 state["selling"] = self._parts[PAPER].selling
             if self._auto:
                 state["auto"] = self._auto.snapshot(now)
+            if self._trials and path == PAPER:
+                state["trials"] = self._trials.snapshot(now)
         return json.dumps(state, allow_nan=False)
 
     def _act(self, path: str, action: dict) -> None:
@@ -181,6 +189,8 @@ class Screen:
                 self._parts[path].update(self._clock())
         if self._auto:
             self._auto.update(self._clock())
+        if self._trials:
+            self._trials.update(self._clock())
 
     async def run(self, ready=lambda url: None) -> None:
         # Only this app's own page may connect, not a website open in another tab.
