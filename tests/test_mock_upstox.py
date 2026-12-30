@@ -155,7 +155,7 @@ def test_new_day_keeps_yesterdays_close_and_replaces_expired_contracts():
     assert old_expiry == date(2026, 12, 29)
     assert simulator.quotes[BANK_NIFTY].previous_close == close
     assert simulator.quotes[BANK_NIFTY].bars() == []
-    assert simulator.in_the_money(BANKNIFTY, "CE").contract.expiry == date(2027, 1, 26)
+    assert simulator.in_the_money(BANKNIFTY, "CE").contract.expiry == date(2027, 1, 25)
 
 
 # Contract file and hours
@@ -168,7 +168,7 @@ def test_recorder_understands_the_contract_file():
     nifty, universe = (Universe(rows, day, RecorderConfig(), i) for i in INDEXES.values())
     assert universe.missing_stocks == nifty.missing_stocks == []
     assert nifty.lot_size == 65
-    weeks = ["2026-12-22", "2026-12-29", "2027-01-05", "2027-01-12", "2027-01-26"]
+    weeks = ["2026-12-22", "2026-12-29", "2027-01-05", "2027-01-12", "2027-01-25"]
     assert [str(e) for e in nifty.expiries] == weeks
     assert nifty.trading_expiry == date(2026, 12, 22)
     assert nifty.future.expiry == date(2026, 12, 29)
@@ -177,7 +177,7 @@ def test_recorder_understands_the_contract_file():
     assert expiry_day.trading_expiry == date(2026, 12, 29)
     assert len(expiry_day.options_around(START_PRICES["NIFTY"])) == (41 + 41) * 2
     assert universe.lot_size == 30
-    assert [str(e) for e in universe.expiries] == ["2026-12-29", "2027-01-26", "2027-02-23"]
+    assert [str(e) for e in universe.expiries] == ["2026-12-29", "2027-01-25", "2027-02-23"]
     assert len(universe.options_around(START_PRICE)) == (41 + 11) * 2
 
 

@@ -26,6 +26,14 @@ TUESDAY_EXPIRY_FROM = date(2025, 9, 1)
 # Holidays with only an hour of Diwali trading, on what would be an expiry day. Nothing expires
 # on them. Checked against prices: options ended at 5 paise on 20 October 2025.
 NO_EXPIRY = {date(2025, 10, 21)}
+# Month and day of the holidays that always close the exchange, for expiries still to come.
+FIXED_HOLIDAYS = {(1, 26), (5, 1), (8, 15), (10, 2), (12, 25)}
+# Dhan's monthly Bank Nifty prices follow the last expiry in a calendar month. In these months
+# that was a weekly contract. Checked against prices: the usual day had time value left.
+LAST_EXPIRY_OF_MONTH = {
+    date(2024, 1, 25): date(2024, 1, 31),
+    date(2024, 4, 24): date(2024, 4, 30),
+}
 
 
 @dataclass(frozen=True)
@@ -90,7 +98,11 @@ def expiry_weekday(year: int, month: int) -> int:
 
 def _last_open(days: list[date], day: date) -> date:
     """`day` itself, or else the last day before it on which options could expire."""
-    while day in NO_EXPIRY or (days[0] <= day <= days[-1] and day not in days):
+    while (
+        day in NO_EXPIRY
+        or (day.month, day.day) in FIXED_HOLIDAYS
+        or (days[0] <= day <= days[-1] and day not in days)
+    ):
         day -= timedelta(days=1)
     return day
 
@@ -110,7 +122,7 @@ def monthly_expiries(trading_days: Iterable[date]) -> list[date]:
         day = date(year, month, calendar.monthrange(year, month)[1])
         while day.weekday() != expiry_weekday(year, month):
             day -= timedelta(days=1)
-        day = _last_open(days, day)
+        day = _last_open(days, LAST_EXPIRY_OF_MONTH.get(day, day))
         expiries.append(day)
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     return expiries

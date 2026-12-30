@@ -17,6 +17,9 @@ from collector.storage import SingleInstance
         ((2025, 1), date(2025, 1, 30)),  # last Thursday
         ((2025, 9), date(2025, 9, 30)),  # last Tuesday
         ((2026, 12), date(2026, 12, 29)),
+        ((2024, 1), date(2024, 1, 31)),  # Dhan's series follows the weekly contract here
+        ((2024, 4), date(2024, 4, 30)),
+        ((2027, 1), date(2027, 1, 25)),  # the 26th is Republic Day
     ],
 )
 def test_expiry_rules(month, expected):
