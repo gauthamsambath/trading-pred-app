@@ -11,8 +11,8 @@ const Models = (() => {
     return { kind, list, text, says, node: make("div", {}, make("label", {}, make("b", { textContent: title }), list), text, says) };
   };
   const parts = [part("buy", "Model that buys"), part("sell", "Model that sells after a buy")];
-  const safety = make("p");
-  box.append(...parts.map((p) => p.node), safety);
+  const safety = make("p"), own = make("p", {}, make("a", { href: "/rules", target: "_blank", textContent: "Make and test your own rule" }));
+  box.append(...parts.map((p) => p.node), safety, own);
 
   function draw(next, sender) {
     box.hidden = !next;

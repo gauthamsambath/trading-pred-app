@@ -104,7 +104,7 @@ async def show(config: Config, window: bool) -> str | None:
         Recorder(config.live_dir / "signals" / f"{today}.jsonl"),
         zerodha,
         ride=let_winners_run(config.home),
-        models=Models(brains, folder / "models.json", boards),
+        models=Models(brains, folder / "models.json", boards, config.home),
     )
     chart = Chart(desk, "Simulated prices" if config.mock else "Live Upstox prices", api)
     auto = Auto(desk, paper, folder / "auto.json")
@@ -114,7 +114,14 @@ async def show(config: Config, window: bool) -> str | None:
         folder, more = config.live_dir / "trials", pair_trials(config.home)
         trials = Trials(boards, folder, lambda c: depth_on(boards, c), config.mock, more)
     screen = Screen(
-        desk, paper, zerodha=zerodha, chart=chart, auto=auto, guide=guide, trials=trials
+        desk,
+        paper,
+        zerodha=zerodha,
+        chart=chart,
+        auto=auto,
+        guide=guide,
+        trials=trials,
+        home=config.home,
     )
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universes, boards).run())

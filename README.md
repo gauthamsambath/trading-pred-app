@@ -173,20 +173,40 @@ Two lists at the top of both windows choose who decides. They count for the BUY 
 | Simple trend | Its confidence is at or above the line for two minutes. This is how the app starts |
 | Steady, Midday, Midday trend rule | The [rules on trial](#rules-on-trial). Only their buying is used, with the stop of the screen, so results differ from their trial accounts |
 | model-recommend-a | The trained buy model. It buys about once a day |
-| Mixed: any one model | As soon as one of them says buy. If one wants the call and another the put, it waits |
+| [Your own rules](#make-your-own-rules) | When all their conditions are true |
+| Mixed: any one model | As soon as one of them says buy. Your own rules are not asked. If one wants the call and another the put, it waits |
 
 | Model that sells after a buy | When it sells |
 |---|---|
 | Simple trend | The target if there is one, and what the after-buy guide says when that is on |
 | Simple sell rules | Once a trade has been 20 points up, when a third of its best gain is lost. Otherwise it holds to the stop or 3:29 pm. This limits what a winner gives back. In past tests it was about 0.4 points a trade behind holding on, too close to call |
 | model-after-buy-a | When the trained sell model finds holding on worse than selling. **That is rare.** In past tests it sold early in 2 of 365 trades, and the rest ran to the stop or to 3:29 pm. It is not made to take profits |
-| Mixed: any one model | As soon as one of them says sell |
+| [Your own rules](#make-your-own-rules) | By their own stop, target and other exits, which replace the stop of the screen |
+| Mixed: any one model | As soon as one of them says sell. Your own rules are not asked |
 
 - **Always on, whatever you choose:** the stop, the 10% day loss, and the sale before the close.
 - **What each model says now** is under the lists, and the trades and orders say who bought and who sold.
 - **Only Nifty 50.** For Bank Nifty there is only the simple trend.
 - **More models:** save another trained pair as `pair-b.json` beside `pair.json` in `data\engine\NIFTY`, and `model-recommend-b` and `model-after-buy-b` join the lists. Another kind of model is added in `src\display\models.py`.
 - **None of them is proven** to make money.
+
+### Make your own rules
+
+Double-click `scripts\my-rules.bat`, at any hour, or press **Make and test your own rule** under the two model lists of the app or the replay. No code is needed.
+
+1. Pick one of the examples and press **Test on past years**. It uses the real Nifty 50 option prices on your computer, so download the Dhan history first. The first test gets the days ready, which takes a few minutes. After that a test takes about a second.
+2. Change one thing and test again: the conditions, the time of day, or when to sell. The box above the button says the whole rule in words.
+3. When a rule passes, check it on 2026. Those days are kept apart from the first test.
+4. Give it a name and save it. It joins both model lists, in the live app within a few seconds. Choose it in both to trade it as it was tested. It trades on paper only, by itself when auto mode is on.
+
+- **Call or put:** write the conditions for the call. The put is bought when each one that points up or down is the other way round. Or make a rule for only one side.
+- **Your money rules are in the test:** ₹20,000 at the start of each year (`capital` in `config.toml`), as many lots as the money buys, everything sold at a 10% day loss, and no limit on profit. Charges and 0.25 points a side for the spread are taken off.
+- **One lot of every trade** is shown too, because with all the money in each trade one lucky or unlucky day changes a whole year.
+- **It counts how many rules you test.** With enough tries a useless rule looks good by luck, so each new try asks for a steadier gain. Examples that came out of a big search on these days are held to the size of that search.
+- **A saved rule never changes.** Save a change under a new name. Rules are small files in `data\engine\NIFTY\own-rules`, and removed ones go to its folder `removed`.
+- **Candles start new each morning,** in the test and on the screen, so a slow average needs some time after 9:15.
+- **The replay is close to the test, not equal.** It fills in the path inside each minute, its prices come from Upstox instead of Dhan, and its account stops at the 10% day loss.
+- **No result here proves a rule.** Only days that are still to come can.
 
 ### The after-buy guide
 

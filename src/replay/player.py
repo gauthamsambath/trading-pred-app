@@ -111,13 +111,17 @@ class Player:
         """The models chosen on screen stay chosen when another day is opened."""
         if {"trained", "rules"} & {*self._models} and not brains:
             raise CollectorError("The trained models (pair.json) are not on this computer.")
-        models = Models(brains, boards=boards)
+        models = Models(brains, boards=boards, home=self._home)
         before = self.desk.models.chosen if self.desk else {}
         if not before and self._models:
             before = CHOICES[self._models[0]]
         for kind, value in before.items():
             models.choose(kind, value)
         return models
+
+    @property
+    def home(self) -> Path:
+        return self._home
 
     @property
     def now(self) -> datetime:
@@ -309,7 +313,7 @@ class _Chart:
 class ReplayScreen(Screen):
     def __init__(self, player: Player, port: int = PORT):
         super().__init__(_Part(player, "desk"), _Part(player, "window"), port, None,
-                         lambda: player.now, _Chart(player))  # fmt: skip
+                         lambda: player.now, _Chart(player), home=player.home)  # fmt: skip
         self._player, self._last = player, time.monotonic()
 
     @property
