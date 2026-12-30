@@ -170,6 +170,10 @@ class Board:
     def _recent(seen: datetime | None, now: datetime) -> bool:
         return seen is not None and (now - seen).total_seconds() <= STALE_SECONDS
 
+    def minutes(self, before: int) -> np.ndarray:
+        """The index's finished minutes, as rows of open, high, low and close."""
+        return self._spot[: max(before, 0)]
+
     @property
     def closes(self) -> np.ndarray:
         """The index at the end of every minute."""

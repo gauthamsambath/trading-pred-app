@@ -30,7 +30,7 @@ class Fill:
     charges: float
     asked_ms: int | None = None  # when the button was pressed
     best: float | None = None  # best price on offer when it filled
-    auto: bool = False  # placed by auto mode
+    auto: bool = False  # placed by auto mode or the after-buy guide
 
 
 class TradeSource(Protocol):

@@ -169,6 +169,7 @@ ol.next { padding-left: 1.3em; max-width: 72ch; } .next li { margin-bottom: 12px
       <tr><td>Price chart</td><td class="warn">Working on practice and replayed prices</td><td>Candles, lines and indicators for the indexes and options, in the signal screen or its own tab. Not yet used through a live market day.</td></tr>
       <tr><td>Paper trading</td><td class="warn">Working on practice prices</td><td>Same as the signal screen.</td></tr>
       <tr><td>Auto mode</td><td class="warn">Working on replayed days</td><td>Buys and sells in the paper account when the screen says so. Not yet used on a live market day. It cannot reach Zerodha.</td></tr>
+      <tr><td>After-buy guide</td><td class="warn">Working on replayed days</td><td>Follows the paper option you hold, moves the stop up to what you paid after a good gain, and says when to sell or sells by itself. Not proven to make money.</td></tr>
       <tr><td>Recorder</td><td class="warn">Ready for its first live day</td><td>Your Upstox token, the contract list and the live feed passed a test after market hours. No real day is stored yet.</td></tr>
       <tr><td>Zerodha trades</td><td class="warn">Built, not tried with your account</td><td>Tested only against a stand-in for Zerodha.</td></tr>
       <tr><td>Index price history</td><td class="good">Working</td><td>One-minute Nifty 50, Bank Nifty and India VIX prices from Upstox, from January 2022.</td></tr>
@@ -242,7 +243,7 @@ ol.next { padding-left: 1.3em; max-width: 72ch; } .next li { margin-bottom: 12px
   </div>
 
   <h3>How your trades reach the screen</h3>
-  <p>You never trade on the signal screen itself, except that its auto mode switch lets <code>display\auto.py</code> place paper orders for you. The paper account and the Zerodha reader both report trades in one shared format, defined in <code>paper\fills.py</code>. The Paper / Zerodha switch picks which list the screen follows. Each has its own capital and daily limits.</p>
+  <p>You never trade on the signal screen itself, except that auto mode (<code>display\auto.py</code>) and the after-buy guide (<code>display\guide.py</code>) can place paper orders for you. The paper account and the Zerodha reader both report trades in one shared format, defined in <code>paper\fills.py</code>. The Paper / Zerodha switch picks which list the screen follows. Each has its own capital and daily limits.</p>
 </section>
 
 <section id="training">

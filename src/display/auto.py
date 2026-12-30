@@ -1,7 +1,8 @@
 """Auto mode: buys and sells in the paper account by itself, following the signal screen.
 
-It adds no rules of its own. It buys when the screen says BUY on the index on screen, and sells
-when the screen says SELL, so every loss limit on the screen holds here too. It is only ever given
+It adds no rules of its own. It buys when the screen says BUY on the index on screen, and sells at
+the screen's stop, target or closing time, so every loss limit on the screen holds here too. The
+after-buy guide decides for itself whether it sells or only suggests. Auto mode is only ever given
 the paper trading window, so it cannot reach a real account.
 """
 
@@ -87,7 +88,13 @@ class Auto:
         if account.waiting:
             return "On. An order is on its way."
         if account.holding:
-            return "On. Holding, and it sells by itself when the screen says SELL."
+            text = "On. Holding, and it sells by itself at its stop, target or closing time"
+            guide = self._desk.guide
+            if guide.on and guide.full:
+                return f"{text}, or when the after-buy guide says so."
+            if guide.on:
+                return f"{text}. The after-buy guide only suggests, so its sales are up to you."
+            return f"{text}."
         if self._desk.following != PAPER:
             return "On, but not buying while the screen follows Zerodha. Switch to Paper."
         name, blocked = self._desk.paper_outlook(now)
