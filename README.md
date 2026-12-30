@@ -231,7 +231,9 @@ At the bottom of the paper trading window, two fixed rules trade Nifty 50 by the
 | Steady rule | When Nifty has run straight for 30 minutes, in the direction of a strong 15-minute move. Otherwise, on a small dip within an hour-long move | At a 20-point stop. A dip trade is also sold when the rule points the other way |
 | Midday rule | Between 11:30 am and 2:00 pm, in the direction of a very strong 15-minute move | At a 12-point stop |
 
-- **Every day starts with the money in `config.toml`,** one lot at a time, with no target and no daily loss limit. Whatever is left is sold at 3:29 pm.
+- **The money is carried from day to day.** Each account starts with the money in `config.toml` and buys as many lots as it can pay for, keeping 2% back because the price can rise before the order fills.
+- **A day ends at a 10% loss,** measured on the money that day opened with. What is held is sold at once and nothing more is bought until the next day. The sale takes two seconds, so the loss can end a little above 10%.
+- **Profit has no cap.** Whatever is still held is sold at 3:29 pm.
 - **They are not proven.** They were the best of about 134,000 variants on days up to 30 December 2026, so good results before then say little. Only new days count, and only while their numbers stay the same. To try other numbers, add a new rule in `src/display/trial.py`.
 - **In a replay** they trade the replayed day too, so you can see what they would have done.
 - The training engine does not read these trades.
