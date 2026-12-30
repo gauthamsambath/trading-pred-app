@@ -408,6 +408,10 @@ class History:
                     written += count
                 else:
                     temporary.unlink()
+        # The files of an expiry date that has been corrected since would count days twice.
+        for file in out.glob("*.parquet"):
+            if file.stem not in {f"{row['expiry']}" for row in calendar_rows}:
+                file.unlink()
         return (
             f"{self._index.name}: built {written:,} one-minute prices into fixed contracts.\n"
             f"{self.check()}"
