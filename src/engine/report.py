@@ -5,7 +5,7 @@ from html import escape
 
 import numpy as np
 
-from .day import clock
+from .day import EXIT_BAR, FIRST_SIGNAL, PARTS, clock
 from .evening import Evening, RecipeResult
 from .gate import conditions, money
 from .journal import APPS, Lived
@@ -131,11 +131,11 @@ def _early_sell(evening: Evening) -> str:
         answer = "Yes. It is switched on, and the results in this report include it."
     else:
         answer = (
-            "Not proven, so it stays off. Trades wait for the stop, the target or 15:10, and "
-            "the results in this report do not use it."
+            "Not proven, so it stays off. Trades wait for the stop, the target or the end of the "
+            "day, and the results in this report do not use it."
         )
     rows = [
-        ["Waiting for the stop, the target or 15:10", f"{proof.waiting:+.2f}"],
+        ["Waiting for the stop, the target or the end of the day", f"{proof.waiting:+.2f}"],
         ["Selling early when holding looked bad", f"{proof.selling:+.2f}"],
     ]
     return (
@@ -145,6 +145,35 @@ def _early_sell(evening: Evening) -> str:
         f"bad moments alike. SELL came early in {proof.sold_early:,} of them. The certainty score "
         f"is {proof.certainty:.1f}, and it must be above 1.6 to be used.</p>"
         + _table(["Method", "Average points a trade, after costs"], rows, {1})
+    )
+
+
+def _parts(evening: Evening) -> str:
+    """The opening, the middle and the end of the day, scored apart."""
+    best, rows, start = evening.best, [], FIRST_SIGNAL
+    for name, end in PARTS:
+        part = slice(start - FIRST_SIGNAL, end - FIRST_SIGNAL)
+        fits = [d.usable[:, part] & d.allowed[:, part] for d in evening.tested]
+        pairs = list(zip(evening.tested, fits, strict=True))
+        won = np.concatenate([d.won[:, part][f] for d, f in pairs])
+        net = np.concatenate([d.net[:, part][f] for d, f in pairs])
+        mine = [t.rupees for t in best.trades if start <= t.signal_bar < end]
+        rows.append(
+            [
+                name,
+                f"{won.mean():.1%}" if len(won) else "",
+                f"{net.mean():+.2f}" if len(net) else "",
+                len(mine),
+                money(sum(mine)) if mine else "",
+            ]
+        )
+        start = end
+    heads = ["Bought", "Target reached first", "Points a trade", "Its trades", "Its total"]
+    return (
+        "<h2>Is every part of the day worth trading?</h2>"
+        "<p>The first two numbers are for buying a call or put at any unseen minute, good or bad, "
+        f"after costs. The last two are what {escape(best.recipe.name)} did.</p>"
+        + _table(heads, rows, {1, 2, 3, 4})
     )
 
 
@@ -216,6 +245,7 @@ def render(evening: Evening) -> str:
             "and a trade needs at least 55%.</p>"
         )
 
+    parts.append(_parts(evening))
     parts.append(_early_sell(evening))
     parts.append("<h2>Can its confidence be trusted?</h2>")
     parts.append(
@@ -232,7 +262,7 @@ def render(evening: Evening) -> str:
         reasons = {
             TARGET: "Target reached",
             STOP: "Stop hit",
-            TIME: "Sold at 15:10",
+            TIME: f"Sold at {clock(EXIT_BAR)}",
             TURNED: "Sold early",
         }
         rows = (

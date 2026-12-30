@@ -9,6 +9,8 @@ from pathlib import Path
 from collector.config import CollectorError
 from collector.indexes import BANKNIFTY, INDEXES, Index
 
+from .day import EXIT_BAR, FIRST_SIGNAL, LAST_SIGNAL
+
 # These are the same for every index. The rest go under [engine.NIFTY] or [engine.BANKNIFTY].
 SHARED = ("capital", "lots", "delay_minutes")
 PER_INDEX = (
@@ -49,6 +51,7 @@ class Settings:
         """Changes when a setting that alters what a trade earns changes."""
         values = {name: getattr(self, name) for name in (*PER_INDEX, "delay_minutes")}
         values["index"] = self.index.id
+        values["hours"] = [FIRST_SIGNAL, LAST_SIGNAL, EXIT_BAR]
         return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()[:12]
 
 
