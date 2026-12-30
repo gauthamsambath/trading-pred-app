@@ -149,7 +149,8 @@ Double-click `scripts\practice-app.bat` to try it on simulated prices at any hou
 - **Zerodha:** trade in the Zerodha app. Your option trades show here within a few seconds once you have [connected it](#connect-zerodha). Without that, press **I bought this call** or **I bought this put** and save the price you paid.
 - **Your money:** a side stays off when one lot costs more than your capital for the day, less any losses so far.
 - **Keep the laptop plugged in with the lid open.** The app keeps the screen on, but Windows can still sleep on battery or with the lid closed, and prices stop while it sleeps.
-- **Holding:** the screen shows HOLD until the stop, the target or 3:10 pm. With simulated prices it also says SELL when the trend turns against you for a minute.
+- **Holding:** the screen shows HOLD until the stop, the target or 3:10 pm. With signals switched on, it also says SELL when the trend turns against you for a minute.
+- **Letting winners run:** with `let_winners_run_in_paper = true` in `config.toml`, paper trades have no profit target and no early SELL. They are held until the stop or 3:10 pm. Expect many small losses and a few large wins. In tests on past days this lost far less than the 18-point target, but no version was proven to make money. Zerodha trades keep the target.
 - **Signals on live prices are untested.** No model has passed its tests yet. While you follow Paper, a simple trend rule gives signals so there is something to practise with, and the top of the screen says they are untested. While you follow Zerodha, both sides stay off. To switch the untested signals off, set `untested_signals_in_paper = false` in `config.toml`.
 - **The trend rule** is in `display.practice`. In practice, signals can start 5 minutes after the practice market opens, instead of at 9:30 am.
 

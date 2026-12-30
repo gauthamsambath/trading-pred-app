@@ -20,6 +20,7 @@ from display.auto import Auto
 from display.board import Board
 from display.chart import Chart
 from display.desk import Desk
+from display.record import let_winners_run
 from display.server import Screen
 from engine import settings as engine_settings
 from paper.account import Account
@@ -61,7 +62,8 @@ class Player:
         account = Account(folder, past.day, settings.capital, lambda c: depth_on(boards, c))
         window = Window(boards, account, mock=False, replay=True)
         journal = folder / "journal" / f"{past.day}.json"
-        desk = Desk(boards, False, journal, account, replay=True)
+        ride = let_winners_run(self._home)
+        desk = Desk(boards, False, journal, account, replay=True, ride=ride)
         self.chart = Chart(desk, "Replay", self._api, live=False)
         self.past, self.boards, self.window, self.desk = past, boards, window, desk
         # The switch stays as it was when another day is opened, but not when the app is closed.

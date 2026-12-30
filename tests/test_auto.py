@@ -10,6 +10,7 @@ from test_replay import player, run
 
 from collector.config import CollectorError
 from display.auto import Auto
+from display.record import let_winners_run
 from display.server import PAPER, SIGNALS, Screen
 from engine.journal import read_trades
 from paper.account import Account
@@ -189,3 +190,43 @@ def test_a_replay_trades_by_itself(tmp_path, monkeypatch):
     assert [fill.action for fill in fills[:2]] == ["buy", "sell"]
     made.act({"do": "restart"})
     assert made.auto.on and not made.window.account.orders
+
+
+def test_a_winner_can_run_past_the_target_until_the_stop_or_the_close(tmp_path):
+    m = Hands(tmp_path)
+    m.desk._ride = True
+    m.bought()
+    held = m.desk.position
+    state = m.walk(m.time + 12, 15, m.spot)  # far above the target of 45 points
+    assert state["position"]["bid"] > held.entry + 45
+    assert state["position"]["target"] is None
+    assert state["sides"]["call"]["status"] == "HOLD"
+    assert "Letting it run" in state["sides"]["call"]["why"]
+    m.tick(355, m.spot)
+    m.tick(355.05, m.spot)
+    assert m.account.holding is None and m.desk.trades[0]["why"] == "time"
+
+
+def test_a_running_trade_still_has_its_stop(tmp_path):
+    m = Hands(tmp_path)
+    m.desk._ride = True
+    m.bought()
+    m.tick(m.time + 0.1, m.spot - 200)
+    m.tick(m.time + 0.05, m.spot - 200)
+    assert m.account.holding is None and m.desk.trades[0]["why"] == "stop"
+
+
+def test_zerodha_trades_keep_their_target(tmp_path):
+    m = Hands(tmp_path)
+    m.desk._ride = True
+    held = m.bought().desk.position
+    assert m.desk.levels(held, "zerodha")[1] == held.entry + 45
+
+
+def test_letting_winners_run_is_a_switch_in_the_settings(tmp_path):
+    assert not let_winners_run(tmp_path)
+    (tmp_path / "config.toml").write_text("[display]\nlet_winners_run_in_paper = true\n")
+    assert let_winners_run(tmp_path)
+    (tmp_path / "config.toml").write_text('[display]\nlet_winners_run_in_paper = "yes"\n')
+    with pytest.raises(CollectorError, match="true or false"):
+        let_winners_run(tmp_path)

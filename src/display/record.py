@@ -22,12 +22,20 @@ class Recorder:
 
 
 def untested_signals(home: Path) -> bool:
-    """The switch in config.toml. The file has already been read once, so it can be parsed."""
+    return _switch(home, "untested_signals_in_paper", True)
+
+
+def let_winners_run(home: Path) -> bool:
+    return _switch(home, "let_winners_run_in_paper", False)
+
+
+def _switch(home: Path, name: str, usual: bool) -> bool:
+    """A switch in config.toml. The file has already been read once, so it can be parsed."""
     path = home / "config.toml"
     if not path.exists():
-        return True
+        return usual
     values = tomllib.loads(path.read_text(encoding="utf-8-sig")).get("display", {})
-    chosen = values.get("untested_signals_in_paper", True)
+    chosen = values.get(name, usual)
     if type(chosen) is not bool:
-        raise CollectorError("In config.toml, untested_signals_in_paper must be true or false.")
+        raise CollectorError(f"In config.toml, {name} must be true or false.")
     return chosen

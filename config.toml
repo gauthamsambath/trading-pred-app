@@ -25,6 +25,10 @@ workers = 4
 # trend rule that has never been proven. Set this to false to turn those signals off.
 # They never show while the screen follows Zerodha on live prices.
 untested_signals_in_paper = true
+# Paper trades have no profit target: they are held until the stop or 3:10 pm. On 2022 to 2026
+# prices this lost much less than selling at the target, but it is not proven to make money.
+# Set this to false to sell at target_points again. Zerodha trades always keep the target.
+let_winners_run_in_paper = true
 
 [engine]
 # Your trading capital for the day in rupees. The 5% and 10% loss steps are measured on this.
