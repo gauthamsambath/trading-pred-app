@@ -139,7 +139,7 @@ class Player:
         self.window.update(now)
 
     def _decide(self) -> None:
-        self.desk.update(self.now)
+        self.desk.update(self.now, shown_only=self._second % 60 != 0)
         self.auto.update(self.now)
         self.guide.update(self.now)
         if self.trials:

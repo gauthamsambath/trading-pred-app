@@ -161,7 +161,8 @@ def test_every_choice_keeps_the_stop_and_the_close(tmp_path):
     held = made.desk.position
     assert made.desk.levels(held) == (held.entry - 12, None)
     held.entry = 1.0  # so that no stop comes first
-    run(made, 374 * 60 - 5, 60)
+    made._second = 374 * 60 - 60  # straight to the end of the day
+    run(made, 374 * 60 - 5, 5)
     assert made.desk.paper_seller == ""
     run(made, 374 * 60 + 5, 5)
     assert made.desk.position.sell == "time" and made.desk.paper_seller == "the end of the day"
@@ -225,7 +226,7 @@ def test_both_windows_show_and_change_the_same_choice(tmp_path):
     screen._act(SIGNALS, {"type": "model", "kind": "sell", "value": MIXED})
     run(made, made._second + 120, 5)
     says = json.loads(screen._state(SIGNALS))["models"]["sell"]["says"]
-    assert "Holding on is worth +0.50" in says[0]["text"]
+    assert "Holding on is worth +0.50" in says[1]["text"]
 
 
 def test_watching_the_models_starts_with_them_chosen_and_auto_mode_on(tmp_path):
