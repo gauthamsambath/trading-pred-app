@@ -10,6 +10,7 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import ClassVar
 
 import lightgbm as lgb
 import numpy as np
@@ -111,6 +112,8 @@ class Points:
 
 @dataclass
 class Pair:
+    INPUTS: ClassVar[tuple[str, ...]] = NAMES  # what `x` has in the methods below
+
     name: str
     buy: Points
     exit: Points | None  # None holds until the stop or the end of the day
@@ -148,13 +151,13 @@ class Pair:
     def save(self, path: Path) -> None:
         plain = {k: v for k, v in vars(self).items() if k not in ("buy", "exit")}
         models = {"buy": self.buy.state(), "exit": self.exit and self.exit.state()}
-        versions = {"version": VERSION, "features": FEATURES, "inputs": list(NAMES)}
+        versions = {"version": VERSION, "features": FEATURES, "inputs": list(self.INPUTS)}
         write_text(path, json.dumps(versions | plain | models))
 
     @classmethod
     def load(cls, path: Path) -> "Pair":
         state = json.loads(path.read_text(encoding="utf-8"))
-        wanted = {"version": VERSION, "features": FEATURES, "inputs": list(NAMES)}
+        wanted = {"version": VERSION, "features": FEATURES, "inputs": list(cls.INPUTS)}
         if any(state.pop(name) != value for name, value in wanted.items()):
             raise ValueError("This pair was trained on different inputs.")
         state["buy"] = Points.from_state(state["buy"])
