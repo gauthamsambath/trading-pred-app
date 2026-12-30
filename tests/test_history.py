@@ -256,6 +256,10 @@ def test_wrong_expiry_dates_are_flagged(dhan, tmp_path, monkeypatch):
     history = open_history(dhan, tmp_path)
     history.probe()
     history.download()
+    stale = tmp_path / "contracts" / BANKNIFTY.id / "2026-02-19.parquet"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"from an older rule")
+    assert "doubtful: 0" in history.build() and not stale.exists()
     # Pretend the rule were last Thursday. The prices must give the mistake away.
     monkeypatch.setattr(market, "expiry_weekday", lambda year, month: 3)
     assert "doubtful: 0" not in history.build()

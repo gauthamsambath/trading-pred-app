@@ -24,6 +24,16 @@ def test_expiry_rules(month, expected):
     assert market.monthly_expiries([first])[0] == expected
 
 
+def test_nothing_expires_in_the_diwali_session():
+    diwali = date(2025, 10, 21)
+    days = [date(2025, 10, d) for d in (16, 17, 20, 21, 23, 24, 27, 28)]
+    dates = market.expiries(NIFTY, days)
+    assert dates[:3] == [date(2025, 10, 20), date(2025, 10, 28), date(2025, 11, 4)]
+    assert market.expiry_for(diwali, 1, dates) == date(2025, 10, 28)
+    assert market.expiries(NIFTY, [diwali])[0] == date(2025, 10, 28)
+    assert market.expiries(NIFTY, days[:1])[0] == date(2025, 10, 20)
+
+
 def test_weekly_expiries_change_day_and_avoid_holidays():
     days = weekdays(date(2025, 8, 18), date(2025, 9, 12), holidays={date(2025, 9, 9)})
     expected = [date(2025, 8, 21), date(2025, 8, 28), date(2025, 9, 2), date(2025, 9, 8)]
