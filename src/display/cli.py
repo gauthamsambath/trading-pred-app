@@ -21,6 +21,7 @@ from paper.fills import Contract
 from paper.window import Window, depth_on
 from zerodha.reader import Reader
 
+from .auto import Auto
 from .board import Board
 from .chart import Chart
 from .desk import Desk
@@ -85,7 +86,8 @@ async def show(config: Config, window: bool) -> None:
         zerodha,
     )
     chart = Chart(desk, "Simulated prices" if config.mock else "Live Upstox prices", api)
-    screen = Screen(desk, paper, zerodha=zerodha, chart=chart)
+    auto = Auto(desk, paper, config.live_dir / "paper" / "auto.json")
+    screen = Screen(desk, paper, zerodha=zerodha, chart=chart, auto=auto)
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universes, boards).run())
         if zerodha:

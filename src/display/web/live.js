@@ -14,6 +14,7 @@
       if (Date.now() < problemUntil) message.notice ||= notice.textContent;
       View.render(message);
       Replay.draw(message.replay, send);
+      Auto.draw(message.auto, send);
     };
     socket.onclose = () => {
       say("The app has stopped, so this screen is frozen. Start the app again.");

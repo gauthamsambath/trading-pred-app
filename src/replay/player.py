@@ -16,6 +16,7 @@ from pathlib import Path
 from collector.config import CollectorError
 from collector.indexes import INDEXES
 from collector.upstox.api import UpstoxApi
+from display.auto import Auto
 from display.board import Board
 from display.chart import Chart
 from display.desk import Desk
@@ -46,6 +47,7 @@ class Player:
         self.speed = SPEEDS[0]
         self.problem = ""
         self._task: asyncio.Task | None = None
+        self.auto: Auto | None = None
 
     # The day
 
@@ -62,10 +64,12 @@ class Player:
         desk = Desk(boards, False, journal, account, replay=True)
         self.chart = Chart(desk, "Replay", self._api, live=False)
         self.past, self.boards, self.window, self.desk = past, boards, window, desk
+        # The switch stays as it was when another day is opened, but not when the app is closed.
+        self.auto = Auto(desk, window, on=bool(self.auto and self.auto.on))
         self._second = 0.0
         self.playing, self.problem = False, ""
         self._show(None)
-        self.desk.update(self.now)
+        self._decide()
 
     @property
     def now(self) -> datetime:
@@ -86,6 +90,10 @@ class Player:
             board.update(rows, now)
         self.window.update(now)
 
+    def _decide(self) -> None:
+        self.desk.update(self.now)
+        self.auto.update(self.now)
+
     def move(self, seconds: float) -> None:
         """Play on by this much market time."""
         until = min(self._second + seconds, self._length)
@@ -98,8 +106,8 @@ class Player:
             # Signals take most of the work. They are decided when a minute ends, and a stop or
             # target matters only while something is held.
             if self._second % 60 == 0 or self.desk.position or self.window.account.holding:
-                self.desk.update(self.now)
-        self.desk.update(self.now)
+                self._decide()
+        self._decide()
         if self.over:
             self.playing = False
 
@@ -215,6 +223,10 @@ class ReplayScreen(Screen):
         super().__init__(_Part(player, "desk"), _Part(player, "window"), port, None,
                          lambda: player.now, _Chart(player))  # fmt: skip
         self._player, self._last = player, time.monotonic()
+
+    @property
+    def _auto(self) -> Auto | None:
+        return self._player.auto
 
     def _update(self) -> None:
         real = time.monotonic()

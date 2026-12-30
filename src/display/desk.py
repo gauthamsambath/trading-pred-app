@@ -1,4 +1,4 @@
-"""Decides what the screen says: wait, buy, hold or sell. Places no orders.
+"""Decides what the screen says: wait, buy, hold or sell. Places no orders; `auto` does, on paper.
 
 You trade in another app, and the screen follows those trades. The switch picks which app:
 paper trades arrive by themselves from the paper trading window, and Zerodha trades from its
@@ -434,14 +434,41 @@ class Desk:
         fees = held.fees - part.fees if held.fees is not None else None
         return trade, replace(held, lots=left, fees=fees) if left else None
 
+    def follow_app(self, name: str) -> None:
+        if name not in self.books or (name == PAPER and not self._paper):
+            raise CollectorError("That trading app is not available.")
+        self.following = name
+        self._clear_signals()
+
+    # What auto mode asks
+
+    @property
+    def should_sell_paper(self) -> bool:
+        held = self.books[PAPER].position
+        return bool(held and held.sell)
+
+    def paper_buy(self) -> tuple[str, str, float, int] | None:
+        """The index, side, strike and lots behind the BUY on screen, if there is one."""
+        if self.following != PAPER or self.position:
+            return None
+        live = self.live[self.index]
+        for side, number in SIDES.items():
+            strike = live.board.strike(number)
+            quote = live.board.quote(number, strike) if live.buy[side] else None
+            if quote and (lots := self._lots(live, quote.buy_at)):
+                return self.index, side, strike, lots
+        return None
+
+    def paper_outlook(self, now: datetime) -> tuple[str, str]:
+        """The index on screen, and why neither side can be bought, if so."""
+        live = self.live[self.index]
+        reasons = [self._closed(live, side, now) for side in SIDES]
+        return self._name(self.index), reasons[0] if all(reasons) else ""
+
     def act(self, action: dict, now: datetime) -> None:
         kind = action.get("type")
         if kind == "follow":
-            name = action.get("value")
-            if name not in self.books or (name == PAPER and not self._paper):
-                raise CollectorError("That trading app is not available.")
-            self.following = name
-            self._clear_signals()
+            self.follow_app(action.get("value"))
             return
         if kind == "index":
             name = action.get("value")

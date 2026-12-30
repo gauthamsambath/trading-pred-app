@@ -20,6 +20,7 @@ from collector.config import CollectorError
 from paper.window import Window
 from zerodha.reader import Reader
 
+from .auto import Auto
 from .chart import Chart
 from .desk import Desk
 
@@ -33,6 +34,7 @@ PAGES = {
     "/view.css": (WEB / "view.css", "text/css"),
     "/view.js": (WEB / "view.js", "text/javascript"),
     "/replay.js": (WEB / "replay.js", "text/javascript"),
+    "/auto.js": (WEB / "auto.js", "text/javascript"),
     "/live.js": (WEB / "live.js", "text/javascript"),
     "/chart": (WEB / "chart.html", "text/html"),
     "/chart.css": (WEB / "chart.css", "text/css"),
@@ -82,8 +84,9 @@ class Screen:
         zerodha: Reader | None = None,
         clock: Callable[[], datetime] = market.now,
         chart: Chart | None = None,
+        auto: Auto | None = None,
     ):
-        self._chart = chart
+        self._chart, self._own_auto = chart, auto
         self._zerodha, self._clock = zerodha, clock
         self._parts = {SIGNALS: desk} | ({PAPER: paper} if paper else {})
         self._port = port
@@ -117,13 +120,25 @@ class Screen:
         )
         return answer(body.encode(), "text/html")
 
+    @property
+    def _auto(self) -> Auto | None:
+        return self._own_auto
+
     def _state(self, path: str) -> str:
         now, parts = self._clock(), urlsplit(path)
         if parts.path == CHART:
             state = self._chart.snapshot(now, dict(parse_qsl(parts.query)).get("symbol", ""))
         else:
             state = self._parts[path].snapshot(now)
+            if self._auto:
+                state["auto"] = self._auto.snapshot(now)
         return json.dumps(state, allow_nan=False)
+
+    def _act(self, path: str, action: dict) -> None:
+        if action.get("type") == "auto" and self._auto:
+            self._auto.switch(action.get("value"))
+        else:
+            self._parts[path].act(action, self._clock())
 
     def _refresh(self) -> None:
         for path, windows in self._windows.items():
@@ -142,7 +157,7 @@ class Screen:
                 if is_chart:
                     continue  # a chart only listens
                 try:
-                    self._parts[path].act(json.loads(text), self._clock())
+                    self._act(path, json.loads(text))
                 except CollectorError as error:
                     await socket.send(json.dumps({"problem": str(error)}))
                 except (ValueError, AttributeError):
@@ -160,6 +175,8 @@ class Screen:
         for path in (PAPER, SIGNALS):
             if path in self._parts:
                 self._parts[path].update(self._clock())
+        if self._auto:
+            self._auto.update(self._clock())
 
     async def run(self, ready=lambda url: None) -> None:
         # Only this app's own page may connect, not a website open in another tab.

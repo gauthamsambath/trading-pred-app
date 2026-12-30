@@ -176,6 +176,7 @@
   }
   function after() {
     if (place != null) chart.scrollToTimestamp(place);
+    else chart.scrollToRealTime();
     place = null;
     drawTrades(true);
   }
@@ -580,7 +581,11 @@
   setScale();
   chart.setDataLoader(loader);
   setInterval_(settings.interval);
-  new ResizeObserver(() => chart.resize()).observe($("chart"));
+  new ResizeObserver(() => {
+    const newest = chart.getVisibleRange().realTo >= chart.getDataList().length;
+    chart.resize();
+    if (newest) chart.scrollToRealTime();
+  }).observe($("chart"));
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", look);
   window.addEventListener("hashchange", choose);
   // Another tab changed the drawings.
