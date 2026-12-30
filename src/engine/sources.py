@@ -33,6 +33,21 @@ from .pricing import price
 log = logging.getLogger("engine")
 
 VIX = "INDIAVIX"
+FORMULA = 2  # goes up when estimated prices change
+VOL_MINUTES = (15, 60, 120, 180, 240, 300, 345)  # after 9:15
+# For each index, the most days to expiry and the curve for them. Nifty 50 was measured on 165 days
+# from May to December 2026 (Dhan), Bank Nifty on 23 from November 2026 (Upstox), so its curves
+# are less certain.
+USUAL_VOL = {
+    "NIFTY": (
+        (2, (1.189, 1.160, 1.155, 1.158, 1.145, 1.119, 1.115)),
+        (999, (0.926, 0.912, 0.905, 0.899, 0.894, 0.887, 0.878)),
+    ),
+    "BANKNIFTY": (
+        (7, (1.189, 1.171, 1.163, 1.167, 1.134, 1.108, 1.086)),
+        (999, (1.119, 1.111, 1.107, 1.108, 1.101, 1.098, 1.095)),
+    ),
+}
 MIN_SPOT_MINUTES = 330  # fewer than this is a holiday session or a broken recording
 MIN_OPTION_SHARE = 0.8  # share of minutes with a price near the money
 IST_SECONDS = 19_800
@@ -313,6 +328,16 @@ class RealSource:
         return day if _usable(day) else None
 
 
+def usual_vol(index: Index, days_left: int) -> np.ndarray:
+    """How much an option moves each minute, compared with what India VIX says.
+
+    Measured on real prices. Options close to expiry move more, and all of them lose value faster
+    during the day than a level volatility would give. Without that, holding looks too good.
+    """
+    curve = next(c for most_days, c in USUAL_VOL[index.id] if days_left <= most_days)
+    return np.interp(np.arange(MINUTES), VOL_MINUTES, curve)
+
+
 def _usable(day: Day) -> bool:
     """At least most minutes need a call and a put price near the money."""
     spot = day.spot[:, 3]
@@ -369,7 +394,8 @@ class EstimatedSource:
     def items(self) -> list[Item]:
         days = sorted(self._bars.days(self.index.id))
         self._expiries = expiries(self.index, days)
-        return [Item(day, self._bars.stamp(self.index.id, day), "index") for day in days]
+        mark = f"formula {FORMULA} "
+        return [Item(day, mark + self._bars.stamp(self.index.id, day), "index") for day in days]
 
     def load(self, item: Item) -> Day | None:
         spot = self._bars.days(self.index.id)[item.date]
@@ -384,7 +410,7 @@ class EstimatedSource:
         if self._expiries is None:
             self.items()
         expiry = trading_expiry(self.index, item.date, self._expiries)
-        vol = level / 100 * self.index.vol_over_vix
+        vol = level / 100 * usual_vol(self.index, (expiry - item.date).days)
         return formula_day(item.date, expiry, spot, vix, vol, item.stamp, self.index.step)
 
 
