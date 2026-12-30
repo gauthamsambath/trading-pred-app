@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from collector.config import CollectorError
-from paper.fills import BUY, SELL
+from paper.fills import BUY
 from paper.window import Window
 
 from .desk import PAPER, Desk
@@ -57,20 +57,8 @@ class Auto:
             self._problem = str(error)
 
     def _sell(self, now: datetime) -> None:
-        account = self._window.account
-        held, order = account.holding, account.waiting
-        if not self._desk.should_sell_paper:
-            self._problem = ""
-            return
-        if order and order.action == SELL and order.limit is None:
-            return  # already on its way
-        if order:
-            # A limit order of yours is in the way, and the SELL cannot wait for its price.
-            account.cancel(now, "Cancelled by auto mode, to sell now")
-        option = held.contract
-        self._window.trade(
-            SELL, option.index, option.side, option.strike, held.lots, None, now, True
-        )
+        if self._desk.should_sell_paper:
+            self._window.sell_held(now, auto=True)
         self._problem = ""
 
     def _buy(self, now: datetime) -> None:

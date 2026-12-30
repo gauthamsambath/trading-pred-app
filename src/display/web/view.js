@@ -40,7 +40,11 @@ const View = (() => {
       ticket: null,
     });
     p.word.setAttribute("aria-live", "assertive");
-    p.main.onclick = () => paper() ? openPaper(state.position ? null : side) : ticket(side, state.position ? "sell" : "buy");
+    p.main.onclick = () => {
+      if (!paper()) ticket(side, state.position ? "sell" : "buy");
+      else if (state.position) send({ type: "sell_paper" });
+      else openPaper(side);
+    };
     p.links.append(
       make("button", { type: "button", textContent: "Change price paid", onclick: () => ticket(side, "amend") }),
       make("button", { type: "button", textContent: "I didn’t buy", onclick: () => send({ type: "cancel" }) }),
@@ -52,7 +56,8 @@ const View = (() => {
   /* The paper window reads the option to trade from the part of its address after the #. */
   function openPaper(side) {
     const strike = side && (state.position?.strike ?? state.sides[side].strike);
-    window.open(`/paper#${state.index.id}${side ? `-${side}-${strike}` : ""}-${Date.now()}`, "paper", "popup,width=1080,height=820");
+    const opened = window.open(`/paper#${state.index.id}${side ? `-${side}-${strike}` : ""}-${Date.now()}`, "paper", "popup,width=1080,height=820");
+    opened?.focus(); // it may already be open behind this one
   }
   $("signIn").onclick = () => window.open("/zerodha/login");
   $("openPaper").onclick = () => openPaper();
@@ -156,7 +161,8 @@ const View = (() => {
       }));
     }
     p.main.hidden = Boolean(state.position && !held) || (state.automatic && !paper());
-    put(p.main, paper() ? `${held ? "Sell" : "Buy"} in paper trading` : held ? "I sold" : `I bought this ${side}`);
+    p.main.disabled = Boolean(paper() && held && state.selling);
+    put(p.main, paper() ? (!held ? "Buy in paper trading" : state.selling ? "Selling…" : "Sell now, on paper") : held ? "I sold" : `I bought this ${side}`);
     p.links.hidden = !held || paper() || state.automatic;
   }
 

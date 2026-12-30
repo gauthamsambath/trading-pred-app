@@ -50,7 +50,7 @@ async def until(window, ready) -> dict:
 
 
 async def trade_once() -> None:
-    """Buy and sell in the paper window, and watch the signal screen follow."""
+    """Buy in the paper window, and sell from the signal screen that follows it."""
     async with await connect("/live") as signals, await connect("/paper/live") as paper:
         state = await until(signals, lambda s: s["sides"]["call"]["price"])
         assert state["source"] == {"real": False, "text": "Simulated prices and signals"}
@@ -66,7 +66,7 @@ async def trade_once() -> None:
         await asyncio.to_thread(jump, -1.5)
         state = await until(signals, lambda s: s["sides"]["call"]["status"] == "SELL")
         assert "stop was hit" in state["sides"]["call"]["why"]
-        await paper.send(json.dumps({"type": "sell"} | order))
+        await signals.send(json.dumps({"type": "sell_paper"}))
         state = await until(signals, lambda s: s["trades"])
         assert state["position"] is None
         account = await until(paper, lambda s: [o["state"] for o in s["orders"]] == ["filled"] * 2)
