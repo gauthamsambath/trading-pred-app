@@ -21,7 +21,7 @@ from display.board import Board
 from display.chart import Chart
 from display.desk import Desk
 from display.guide import Choice, Guide
-from display.models import Models, on_this_computer
+from display.models import MIXED, Models, on_this_computer
 from display.pair import pair_trials
 from display.record import let_winners_run, trial_rules
 from display.server import Screen
@@ -46,10 +46,10 @@ RANDOM_TRIES = 8
 
 class Player:
     def __init__(self, home: Path, folder: Path, shelf: Shelf, api: UpstoxApi | None = None,
-                 models: bool = False):  # fmt: skip
+                 models: str = ""):  # fmt: skip
         """`api` is for the days before the replayed one, on the price chart.
 
-        With `models`, auto mode starts switched on with the trained models chosen.
+        `models` is "trained" or "mixed": auto mode then starts switched on with those chosen.
         """
         self._api, self._models = api, models
         self._home, self._folder, self.shelf = home, folder, shelf
@@ -80,7 +80,7 @@ class Player:
         self.chart = Chart(desk, "Replay", self._api, live=False)
         self.past, self.boards, self.window, self.desk = past, boards, window, desk
         # The switches stay as they were when another day is opened, but not when the app is closed.
-        self.auto = Auto(desk, window, on=self.auto.on if self.auto else self._models)
+        self.auto = Auto(desk, window, on=self.auto.on if self.auto else bool(self._models))
         choice = self.guide.choice if self.guide else Choice(on=True)
         self.guide = Guide(desk, window, choice=choice)
         self.trials = None
@@ -98,12 +98,15 @@ class Player:
 
     def _choose(self, brains) -> Models:
         """The models chosen on screen stay chosen when another day is opened."""
-        if self._models and not brains:
+        if self._models == "trained" and not brains:
             raise CollectorError("The trained models (pair.json) are not on this computer.")
         models = Models(brains)
         before = self.desk.models.chosen if self.desk else {}
         if not before and self._models:
-            before = {"buy": "buy-a", "sell": "sell-a"}
+            trained = self._models == "trained"
+            before = (
+                {"buy": "buy-a", "sell": "sell-a"} if trained else {"buy": MIXED, "sell": MIXED}
+            )
         for kind, value in before.items():
             models.choose(kind, value)
         return models
