@@ -180,7 +180,8 @@ def formulas(script: str):
     if node is None:
         pytest.skip("Node is not installed")
     code = f"const F = require({json.dumps(str(WEB / 'indicators.js'))}); {script}"
-    done = subprocess.run([node, "-e", code], capture_output=True, text=True, check=True)
+    # Through its input, because Windows limits the length of a command.
+    done = subprocess.run([node, "-"], input=code, capture_output=True, text=True, check=True)
     return json.loads(done.stdout)
 
 
