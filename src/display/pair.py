@@ -38,7 +38,8 @@ class PairTrial(Trial):
     ):
         text = (
             f"Two models trained on real option prices up to {pair.trained}. One buys a call or a "
-            f"put, the other decides when to sell. Stop {pair.stop:g} points. Not proven yet."
+            f"put at its most hopeful moments, the other decides when to sell. Stop {pair.stop:g} "
+            "points. Not proven: in tests on past days it lost money in some years."
         )
         rule = Rule(pair.name, "Trained models", text, self._unused, (Setup(pair.stop),))
         self._pair, self._past = pair, past
