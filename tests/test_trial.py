@@ -11,7 +11,7 @@ from test_replay import player, run
 
 from display.record import trial_rules
 from display.server import PAPER, SIGNALS, Screen
-from display.trial import RULES, Rule, Setup, Trial, Trials, midday, steady
+from display.trial import RULES, Rule, Setup, Trial, Trials, midday, midday_trend, steady
 from paper.window import depth_on
 
 
@@ -27,8 +27,8 @@ class Bench(Both):
         rule = Rule("test", "Test", "", self.signals, (Setup(20), Setup(20, until_opposite=True)))
         return Trial(rule, self.nifty, self.folder, lambda c: depth_on(self.boards(), c))
 
-    def signals(self, close, vol):
-        way, setup = np.zeros((2, len(close)), int)
+    def signals(self, minutes):
+        way, setup = np.zeros((2, len(minutes["close"])), int)
         for bar, (direction, number) in self.plan.items():
             way[bar], setup[bar] = direction, number
         return way, setup
@@ -169,15 +169,16 @@ def test_the_numbers_of_the_rules_have_not_changed():
     assert [(rule.id, rule.setups) for rule in RULES] == [
         ("steady-1", (Setup(20), Setup(20, until_opposite=True))),
         ("midday-1", (Setup(12),)),
+        ("midday-trend-1", (Setup(8),)),
     ]
     random = np.random.default_rng(7)
     way, setup, noon = [], [], []
     for _ in range(40):
         close = 25_000 + np.cumsum(random.normal(0, 9, 375))
-        vol = np.full(375, 0.13)
-        for found, values in zip((way, setup), steady(close, vol), strict=True):
+        minutes = {"close": close, "vol": np.full(375, 0.13)}
+        for found, values in zip((way, setup), steady(minutes), strict=True):
             found.append(values)
-        noon.append(midday(close, vol)[0])
+        noon.append(midday(minutes)[0])
     way, setup, noon = np.array(way), np.array(setup), np.array(noon)
     counts = [int(((way == w) & (setup == s)).sum()) for w in (1, -1) for s in (0, 1)]
     assert (counts, int((noon == 1).sum()), int((noon == -1).sum())) == COUNTS
@@ -187,6 +188,21 @@ def test_the_numbers_of_the_rules_have_not_changed():
 COUNTS = ([301, 359, 502, 432], 42, 94)
 
 
+def test_the_midday_trend_needs_two_strong_minutes_at_midday():
+    def ways(trend):
+        minutes = dict.fromkeys(("move_5m", "move_15m", "from_day_average"), trend / 1.3)
+        return midday_trend(minutes)[0]
+
+    # 65% is a trend of 1.863: (log(65/35) - log(40/60)) / 0.55
+    weak, strong = np.full(375, 1.85), np.full(375, 1.88)
+    assert not ways(weak).any()
+    assert np.flatnonzero(ways(strong)).tolist() == list(range(135, 286))
+    assert (ways(-strong) == -ways(strong)).all()
+    once = np.where(np.isin(np.arange(375), [150, 200, 201]), 1.88, 0)
+    assert np.flatnonzero(ways(once)).tolist() == [201]
+    assert not ways(np.full(375, np.nan)).any()
+
+
 def test_only_the_paper_window_shows_them(tmp_path):
     m = Bench(tmp_path, {})
     m.until(1)
@@ -194,7 +210,7 @@ def test_only_the_paper_window_shows_them(tmp_path):
     screen = Screen(m.desk, m.paper, clock=lambda: START + timedelta(minutes=1), trials=trials)
     screen._update()
     shown = json.loads(screen._state(PAPER))["trials"]
-    assert [row["name"] for row in shown] == ["Steady rule", "Midday rule"]
+    assert [row["name"] for row in shown] == [rule.name for rule in RULES]
     assert "trials" not in json.loads(screen._state(SIGNALS))
 
 
@@ -205,5 +221,5 @@ def test_the_switch_and_the_replay(tmp_path):
     made = player(tmp_path)
     run(made, 90 * 60, 30)
     folders = {file.parent.name for file in (tmp_path / "trades").rglob("trials/*/2026-12-28.json")}
-    assert folders <= {"steady-1", "midday-1"} and len(made.trials.all) == 2
+    assert folders <= {rule.id for rule in RULES} and len(made.trials.all) == 3
     assert not made.window.account.orders
