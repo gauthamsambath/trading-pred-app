@@ -185,6 +185,7 @@ Two lists at the top of both windows choose who decides. They count for the BUY 
 - **What each model says now** is under the lists, and the trades and orders say who bought and who sold.
 - **Only Nifty 50.** For Bank Nifty there is only the simple trend.
 - **More models:** save another trained pair as `pair-b.json` beside `pair.json` in `data\engine\NIFTY`, and `model-recommend-b` and `model-after-buy-b` join the lists. Another kind of model is added in `src\display\models.py`.
+- **Kronos** joins both lists on days that have a forecast file, `data\engine\NIFTY\kronos\<day>.json`, when `kronos.json` is in `data\engine\NIFTY`. It is a trained pair that also sees what [Kronos](https://github.com/shiyu-coder/Kronos), an open model for price candles (MIT licence), expected of the next hour. The forecasts are made beforehand on another computer, so the app does not run Kronos. It takes no part in Mixed. **Not proven:** on days Kronos had never seen, it was no reliable improvement.
 - **None of them is proven** to make money.
 
 ### The after-buy guide
@@ -309,7 +310,7 @@ Double-click `scripts\replay-day.bat` to trade a past market day as if it were l
 
 **Watch the models trade.** Choose them in the two lists, turn **Auto mode** on, and press **Play**. Only the models you chose trade the account on screen. You can change them at any moment, pause, or press **Sell** yourself. `scripts\watch-models.bat` does the same with the trained models already chosen, auto mode on and 75× set.
 
-**Compare models on one day.** `replay --models mixed simple trained` starts with Mixed. When the day is over, a button plays it again with the next choice and a fresh account. The result of every round of that day stays in a table at the top.
+**Compare models on one day.** `replay --models mixed simple trained` starts with Mixed (`kronos` can be in the list too). When the day is over, a button plays it again with the next choice and a fresh account. The result of every round of that day stays in a table at the top.
 
 The line under the buttons says which prices are real:
 

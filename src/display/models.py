@@ -19,12 +19,12 @@ from engine.risk import DayRisk
 from engine.rules import fill
 
 from .board import Board
-from .pair import Brain, load_brains
+from .pair import Brain, KronosBrain, load_brains, load_kronos
 from .trial import LAST_BAR, RULES, Rule
 
 log = logging.getLogger("display")
 
-TREND, MIXED = "trend", "mixed"
+TREND, MIXED, KRONOS = "trend", "mixed", "kronos"
 TREND_NAME = "Simple trend"
 BUY_TEXT = {
     TREND: "Buys when its confidence is at or above the line for two full minutes. Not proven.",
@@ -100,14 +100,47 @@ class TrainedSell:
         return (CALL if held.side == "call" else PUT), held.strike, held.entry, held.bar
 
 
+class KronosBuy(TrainedBuy):
+    mixes = False
+
+    def __init__(self, brain: KronosBrain):
+        super().__init__(KRONOS, brain)
+        self.name = "Kronos + trained buy"
+        self.text = (
+            f"The trained buy model with Kronos forecasts as extra inputs ({brain.version}). The "
+            "forecasts were worked out beforehand. Not proven: on days Kronos had never seen, it "
+            "was no reliable improvement."
+        )
+
+
+class KronosSell(TrainedSell):
+    mixes = False
+
+    def __init__(self, brain: KronosBrain):
+        super().__init__(KRONOS, brain)
+        self.name = "Kronos + trained after-buy"
+        self.text = (
+            f"The trained after-buy model with Kronos forecasts as extra inputs ({brain.version}). "
+            "Sells when holding on looks worse than selling, which is rare. Not proven."
+        )
+
+
 class Models:
     """The two lists, and what is chosen in them. For paper trades only."""
 
-    def __init__(self, brains: dict[str, Brain] | None = None, file: Path | None = None):
+    def __init__(
+        self,
+        brains: dict[str, Brain] | None = None,
+        file: Path | None = None,
+        kronos: KronosBrain | None = None,
+    ):
         """With a `file`, the choice is remembered when the app is closed."""
         brains = brains or {}
         self._buyers = [*map(RuleModel, RULES), *(TrainedBuy(k, b) for k, b in brains.items())]
         self._sellers = [TrainedSell(k, b) for k, b in brains.items()]
+        if kronos:
+            self._buyers.append(KronosBuy(kronos))
+            self._sellers.append(KronosSell(kronos))
         self.chosen = {"buy": TREND, "sell": TREND}
         self._file, self._saver = file, Saver()
         if file and file.exists():
@@ -141,7 +174,12 @@ class Models:
     def active(self, kind: str, index: str) -> list:
         """The chosen models besides the simple trend that know this index."""
         chosen = self.chosen[kind]
-        return [m for m in self._all(kind) if m.index == index and chosen in (m.id, MIXED)]
+        mixed = chosen == MIXED
+        return [
+            m
+            for m in self._all(kind)
+            if m.index == index and (chosen == m.id or mixed and getattr(m, "mixes", True))
+        ]
 
     def names(self, ids: list[str]) -> str:
         known = {TREND: TREND_NAME} | {m.id: m.name for m in (*self._buyers, *self._sellers)}
@@ -160,3 +198,9 @@ class Models:
 def on_this_computer(home: Path, boards: list[Board]) -> dict[str, Brain]:
     nifty = [board for board in boards if board.index.id == "NIFTY"]
     return load_brains(home, nifty[0]) if nifty else {}
+
+
+def kronos_for(home: Path, boards: list[Board]) -> KronosBrain | None:
+    """Only on a day that has forecasts on this computer."""
+    nifty = [board for board in boards if board.index.id == "NIFTY"]
+    return load_kronos(home, nifty[0]) if nifty else None

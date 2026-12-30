@@ -15,6 +15,7 @@ import numpy as np
 
 from collector.indexes import Index
 from collector.market import from_ms
+from engine import kronos
 from engine.day import FIRST_SIGNAL, LAST_SIGNAL, Past
 from engine.features import NAMES
 from engine.pair import Pair, past_days
@@ -43,10 +44,13 @@ class Brain:
     def _seen(self, finished: int) -> tuple[np.ndarray, np.ndarray]:
         """The models' inputs up to now and the buy model's promises, once a minute."""
         if self._inputs is None or self._inputs[0] != finished:
-            x = self.board.inputs(self._past)[:, : finished + 1]
+            x = self._table()[:, : finished + 1]
             promise = self.pair.promise(x, self.board.closes[: finished + 1])
             self._inputs = finished, x, promise
         return self._inputs[1:]
+
+    def _table(self) -> np.ndarray:
+        return self.board.inputs(self._past)
 
     def asks(self, risk: DayRisk) -> float:
         """Points a trade must promise now. More after losses, like the backtest."""
@@ -68,7 +72,7 @@ class Brain:
         self, side: int, strike: float, paid: float, first: int, finished: int
     ) -> tuple[np.ndarray, np.ndarray, float, int]:
         """What the exit model looks at, for an option bought in minute `first`."""
-        x = self._seen(finished)[0][side, first:, : len(NAMES)]
+        x = self._seen(finished)[0][side, first:]
         return x, self.board.path(side, strike)[first : finished + 1], paid, first
 
     def leaves(self, side: int, strike: float, paid: float, first: int, finished: int) -> bool:
@@ -103,6 +107,19 @@ class Brain:
             f"Holding on is worth {self._worth[1][-1]:+.2f} points. Sells after two minutes at "
             f"{self.pair.sells_at:+.2f} or less."
         )
+
+
+class KronosBrain(Brain):
+    """A pair that also sees forecasts made beforehand by Kronos."""
+
+    def __init__(self, files: kronos.KronosFiles, past: Past, board: Board):
+        super().__init__(files.pair, past, board)
+        self._forecasts, self.version = files.forecasts, files.version
+
+    def _table(self) -> np.ndarray:
+        x = super()._table()
+        vol = x[0, :, NAMES.index("implied_vol")]
+        return np.concatenate([x, kronos.inputs(self._forecasts, vol)], axis=2)
 
 
 class PairTrial(Trial):
@@ -177,6 +194,16 @@ def load_brains(home: Path, board: Board) -> dict[str, Brain]:
         return {}
     past = _past(home, board.index, board.session.day)
     return {letter: Brain(pair, past, board) for letter, pair in pairs.items()}
+
+
+def load_kronos(home: Path, board: Board) -> KronosBrain | None:
+    folder = home / "data" / "engine" / board.index.id
+    try:
+        files = kronos.load(folder, board.session.day)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        log.warning("The Kronos forecasts could not be used: %s", error)
+        return None
+    return files and KronosBrain(files, _past(home, board.index, board.session.day), board)
 
 
 def pair_trials(home: Path) -> Callable[..., list[Trial]]:
