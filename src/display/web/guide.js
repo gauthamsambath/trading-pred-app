@@ -44,7 +44,7 @@ const Guide = (() => {
     reach(facts.usual, g.reach.usual, "Half of past cases got there");
     reach(facts.good, g.reach.good, "One in four got there");
     show(facts.best, price(g.best), `${rupees(g.best_rupees)} then${Math.round(g.given_back) ? `, ₹${Math.round(g.given_back).toLocaleString("en-IN")} given back since` : ""}`);
-    show(facts.stop, price(position.stop), g.protected ? "Moved up to what you paid" : `Moves up to what you paid once it reaches ${price(g.protects_at)}`);
+    show(facts.stop, price(position.stop), g.protected ? "Moved up to what you paid" : g.protects_at === null ? "It stays there with this after-buy model" : `Moves up to what you paid once it reaches ${price(g.protects_at)}`);
     const all = JSON.stringify(g.signs);
     if (signs.dataset.text !== all) {
       signs.dataset.text = all;
@@ -60,7 +60,9 @@ const Guide = (() => {
     toggle.setAttribute("aria-checked", state.on);
     box.classList.toggle("on", state.on);
     put(text, state.text);
-    pair.hidden = earlyRow.hidden = !state.on;
+    const model = message.models?.sell.chosen, rules = !model || model === "trend" || model === "mixed";
+    pair.hidden = !state.on || Boolean(message.auto?.on); // auto mode sells whatever the guide's mode
+    earlyRow.hidden = !state.on || !rules;
     modes[0].setAttribute("aria-pressed", !state.full);
     modes[1].setAttribute("aria-pressed", state.full);
     early.checked = state.early;

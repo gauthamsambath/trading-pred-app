@@ -1,9 +1,9 @@
 """Auto mode: buys and sells in the paper account by itself, following the signal screen.
 
-It adds no rules of its own. It buys when the screen says BUY on the index on screen, and sells at
-the screen's stop, target or closing time, so every loss limit on the screen holds here too. The
-after-buy guide decides for itself whether it sells or only suggests. Auto mode is only ever given
-the paper trading window, so it cannot reach a real account.
+It adds no rules of its own. It buys when the screen says BUY on the index on screen, and sells when
+the screen says SELL. Which models say so is chosen in `models`, and every loss limit on the screen
+holds here too. Auto mode is only ever given the paper trading window, so it cannot reach a real
+account.
 """
 
 import json
@@ -34,13 +34,15 @@ class Auto:
                 self.on = json.loads(file.read_text(encoding="utf-8"))["on"] is True
             except (ValueError, KeyError, TypeError):
                 log.warning("%s could not be read, so auto mode starts switched off", file.name)
+        desk.hands_free = self.on
 
     def switch(self, on) -> None:
         if type(on) is not bool:
             raise CollectorError("Auto mode can only be on or off.")
         if on and self._desk.following != PAPER:
             self._desk.follow_app(PAPER)
-        self.on, self._problem = on, ""
+        self.on = self._desk.hands_free = on
+        self._problem = ""
         if self._file:
             self._saver.save(self._file, {"on": on})
 
@@ -58,8 +60,8 @@ class Auto:
             self._problem = str(error)
 
     def _sell(self, now: datetime) -> None:
-        if self._desk.should_sell_paper:
-            self._window.sell_held(now, auto=True)
+        if seller := self._desk.paper_seller:
+            self._window.sell_held(now, auto=True, by=f"auto mode, {seller}")
         self._problem = ""
 
     def _buy(self, now: datetime) -> None:
@@ -71,7 +73,8 @@ class Auto:
         if minute == self._tried:
             return
         self._tried = minute
-        self._window.trade(BUY, *wanted, None, now, True)
+        by = f"auto mode, {self._desk.paper_buyer(wanted[1])}"
+        self._window.trade(BUY, *wanted, None, now, True, by)
         self._problem = ""
 
     def snapshot(self, now: datetime) -> dict:
@@ -88,16 +91,12 @@ class Auto:
         if account.waiting:
             return "On. An order is on its way."
         if account.holding:
-            text = "On. Holding, and it sells by itself at its stop, target or closing time"
-            guide = self._desk.guide
-            if guide.on and guide.full:
-                return f"{text}, or when the after-buy guide says so."
-            if guide.on:
-                return f"{text}. The after-buy guide only suggests, so its sales are up to you."
-            return f"{text}."
+            name = self._desk.models.name("sell")
+            return f"On. Holding, and it sells by itself when {name} or a safety rule says so."
         if self._desk.following != PAPER:
             return "On, but not buying while the screen follows Zerodha. Switch to Paper."
         name, blocked = self._desk.paper_outlook(now)
         if blocked:
             return f"On, but not buying {name} now. {blocked}"
-        return f"On. Watching {name}, and it buys by itself when the screen says BUY."
+        model = self._desk.models.name("buy")
+        return f"On. Watching {name}, and it buys by itself when {model} says so."

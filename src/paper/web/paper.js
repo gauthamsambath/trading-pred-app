@@ -173,6 +173,7 @@
       state = message;
       draw();
       Replay.draw(message.replay, send);
+      Models.draw(message.models, send);
       Auto.draw(message.auto, send);
       if (asked) ask();
     };

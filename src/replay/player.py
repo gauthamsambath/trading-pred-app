@@ -9,7 +9,7 @@ import asyncio
 import logging
 import random
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -21,7 +21,8 @@ from display.board import Board
 from display.chart import Chart
 from display.desk import Desk
 from display.guide import Choice, Guide
-from display.pair import PairTrial, pair_trials
+from display.models import MIXED, TREND, Models, on_this_computer
+from display.pair import pair_trials
 from display.record import let_winners_run, trial_rules
 from display.server import Screen
 from display.trial import Trials
@@ -41,21 +42,31 @@ FASTEST = 300
 STEP = 5  # the market is never moved by more than this many seconds at once
 BUSY_SECONDS = 0.35  # a slow computer plays a little slower, instead of freezing the screen
 RANDOM_TRIES = 8
+CHOICES = {
+    "mixed": {"buy": MIXED, "sell": MIXED},
+    "simple": {"buy": TREND, "sell": TREND},
+    "trained": {"buy": "buy-a", "sell": "sell-a"},
+    "rules": {"buy": "buy-a", "sell": "sell-rules-1"},
+}
 
 
 class Player:
     def __init__(self, home: Path, folder: Path, shelf: Shelf, api: UpstoxApi | None = None,
-                 models: bool = False):  # fmt: skip
+                 models: Sequence[str] = ()):  # fmt: skip
         """`api` is for the days before the replayed one, on the price chart.
 
-        With `models`, the trained pair trades the paper account that both windows show.
+        `models` are names in CHOICES. Auto mode then starts switched on with the first of them
+        chosen, and a button plays the same day again with the next.
         """
         self._api, self._models = api, models
+        self._next = list(models[1:])
+        self.rounds: list[dict] = []  # how each finished round of this day ended
         self._home, self._folder, self.shelf = home, folder, shelf
         self.playing = self.loading = False
         self.speed = SPEEDS[-1] if models else SPEEDS[0]
         self.problem = ""
         self._task: asyncio.Task | None = None
+        self.desk: Desk | None = None
         self.auto: Auto | None = None
         self.guide: Guide | None = None
         self.trials: Trials | None = None
@@ -73,11 +84,14 @@ class Player:
         window = Window(boards, account, mock=False, replay=True)
         journal = folder / "journal" / f"{past.day}.json"
         ride = let_winners_run(self._home)
-        desk = Desk(boards, False, journal, account, replay=True, ride=ride)
+        models = self._choose(on_this_computer(self._home, boards), boards)
+        desk = Desk(boards, False, journal, account, replay=True, ride=ride, models=models)
+        if not self.desk or past.day != self.past.day:
+            self.rounds = []
         self.chart = Chart(desk, "Replay", self._api, live=False)
         self.past, self.boards, self.window, self.desk = past, boards, window, desk
         # The switches stay as they were when another day is opened, but not when the app is closed.
-        self.auto = Auto(desk, window, on=bool(self.auto and self.auto.on))
+        self.auto = Auto(desk, window, on=self.auto.on if self.auto else bool(self._models))
         choice = self.guide.choice if self.guide else Choice(on=True)
         self.guide = Guide(desk, window, choice=choice)
         self.trials = None
@@ -86,22 +100,24 @@ class Player:
                 boards,
                 folder / "trials",
                 lambda c: depth_on(boards, c),
-                # The pair has the main account when it trades there.
-                **({} if self._models else {"more": pair_trials(self._home)}),
+                more=pair_trials(self._home),
             )
-        self.pair: PairTrial | None = None
-        if self._models:
-            nifty = next(board for board in boards if board.index.id == "NIFTY")
-            made = pair_trials(self._home)(
-                nifty, folder / "models", lambda c: depth_on(boards, c), window=window
-            )
-            if not made:
-                raise CollectorError("The trained models (pair.json) are not on this computer.")
-            self.pair = made[0]
         self._second = 0.0
         self.playing, self.problem = False, ""
         self._show(None)
         self._decide()
+
+    def _choose(self, brains, boards) -> Models:
+        """The models chosen on screen stay chosen when another day is opened."""
+        if {"trained", "rules"} & {*self._models} and not brains:
+            raise CollectorError("The trained models (pair.json) are not on this computer.")
+        models = Models(brains, boards=boards)
+        before = self.desk.models.chosen if self.desk else {}
+        if not before and self._models:
+            before = CHOICES[self._models[0]]
+        for kind, value in before.items():
+            models.choose(kind, value)
+        return models
 
     @property
     def now(self) -> datetime:
@@ -123,11 +139,9 @@ class Player:
         self.window.update(now)
 
     def _decide(self) -> None:
-        self.desk.update(self.now)
+        self.desk.update(self.now, shown_only=self._second % 60 != 0)
         self.auto.update(self.now)
         self.guide.update(self.now)
-        if self.pair:
-            self.pair.update(self.now)
         if self.trials:
             self.trials.update(self.now)
 
@@ -147,8 +161,32 @@ class Player:
             elif self.trials and self.trials.holding:
                 self.trials.update(self.now)
         self._decide()
-        if self.over:
+        if self.over and self.playing:
             self.playing = False
+            self._finish()
+
+    def _finish(self) -> None:
+        chosen, account = self.desk.models.chosen, self.window.account
+        names = [self.desk.models.name(kind) for kind in chosen]
+        self.rounds.append(
+            {
+                "buy": names[0],
+                "sell": names[1],
+                "auto": self.auto.on,
+                "trades": len(self.desk.trades),
+                "rupees": account.cash - account.opening,
+            }
+        )
+
+    def _play_next(self) -> None:
+        """The same day again with the next models, and a fresh account."""
+        if not self._next:
+            raise CollectorError("That button no longer applies.")
+        for kind, value in CHOICES[self._next.pop(0)].items():
+            self.desk.choose_model(kind, value)
+        self.auto.switch(True)
+        self.start(self.past)
+        self.playing = True
 
     # The controls
 
@@ -166,6 +204,8 @@ class Player:
             self.playing, self.problem = not self.over, ""
         elif kind == "restart":
             self.start(self.past)
+        elif kind == "next":
+            self._play_next()
         elif kind == "random":
             self._open(self._random_day)
         elif kind == "open":
@@ -212,9 +252,6 @@ class Player:
             text = "The day is over. Start it again, or open another one."
         elif self.window.account.waiting and not self.playing:
             text = "Paused. Your order fills when you press Play."
-        elif self.pair:
-            text = f"The trained models trade by themselves. {self.pair.thinking()}"
-            text += " You can press Pause or Sell at any time."
         else:
             text = self.past.about(index)
         return {
@@ -229,6 +266,8 @@ class Player:
             "speed": self.speed,
             "speeds": SPEEDS,
             "fastest": FASTEST,
+            "rounds": self.rounds,
+            "next": self._next[0] if self._next else None,
         }
 
 
@@ -276,6 +315,10 @@ class ReplayScreen(Screen):
     @property
     def _auto(self) -> Auto | None:
         return self._player.auto
+
+    @property
+    def _desk(self) -> Desk:
+        return self._player.desk
 
     @property
     def _guide(self) -> Guide | None:

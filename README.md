@@ -164,11 +164,35 @@ When the market is closed, `scripts\open-app.bat` opens a page with your past tr
 - **Signals on live prices are untested.** No model has passed its tests yet. While you follow Paper, a simple trend rule gives signals so there is something to practise with, and the top of the screen says they are untested. While you follow Zerodha, both sides stay off. To switch the untested signals off, set `untested_signals_in_paper = false` in `config.toml`.
 - **The trend rule** is in `display.practice`. In practice, too, signals can start 5 minutes after the practice market opens.
 
+### Choose the models
+
+Two lists at the top of both windows choose who decides. They count for the BUY and SELL on the screen, for auto mode and for the after-buy guide, on live prices and in a replay. They are for paper trades only.
+
+| Model that buys | When it buys |
+|---|---|
+| Simple trend | Its confidence is at or above the line for two minutes. This is how the app starts |
+| Steady, Midday, Midday trend rule | The [rules on trial](#rules-on-trial). Only their buying is used, with the stop of the screen, so results differ from their trial accounts |
+| model-recommend-a | The trained buy model. It buys about once a day |
+| Mixed: any one model | As soon as one of them says buy. If one wants the call and another the put, it waits |
+
+| Model that sells after a buy | When it sells |
+|---|---|
+| Simple trend | The target if there is one, and what the after-buy guide says when that is on |
+| Simple sell rules | Once a trade has been 20 points up, when a third of its best gain is lost. Otherwise it holds to the stop or 3:29 pm. This limits what a winner gives back. In past tests it was about 0.4 points a trade behind holding on, too close to call |
+| model-after-buy-a | When the trained sell model finds holding on worse than selling. **That is rare.** In past tests it sold early in 2 of 365 trades, and the rest ran to the stop or to 3:29 pm. It is not made to take profits |
+| Mixed: any one model | As soon as one of them says sell |
+
+- **Always on, whatever you choose:** the stop, the 10% day loss, and the sale before the close.
+- **What each model says now** is under the lists, and the trades and orders say who bought and who sold.
+- **Only Nifty 50.** For Bank Nifty there is only the simple trend.
+- **More models:** save another trained pair as `pair-b.json` beside `pair.json` in `data\engine\NIFTY`, and `model-recommend-b` and `model-after-buy-b` join the lists. Another kind of model is added in `src\display\models.py`.
+- **None of them is proven** to make money.
+
 ### The after-buy guide
 
 It follows the paper option you hold and says when to sell. Switch it on or off at the top of the signal screen. It starts switched on, in **Suggest only**.
 
-- **Suggest only:** SELL shows on the screen, and you press the button. Auto mode does not follow these suggestions; it keeps to its own stop, target and closing time.
+- **Suggest only:** SELL shows on the screen, and you press the button. With auto mode on, the sale is placed for you in either mode.
 - **Full control:** it sells by itself, also what you bought by hand. It never buys, and it cannot reach Zerodha.
 - **The stop only moves closer.** Once the option could have been sold for `target_points` more than you paid (18 for Nifty 50), the stop moves up to the price you paid. If the price falls back to it, the guide says SELL.
 - **May still reach** and **On a good run** move with the price, the trend, the volatility and the time left. Of 277,000 moments on past Nifty 50 days, about half rose at least to the first within 30 minutes, and one in four to the second. That used estimated option prices. On the few days with real ones, it was 55 to 60% and 34 to 39%. They are not promises, and the price can fall first.
@@ -237,9 +261,9 @@ Press **Open paper trading** on the signal screen. It is a pretend trading accou
 
 Turn on **Auto mode** at the top of the signal screen or the paper trading window, and the app makes the paper trades for you. It is one switch, shown in both places.
 
-- **Buys** when the screen says BUY on the index you have on screen, with the strike and lots the screen shows. It holds one option at a time.
-- **Sells** at the stop, the target, the end of the day, or when the market turns. What the [after-buy guide](#the-after-buy-guide) says is only followed when that is in full control. It also sells an option you bought yourself, and cancels a waiting limit order of yours if that is in the way.
-- **Limits:** the same daily loss limits and confidence line as on the screen. After the loss limit it buys nothing more that day.
+- **Buys** when the [chosen model](#choose-the-models) says BUY on the index you have on screen. It buys as many lots as the money pays for, and holds one option at a time.
+- **Sells** when the chosen after-buy model says SELL, or at the stop, the 10% day loss or the end of the day. It also sells an option you bought yourself, and cancels a waiting limit order of yours if that is in the way.
+- **Limits:** after the 10% day loss it buys nothing more that day. After smaller losses, the simple trend and the trained model ask for more before they buy.
 - **Paper only.** It cannot place an order at Zerodha. It does not buy while the screen follows Zerodha, but still sells what the paper account holds.
 - **The app has to be open** with the laptop awake. Auto mode does not start the app. The switch stays as you left it when you close the app. If you turn it off while holding, selling is up to you again.
 - **Its signals are untested,** like all signals on live prices today. Orders it placed say so in the list of orders.
@@ -284,7 +308,9 @@ Double-click `scripts\replay-day.bat` to trade a past market day as if it were l
 2. Press **Play** and choose a speed from 1× to 75×. At 75× the market day, 9:15 to 3:30, takes five minutes. The slider and the box beside it set any other speed, up to 300×. A slow computer may not keep up with the fastest ones. You can pause at any moment, and pick an option while paused. The order fills when you press **Play**.
 3. The signals and paper trading work as on a live day, and see only what had happened up to that moment.
 
-**Watch the trained models trade.** Double-click `scripts\watch-models.bat`. It opens the signal screen and the paper window side by side, at 75×. Choose the day and press **Play**. The trained models then buy and sell by themselves in the paper account both windows show, and a line under the buttons says what they think. You can pause, or press **Sell** yourself. The models may buy again after that. The meters and the after-buy guide still show the simple trend rule, not the models. Leave auto mode off, because it would trade the same account.
+**Watch the models trade.** Choose them in the two lists, turn **Auto mode** on, and press **Play**. Only the models you chose trade the account on screen. You can change them at any moment, pause, or press **Sell** yourself. `scripts\watch-models.bat` does the same with the trained models already chosen, auto mode on and 75× set.
+
+**Compare models on one day.** `replay --models mixed simple trained` starts with Mixed. When the day is over, a button plays it again with the next choice and a fresh account. The result of every round of that day stays in a table at the top.
 
 The line under the buttons says which prices are real:
 
@@ -297,7 +323,7 @@ The line under the buttons says which prices are real:
 - **Inside a minute:** one-minute prices give the open, high, low and close. The path between them, and the gap between buyers and sellers, are filled in, so do not read anything into moves of a few seconds.
 - **Expired contracts:** Upstox removes a contract from its list after it expires. A day opened before that keeps its real option prices for good. Nifty 50 contracts expire weekly, so open a day within the week if you want to keep it.
 - **Lot sizes** of older days are today's, because that is what you would trade now.
-- **Signals** come from the same simple trend rule as on live prices, which is untested.
+- **Signals** come from the models you chose, as on live prices.
 - **New days** are not fetched between 9:00 am and 3:45 pm on weekdays, so that live prices are never disturbed. Days you have opened before still work.
 - **Training:** nothing from a replay is used for training. The engine already has these days.
 

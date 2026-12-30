@@ -14,6 +14,7 @@
       if (Date.now() < problemUntil) message.notice ||= notice.textContent;
       View.render(message);
       Replay.draw(message.replay, send);
+      Models.draw(message.following === "paper" && message.models, send);
       Auto.draw(message.auto, send);
       Guide.draw(message, send);
     };

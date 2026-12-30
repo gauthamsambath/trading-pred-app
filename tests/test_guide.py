@@ -73,10 +73,12 @@ def test_full_control_sells_and_the_trade_says_why(tmp_path):
     m.step(TARGET + 5)
     m.step(-1)
     m.step(-1)
-    assert m.account.holding is None and m.account.orders[-1].by == "the after-buy guide"
+    assert m.account.holding is None and m.account.orders[-1].by == (
+        "the after-buy guide, Simple trend"
+    )
     (trade,) = m.desk.trades
     assert trade["why"] == "protect" and trade["best"] >= entry + TARGET
-    assert m.paper.snapshot(m.now)["orders"][0]["note"] == "By the after-buy guide"
+    assert m.paper.snapshot(m.now)["orders"][0]["note"] == "By the after-buy guide, Simple trend"
     assert Account(tmp_path / "paper", m.now.date(), 1, lambda c: None).orders[-1].by
     m.file.with_name(f"{m.file.stem}-paper.json").rename(tmp_path / f"{m.now.date()}-paper.json")
     assert len(read_trades(tmp_path, "BANKNIFTY")) == 1
@@ -129,16 +131,12 @@ def test_off_changes_nothing(tmp_path):
     assert call(m.step(-1))[0] == "SELL"
 
 
-def test_auto_mode_leaves_suggestions_to_you(tmp_path):
+def test_auto_mode_sells_on_what_the_guide_says_in_either_mode(tmp_path):
     m = Guided(tmp_path, auto=True)
     m.hold()
-    assert "only suggests" in m.text()
+    assert "Auto mode is on" in m.guide.snapshot()["text"]
     m.step(TARGET + 5)
-    m.step(-1)
-    m.step(-1)
     assert m.account.holding
-    m.guide.switch("full", True)
-    assert "or when the after-buy guide says so" in m.text()
     m.step(-1)
     m.step(-1)
     assert m.account.holding is None

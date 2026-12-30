@@ -1,0 +1,274 @@
+"""Choosing the model that buys and the one that sells, and mixing them."""
+
+import json
+
+import numpy as np
+import pytest
+from test_auto import Hands
+from test_display import SPOT
+from test_pair import line, pair
+from test_replay import DAY, run, shelf
+
+from collector.config import CollectorError
+from display.models import MIXED, TREND, Models
+from display.server import PAPER, SIGNALS
+from engine.features import NAMES
+from engine.pair import PATH_NAMES
+from replay.player import Player, ReplayScreen
+
+EAGER = line(NAMES, is_call=3.0)  # always wants the call
+NEVER = line(NAMES, shift=-9.0)
+STAYS = line((*NAMES, *PATH_NAMES), shift=0.5)
+LEAVES = line((*NAMES, *PATH_NAMES), shift=-3.0)  # wants to sell once it may speak
+
+
+def replay(folder, buy=EAGER, leave=STAYS, models=()) -> Player:
+    pair(buy, leave).save(folder / "data" / "engine" / "NIFTY" / "pair.json")
+    made = Player(folder, folder / "trades", shelf(folder), models=models)
+    made.start(made.shelf.load(DAY))
+    return made
+
+
+def hand_buy(made):
+    order = {"type": "buy", "side": "call", "strike": 25_300.0, "lots": 1, "limit": None}
+    made.window.act(order, made.now)
+    made.move(5)
+    assert made.window.account.holding
+
+
+def orders(made):
+    return [(o.action, o.by) for o in made.window.account.orders]
+
+
+def test_both_lists_start_on_the_simple_trend_and_offer_the_trained_models(tmp_path):
+    made = replay(tmp_path)
+    choices = made.desk.model_choices(made.now)
+    assert [o["id"] for o in choices["buy"]["options"]] == [
+        TREND, "steady-1", "midday-1", "midday-trend-1", "buy-a", MIXED,
+    ]  # fmt: skip
+    assert [o["id"] for o in choices["sell"]["options"]] == [
+        TREND, "sell-rules-1", "sell-a", MIXED,
+    ]  # fmt: skip
+    assert choices["buy"]["chosen"] == choices["sell"]["chosen"] == TREND
+    with pytest.raises(CollectorError):
+        made.desk.choose_model("buy", "sell-a")
+    with pytest.raises(CollectorError):
+        made.desk.choose_model("other", TREND)
+
+
+def test_a_second_pair_appears_as_b(tmp_path):
+    pair(NEVER, STAYS).save(tmp_path / "data" / "engine" / "NIFTY" / "pair-b.json")
+    made = replay(tmp_path)
+    names = [o["name"] for o in made.desk.models.options("sell")]
+    assert "model-after-buy-a" in names and "model-after-buy-b" in names
+
+
+def test_only_the_chosen_models_trade_the_account_on_screen(tmp_path):
+    made = replay(tmp_path)
+    made.auto.switch(True)
+    made.desk.choose_model("buy", "midday-1")
+    run(made, 30 * 60, 30)
+    assert not made.window.account.orders  # the trained model wants to buy, but is not chosen
+    made.desk.choose_model("buy", "buy-a")
+    run(made, 33 * 60, 5)
+    assert orders(made)[0] == ("buy", "auto mode, model-recommend-a")
+    state = made.desk.snapshot(made.now)
+    assert state["sides"]["call"]["confidence"] is None and state["position"]["buyer"]
+
+
+def test_the_trained_model_decides_the_sale_of_what_you_bought(tmp_path):
+    made = replay(tmp_path, NEVER, LEAVES)
+    made.desk.choose_model("sell", "sell-a")
+    run(made, 1200, 30)
+    hand_buy(made)
+    held = made.desk.snapshot(made.now)["position"]
+    assert held["target"] is None and held["guide"]["protects_at"] is None
+    run(made, made._second + 150, 5)
+    state = made.desk.snapshot(made.now)
+    assert state["sides"]["call"]["status"] == "SELL"
+    assert "model-after-buy-a says" in state["sides"]["call"]["why"]
+    assert made.window.account.holding  # auto mode is off and the guide only suggests
+    made.auto.switch(True)
+    made.move(10)
+    assert orders(made)[-1] == ("sell", "auto mode, model-after-buy-a")
+    trade = made.desk.trades[0]
+    assert (trade["buyer"], trade["seller"]) == ("you", "model-after-buy-a")
+
+
+def test_the_simple_choice_ignores_the_trained_sell_model_and_mixed_does_not(tmp_path):
+    made = replay(tmp_path, NEVER, LEAVES)
+    made.auto.switch(True)
+    made.desk.choose_model("buy", "midday-1")
+    run(made, 1200, 30)
+    hand_buy(made)
+    run(made, made._second + 150, 5)
+    assert made.window.account.holding or made.desk.trades[0]["seller"] != "model-after-buy-a"
+    made = replay(tmp_path / "mixed", NEVER, LEAVES)
+    made.auto.switch(True)
+    made.desk.choose_model("buy", "midday-1")
+    made.desk.choose_model("sell", MIXED)
+    run(made, 1200, 30)
+    hand_buy(made)
+    run(made, made._second + 150, 5)
+    made.move(10)
+    assert made.desk.trades[0]["seller"] == "model-after-buy-a"
+
+
+def test_mixed_buys_when_one_model_wants_to_but_not_when_two_disagree(tmp_path, monkeypatch):
+    made = replay(tmp_path)
+    made.desk.choose_model("buy", MIXED)
+    ways = {"steady-1": 0, "midday-1": 0, "midday-trend-1": 0, "buy-a": 0}
+    for model in made.desk.models.active("buy", "NIFTY"):
+        monkeypatch.setattr(model, "way", lambda *_, name=model.id: ways[name])
+    monkeypatch.setattr("display.practice.chance", lambda trend, base=0: 0.1)
+    live = made.desk.live["NIFTY"]
+    run(made, 20 * 60, 30)
+    assert not any(live.buy.values())
+    ways["midday-1"] = -1
+    run(made, 21 * 60, 30)
+    assert live.buy == {"call": False, "put": True} and live.said["put"] == ["midday-1"]
+    assert "Midday rule says" in made.desk.snapshot(made.now)["sides"]["put"]["why"]
+    ways["buy-a"] = 1
+    run(made, 22 * 60, 30)
+    assert not any(live.buy.values())
+    assert "another the put" in made.desk.snapshot(made.now)["sides"]["put"]["why"]
+
+
+def test_the_simple_sell_rules_protect_a_gain_of_20_points(tmp_path):
+    made = replay(tmp_path, NEVER)
+    made.desk.choose_model("sell", "sell-rules-1")
+    run(made, 1200, 30)
+    hand_buy(made)
+    held, (rules,) = made.desk.position, made.desk.models.active("sell", "NIFTY")
+    board, first = made.desk.live["NIFTY"].board, held.bar
+
+    def after(*gains):
+        path = board.path(0, held.strike)
+        path[first : first + len(gains)] = [held.entry + gain for gain in gains]
+        return rules.leaves(held, first + len(gains) - 1)
+
+    assert not after(5, 19, 2)  # never 20 points up
+    assert not after(5, 30, 21) and "Sells at 20.0 or less" in rules.holding_says(held, first + 2)
+    assert after(5, 30, 19)
+    assert not after(30) and "Just bought" in rules.holding_says(held, first - 1)
+
+
+def test_every_choice_keeps_the_stop_and_the_close(tmp_path):
+    made = replay(tmp_path, NEVER, STAYS)
+    made.desk.choose_model("sell", "sell-a")
+    run(made, 1200, 30)
+    hand_buy(made)
+    held = made.desk.position
+    assert made.desk.levels(held) == (held.entry - 12, None)
+    held.entry = 1.0  # so that no stop comes first
+    made._second = 374 * 60 - 60  # straight to the end of the day
+    run(made, 374 * 60 - 5, 5)
+    assert made.desk.paper_seller == ""
+    run(made, 374 * 60 + 5, 5)
+    assert made.desk.position.sell == "time" and made.desk.paper_seller == "the end of the day"
+
+
+def test_the_days_loss_limit_sells_what_is_held_and_ends_buying(tmp_path):
+    m = Hands(tmp_path)
+    m.bought()
+    held = m.desk.position
+    # Lost earlier today, so that this trade reaches 10% before its own stop.
+    sold = {"rupees": -4_700.0, "why": None, "bars": [0, 1], "index": "BANKNIFTY", "side": "put"}
+    sold |= {"strike": 63_300.0, "lots": 1, "entry": 800.0, "exit": 650.0, "best": None}
+    m.desk.trades.append(sold | {"bought_ms": 0, "sold_ms": 0})
+    m.tick(m.time + 0.1, m.spot - 25)
+    assert held.sell == "loss" and m.desk.paper_seller == "the day’s loss limit"
+    m.tick(m.time + 0.05, m.spot)
+    assert m.account.holding is None and m.desk.trades[-1]["why"] == "loss"
+    assert m.desk.permission(m.desk.live["BANKNIFTY"]) is None
+
+
+def test_auto_mode_buys_all_the_lots_the_money_pays_for(tmp_path):
+    m = Hands(tmp_path)
+    m.account.reset(200_000, m.now)
+    lots = m.bought().account.holding.lots
+    cost = m.account.fills[0].price * 30
+    assert lots == int(200_000 * 0.98 // cost) and lots > 1
+
+
+def test_bank_nifty_says_that_a_nifty_model_does_not_know_it(tmp_path):
+    made = replay(tmp_path)
+    made.desk.act({"type": "index", "value": "BANKNIFTY"}, made.now)
+    made.desk.choose_model("buy", "buy-a")
+    run(made, 20 * 60, 30)
+    assert "does not know" in made.desk.snapshot(made.now)["sides"]["call"]["why"]
+    (line,) = made.desk.model_choices(made.now)["buy"]["says"]
+    assert line["name"] == "Bank Nifty" and "nothing is bought" in line["text"]
+
+
+def test_the_choice_stays_for_the_next_day_and_after_a_restart(tmp_path):
+    made = replay(tmp_path)
+    made.desk.choose_model("buy", MIXED)
+    made.act({"do": "restart"})
+    assert made.desk.models.chosen == {"buy": MIXED, "sell": TREND}
+    file = tmp_path / "models.json"
+    Models(file=file).choose("buy", "midday-1")
+    assert Models(file=file).chosen["buy"] == "midday-1"
+    file.write_text(json.dumps({"buy": "buy-z", "sell": TREND}))
+    assert Models(file=file).chosen["buy"] == TREND  # that model is no longer here
+
+
+def test_both_windows_show_and_change_the_same_choice(tmp_path):
+    made = replay(tmp_path)
+    run(made, 20 * 60, 30)
+    screen = ReplayScreen(made)
+    screen._act(PAPER, {"type": "model", "kind": "buy", "value": "buy-a"})
+    for path in (SIGNALS, PAPER):
+        models = json.loads(screen._state(path))["models"]
+        assert models["buy"]["chosen"] == "buy-a"
+        assert "Call +3.00 points" in models["buy"]["says"][0]["text"]
+    hand_buy(made)
+    screen._act(SIGNALS, {"type": "model", "kind": "sell", "value": MIXED})
+    run(made, made._second + 120, 5)
+    says = json.loads(screen._state(SIGNALS))["models"]["sell"]["says"]
+    assert "Holding on is worth +0.50" in says[1]["text"]
+
+
+def test_watching_the_models_starts_with_them_chosen_and_auto_mode_on(tmp_path):
+    with pytest.raises(CollectorError, match="pair.json"):
+        made = Player(tmp_path, tmp_path / "trades", shelf(tmp_path), models=["trained"])
+        made.start(made.shelf.load(DAY))
+    (tmp_path / "config.toml").write_text("[display]\ntrial_rules_in_paper = true\n")
+    made = replay(tmp_path, models=["trained"])
+    assert made.speed == 75 and made.auto.on
+    assert made.desk.models.chosen == {"buy": "buy-a", "sell": "sell-a"}
+    run(made, 33 * 60, 10)
+    assert orders(made)[0][0] == "buy"
+    # The same models trade a trial account beside it, and must do the same there.
+    trial = made.trials.all[0].account
+    ours = [(f.action, f.contract, f.lots) for f in made.window.account.fills]
+    theirs = [(f.action, f.contract, f.lots) for f in trial.fills]
+    assert ours[:1] == theirs[:1] and np.isclose(
+        made.window.account.fills[0].price, trial.fills[0].price
+    )
+
+
+def test_a_day_can_be_played_with_one_choice_after_another(tmp_path):
+    made = replay(tmp_path, models=["mixed", "trained"])
+    assert made.auto.on and made.desk.models.chosen == {"buy": MIXED, "sell": MIXED}
+    made.act({"do": "play"})
+    made._second = made._length - 30
+    run(made, made._length, 5)
+    state = made.snapshot("NIFTY")
+    assert state["over"] and state["next"] == "trained"
+    assert [r["buy"] for r in state["rounds"]] == ["any one model"]
+    made.act({"do": "next"})
+    assert made.playing and made._second == 0 and not made.window.account.orders
+    assert made.desk.models.chosen == {"buy": "buy-a", "sell": "sell-a"}
+    state = made.snapshot("NIFTY")
+    assert state["next"] is None and len(state["rounds"]) == 1
+    with pytest.raises(CollectorError):
+        made.act({"do": "next"})
+
+
+def test_zerodha_keeps_the_simple_trend(tmp_path):
+    m = Hands(tmp_path, on=False)
+    m.desk.choose_model("buy", "midday-1")
+    m.act(type="follow", value="zerodha")
+    m.walk(20, 0, SPOT)
+    assert m.desk.snapshot(m.now)["sides"]["call"]["confidence"] is not None
