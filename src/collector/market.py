@@ -1,7 +1,7 @@
 """Indian market time, trading sessions and index expiry rules."""
 
 import calendar
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -23,6 +23,9 @@ CLOSING_TIMES = (
 EXPIRING_CLOSE = time(15, 30)
 # Weekly Nifty 50 options expired on Thursdays before this day, and on Tuesdays since.
 TUESDAY_EXPIRY_FROM = date(2025, 9, 1)
+# Holidays with only an hour of Diwali trading, on what would be an expiry day. Nothing expires
+# on them. Checked against prices: options ended at 5 paise on 20 October 2025.
+NO_EXPIRY = {date(2025, 10, 21)}
 
 
 @dataclass(frozen=True)
@@ -85,6 +88,13 @@ def expiry_weekday(year: int, month: int) -> int:
     return calendar.THURSDAY
 
 
+def _last_open(days: list[date], day: date) -> date:
+    """`day` itself, or else the last day before it on which options could expire."""
+    while day in NO_EXPIRY or (days[0] <= day <= days[-1] and day not in days):
+        day -= timedelta(days=1)
+    return day
+
+
 def monthly_expiries(trading_days: Iterable[date]) -> list[date]:
     """Monthly expiries covering `trading_days`, plus the three months after them.
 
@@ -100,8 +110,7 @@ def monthly_expiries(trading_days: Iterable[date]) -> list[date]:
         day = date(year, month, calendar.monthrange(year, month)[1])
         while day.weekday() != expiry_weekday(year, month):
             day -= timedelta(days=1)
-        if days[0] <= day <= days[-1]:
-            day = days[bisect_right(days, day) - 1]
+        day = _last_open(days, day)
         expiries.append(day)
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     return expiries
@@ -120,8 +129,7 @@ def weekly_expiries(trading_days: Iterable[date]) -> list[date]:
     while monday <= days[-1] + timedelta(days=35):
         late = monday >= TUESDAY_EXPIRY_FROM
         day = monday + timedelta(days=calendar.TUESDAY if late else calendar.THURSDAY)
-        if days[0] <= day <= days[-1]:
-            day = days[bisect_right(days, day) - 1]
+        day = _last_open(days, day)
         if day >= days[0]:
             expiries.append(day)
         monday += timedelta(days=7)
