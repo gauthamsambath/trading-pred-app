@@ -144,6 +144,8 @@ Your capital and lots are in `config.toml` under `[engine]`. The target, stop an
 
 Double-click `scripts\practice-app.bat` to try it on simulated prices at any hour. `scripts\open-app.bat` opens it on live Upstox prices during market hours. Closing the black window stops the app. Your trades and capital for the day are saved and come back when you open it again.
 
+When the market is closed, `scripts\open-app.bat` opens a page with your past trades instead, one day at a time. You can only look there, not trade. It closes by itself at 8 am, so it is never in the way of the live app.
+
 - **Index:** choose Nifty 50 or Bank Nifty at the top left. The app opens on Nifty 50. Both are followed all the time, so changing is instant. While you hold an option the screen stays on its index. The daily loss limit counts trades in both together.
 - **Bars and line:** a bar is the confidence that the trade reaches its target before its stop. The line is the confidence needed right now, and it rises as the day's losses grow. BUY shows after two finished minutes in a row above the line.
 - **Strike:** each side shows the strike the backtest would buy: the first in-the-money one, or a cheaper one if that costs more than `max_premium`.
