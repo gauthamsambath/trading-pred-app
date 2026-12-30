@@ -17,6 +17,7 @@
       Models.draw(message.following === "paper" && message.models, send);
       Auto.draw(message.auto, send);
       Guide.draw(message, send);
+      Patterns.draw(message, send);
     };
     socket.onclose = () => {
       say("The app has stopped, so this screen is frozen. Start the app again.");

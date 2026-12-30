@@ -211,3 +211,42 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #guide .signs ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 24px; }
 #guide .signs li { display: flex; gap: 8px; }
 #guide .signs li span { color: var(--ink); font-size: 15px; }
+
+#patterns { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 8px; }
+#patterns .body { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 1.9fr); gap: 12px 28px; margin-top: 4px; }
+#patterns p { margin: 6px 0 0; }
+#patterns .title { font: 600 24px/1.2 var(--signs); }
+#patterns .words span, #patterns .others, #patterns figcaption { color: var(--soft); }
+#patterns .past { font-size: 15px; }
+#patterns .others { font-size: 15px; }
+#patterns .choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: var(--panel); }
+#patterns .choice small { flex: 1 1 100%; color: var(--soft); font-size: 14px; }
+#patterns .choice b { flex: 1 1 100%; }
+#patterns[data-suggests="sell"] .choice { box-shadow: inset 4px 0 0 var(--sell); }
+#patterns[data-suggests="hold"] .choice { box-shadow: inset 4px 0 0 var(--hold); }
+#patterns .follow { background: var(--sell); border-color: var(--sell); color: #fff; }
+#patterns button:disabled { opacity: .6; cursor: default; }
+#patterns .pictures { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.6fr); gap: 16px; align-items: start; }
+#patterns figcaption { font-weight: 500; font-size: 14px; }
+#patterns svg { display: block; width: 100%; height: auto; }
+#patterns svg path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+#patterns .edge { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 6 5; }
+#patterns .price { stroke: var(--ink); stroke-width: 3; }
+#patterns .next { stroke-width: 3; stroke-dasharray: 2 6; }
+#patterns .up { stroke: var(--gain); }
+#patterns .down { stroke: var(--loss); }
+#patterns svg .tip.up, #patterns .body.up { fill: var(--gain); }
+#patterns svg .tip.down, #patterns .body.down { fill: var(--loss); }
+#patterns svg .tip { stroke: none; }
+#patterns rect { stroke: none; opacity: .6; }
+#patterns .wick { opacity: .6; }
+#patterns .grid { stroke: var(--rule); }
+#patterns .bought { stroke: var(--hold); stroke-width: 2; }
+#patterns .aim { stroke-width: 2; stroke-dasharray: 2 5; }
+#patterns .shape { stroke: var(--ink); stroke-width: 2.5; }
+#patterns .turn { fill: var(--bg); stroke: var(--ink); stroke-width: 2.5; }
+#patterns .broke { fill: var(--bg); stroke-width: 3; }
+#patterns text { fill: var(--soft); font: 500 12px var(--words); }
+#patterns .strong { fill: var(--ink); font-weight: 600; }
+@media (max-width: 1000px) { #patterns .body { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { #patterns .pictures { grid-template-columns: minmax(0, 1fr); } }
