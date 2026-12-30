@@ -46,7 +46,9 @@ def test_both_lists_start_on_the_simple_trend_and_offer_the_trained_models(tmp_p
     assert [o["id"] for o in choices["buy"]["options"]] == [
         TREND, "steady-1", "midday-1", "midday-trend-1", "buy-a", MIXED,
     ]  # fmt: skip
-    assert [o["id"] for o in choices["sell"]["options"]] == [TREND, "sell-a", MIXED]
+    assert [o["id"] for o in choices["sell"]["options"]] == [
+        TREND, "sell-rules-1", "sell-a", MIXED,
+    ]  # fmt: skip
     assert choices["buy"]["chosen"] == choices["sell"]["chosen"] == TREND
     with pytest.raises(CollectorError):
         made.desk.choose_model("buy", "sell-a")
@@ -130,6 +132,25 @@ def test_mixed_buys_when_one_model_wants_to_but_not_when_two_disagree(tmp_path, 
     run(made, 22 * 60, 30)
     assert not any(live.buy.values())
     assert "another the put" in made.desk.snapshot(made.now)["sides"]["put"]["why"]
+
+
+def test_the_simple_sell_rules_protect_a_gain_of_20_points(tmp_path):
+    made = replay(tmp_path, NEVER)
+    made.desk.choose_model("sell", "sell-rules-1")
+    run(made, 1200, 30)
+    hand_buy(made)
+    held, (rules,) = made.desk.position, made.desk.models.active("sell", "NIFTY")
+    board, first = made.desk.live["NIFTY"].board, held.bar
+
+    def after(*gains):
+        path = board.path(0, held.strike)
+        path[first : first + len(gains)] = [held.entry + gain for gain in gains]
+        return rules.leaves(held, first + len(gains) - 1)
+
+    assert not after(5, 19, 2)  # never 20 points up
+    assert not after(5, 30, 21) and "Sells at 20.0 or less" in rules.holding_says(held, first + 2)
+    assert after(5, 30, 19)
+    assert not after(30) and "Just bought" in rules.holding_says(held, first - 1)
 
 
 def test_every_choice_keeps_the_stop_and_the_close(tmp_path):

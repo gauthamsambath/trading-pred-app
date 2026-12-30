@@ -136,7 +136,7 @@ class Desk:
         self.mock, self._replay = mock, replay
         self._file, self._paper, self._untested, self._record = file, paper, untested, record
         self._zerodha, self._ride = zerodha, ride
-        self.models = models or Models()
+        self.models = models or Models(boards=boards)
         self.hands_free = False  # whether auto mode acts on what the screen says
         self._buyer = ""  # who asked for the paper order that is on its way
         self.guide = Choice()  # for paper trades only, because its rules are not proven

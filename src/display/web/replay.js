@@ -33,7 +33,7 @@ const Replay = (() => {
   const next = make("button", { type: "button", className: "play", onclick: () => act("next") });
   const rounds = make("table");
   const money = (v) => `${Math.round(v) < 0 ? "−" : "+"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
-  const NAMES = { mixed: "Mixed", simple: "Simple trend", trained: "Trained models" };
+  const NAMES = { mixed: "Mixed", simple: "Simple trend", trained: "Trained models", rules: "trained buying and simple sell rules" };
   const title = make("b"), text = make("span");
   box.append(form, random, play, speeds, own, again, next, make("p", {}, title, " ", text), rounds);
 
