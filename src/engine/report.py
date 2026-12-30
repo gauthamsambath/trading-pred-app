@@ -5,7 +5,6 @@ from html import escape
 
 import numpy as np
 
-from .account import MAX_LOTS
 from .day import EXIT_BAR, FIRST_SIGNAL, PARTS, clock
 from .evening import Evening, RecipeResult
 from .gate import conditions, money
@@ -174,10 +173,10 @@ def _years(evening: Evening) -> str:
              "Days too poor to buy"]  # fmt: skip
     return (
         "<h2>If each day's money was carried into the next</h2>"
-        f"<p>Each year starts with {money(evening.settings.capital)}. One more lot is bought for "
-        "every time the account grows by that much, up to "
-        f"{MAX_LOTS} lots, and larger orders pay more slippage. The other tables start every day "
-        "with fresh money.</p>" + _table(heads, rows, set(range(2, 8)))
+        f"<p>Each year starts with {money(evening.settings.capital)}. Each trade "
+        "buys as many whole lots as the account can pay for, so gains and losses both compound. "
+        "Larger orders pay more slippage. The other tables start every day with fresh money and "
+        "trade the lots set in config.toml.</p>" + _table(heads, rows, set(range(2, 8)))
     )
 
 

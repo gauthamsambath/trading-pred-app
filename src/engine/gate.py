@@ -99,10 +99,14 @@ def backtest_checks(
     return checks
 
 
-def account_checks(years: list[Year]) -> list[Check]:
-    """An account that keeps its gains and losses must grow, without a fall nobody would sit out."""
+def account_checks(years: list[Year], fixed: list[Year]) -> list[Check]:
+    """An account that keeps its gains and losses must grow, without a fall nobody would sit out.
+
+    `years` buys every lot it can pay for, where even a good method falls very far at times. So
+    the fall is measured in `fixed`, which always trades the lots in config.toml, as the app does.
+    """
     average, start = growth(years), years[0].start
-    fall = max(year.fall for year in years)
+    fall = max(year.fall for year in fixed)
     return [
         Check(
             "Grows an account carried from day to day",
@@ -110,7 +114,7 @@ def account_checks(years: list[Year]) -> list[Check]:
             f"{money(start)} became {money(start * np.exp(average))} in a typical year",
         ),
         Check(
-            f"That account never falls more than {DEEPEST_FALL:.0%}",
+            f"Trading fixed lots, it never falls more than {DEEPEST_FALL:.0%}",
             fall <= DEEPEST_FALL,
             f"deepest fall {fall:.0%}",
         ),

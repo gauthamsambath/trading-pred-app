@@ -46,7 +46,7 @@ RULES = [
     ("Level or in profit", "55%"),
     ("Down 0 to 5%", "55 to 65%"),
     ("Down 5 to 10%", "65 to 75%"),
-    ("Down 10% or more", "Stop, or 85% once"),
+    ("Down 10% or more", "Stop for the day"),
 ]
 SELL = {
     "stop": "Your stop was hit. Sell now to keep the loss small.",
@@ -90,12 +90,6 @@ class Live:
     judged: int = -1  # last finished bar that was used for a signal
     readings: dict | None = None
     shown: dict[str, str] = field(default_factory=lambda: dict.fromkeys(SIDES, "OFF"))
-
-    @property
-    def worst(self) -> float:
-        """Rupees lost on one lot when a trade hits its stop."""
-        s = self.board.settings
-        return self.board.lot_size * (s.stop_points + 4 * s.slippage_points)
 
 
 def when(milliseconds: int) -> str:
@@ -171,7 +165,7 @@ class Desk:
 
     def risk(self, live: Live) -> DayRisk:
         """All of today's trades count, whichever index they were in."""
-        risk = DayRisk(self.capital, live.board.settings.lots, live.worst)
+        risk = DayRisk(self.capital, live.board.settings.lots)
         for trade in self.trades:
             risk.record(trade["rupees"])
         return risk
@@ -713,7 +707,7 @@ class Desk:
     def _rule(self, risk: DayRisk, allowed: Permission | None) -> dict:
         down = round(-risk.result / risk.capital, 9)
         if down >= STOP_AT:
-            title, place = "Stopped, unless 85% sure", 4
+            title, place = "Stopped for today", 4
         elif down >= CAUTION_AT:
             title, place = "Caution", 3
         elif down > 0:

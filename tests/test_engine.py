@@ -16,7 +16,7 @@ from collector.market import IST, at
 from collector.storage import TICK_SCHEMA, write_parquet
 from engine import cli, upstox_index
 from engine.account import carry, growth
-from engine.costs import round_trip
+from engine.costs import extra_for_size, round_trip
 from engine.day import (
     EXIT_BAR,
     FIRST_SIGNAL,
@@ -164,7 +164,7 @@ def test_features_never_use_the_future():
 
 
 def test_the_line_rises_with_losses_and_eases_after_wins():
-    risk = DayRisk(50_000, 4, 1_140)
+    risk = DayRisk(50_000, 4)
     assert risk.permission(0.4).line == pytest.approx(0.55)
     for _ in range(3):
         risk.record(500)
@@ -172,10 +172,10 @@ def test_the_line_rises_with_losses_and_eases_after_wins():
     risk.record(-3_500)  # now 2,000 down, which is 4%
     assert risk.permission(0.4).line == pytest.approx(0.63)
     risk.record(-500)  # 5% down
-    assert (risk.permission(0.4).line, risk.permission(0.4).lots) == (pytest.approx(0.65), 2)
-    risk.record(-2_500)  # 10% down is 5,000, but one more stop would pass 12%
+    assert (risk.permission(0.4).line, risk.permission(0.4).lots) == (pytest.approx(0.65), 4)
+    risk.record(-2_500)  # 10% down ends the day
     assert risk.permission(0.4) is None
-    assert DayRisk(50_000, 1, 1_140).permission(0.6).line == pytest.approx(0.62)
+    assert DayRisk(50_000, 1).permission(0.6).line == pytest.approx(0.62)
 
 
 def test_options_the_cash_cannot_buy_are_skipped(tmp_path):
@@ -194,13 +194,35 @@ def test_options_the_cash_cannot_buy_are_skipped(tmp_path):
     assert len(replay_day(day, sure, 0.4, Settings(capital=20_000))) == 1
 
 
-def test_one_exception_after_ten_percent():
-    risk = DayRisk(500_000, 5, 1_140)
-    risk.record(-50_000)
-    assert (risk.permission(0.4).line, risk.permission(0.4).lots) == (0.85, 1)
-    risk.record(1_000)
-    risk.record(-1_000)
+def test_trades_grow_and_shrink_with_the_cash(tmp_path):
+    (day,) = SampleStore(tmp_path, Settings()).build(PracticeSource(1))
+    day.allowed[:], day.paid[:] = True, 100.0
+    day.net[:], day.net_wide[:], day.reason[:] = -6.0, -10.0, STOP
+    sure = np.full(day.net.shape, 0.99)
+    trades = replay_day(day, sure, 0.4, Settings(capital=100_000, lots=10**9))
+    # 33 lots of 3,000 each. The 6% loss leaves cash for 31, and the next one ends the day.
+    assert [t.lots for t in trades] == [33, 31]
+    extra = extra_for_size(33, 30, "BANKNIFTY", 2)
+    assert trades[0].rupees == pytest.approx(-6 * 990 - extra)
+
+
+def test_a_big_trade_pays_brokerage_for_each_order():
+    assert extra_for_size(1, 65, "NIFTY", 1) == 0
+    # 27 lots are 1,755 units, the most in one order. One more lot needs a second order.
+    slip = lambda lots: 2 * 0.01 * (lots - 1) * lots * 65  # noqa: E731
+    assert extra_for_size(27, 65, "NIFTY", 1) == pytest.approx(slip(27) - 26 * 47.2)
+    assert extra_for_size(28, 65, "NIFTY", 1) == pytest.approx(slip(28) - 26 * 47.2)
+
+
+def test_ten_percent_down_ends_the_day_and_profit_never_does():
+    risk = DayRisk(500_000, 5)
+    risk.record(-49_999)
+    assert risk.permission(0.4)
+    risk.record(-1)
     assert risk.permission(0.4) is None
+    winning = DayRisk(500_000, 5)
+    winning.record(5_000_000)
+    assert winning.permission(0.4).lots == 5
 
 
 # Strike rule
@@ -386,24 +408,24 @@ def test_each_day_uses_what_the_last_one_left(tmp_path):
 
     def play(points):
         def trade(day, now):
-            seen.append((now.capital, now.lots))
-            rupees = points * now.lots * 30
-            wide = rupees - 100 * now.lots
-            return [Trade(day.date, CALL, 50, 60, 0.6, True, TARGET, now.lots, rupees, wide)]
+            seen.append(now.capital)
+            lots = int(now.capital // (500 * 30))
+            rupees = points * lots * 30
+            return [Trade(day.date, CALL, 50, 60, 0.6, True, TARGET, lots, rupees, rupees)]
 
         return trade
 
     first, second = carry(days, settings, play(1_000))
-    # 30,000 made on one lot buys two lots the next day, and the second lot costs extra slippage.
-    assert seen == [(20_000, 1), (50_000, 2), (20_000, 1)]
-    assert (first.end, first.trades, first.most_lots) == (50_000 + 60_000 - 10, 2, 2)
+    # 30,000 made on one lot pays for three lots the next day.
+    assert seen == [20_000, 50_000, 20_000]
+    assert (first.end, first.trades, first.most_lots) == (50_000 + 90_000, 2, 3)
     assert (second.start, second.end, second.fall) == (20_000, 50_000, 0)
 
     # After losing 10,500 the account cannot buy a lot for 15,000, so the year stops there.
     first, _ = carry(days, settings, play(-350))
     assert (first.end, first.trades, first.too_poor) == (9_500, 1, 1)
     assert first.lowest == 9_500 and first.fall == pytest.approx(0.525)
-    checks = account_checks([first, second])
+    checks = account_checks([first, second], [first, second])
     assert [c.passed for c in checks] == [True, False] and growth([first, second]) > 0
 
 
