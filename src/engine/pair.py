@@ -127,15 +127,23 @@ class Pair:
         said = self.buy(x.reshape(-1, x.shape[2])).reshape(x.shape[:2])
         return np.where(np.isfinite(x[:, :, 1 : len(NAMES)]).any(2), said, np.nan)
 
+    @property
+    def sells_at(self) -> float:
+        return SELL_BELOW * self.stop
+
+    def holding(self, x: np.ndarray, prices: np.ndarray, paid: float, first: int) -> np.ndarray:
+        """Points that holding on is worth over selling, after each minute from `first` on."""
+        if self.exit is None or not len(prices):
+            return np.empty(0)
+        return self.exit(np.hstack([x, path_inputs(prices, paid, first, self.slippage)]))
+
     def leaves(self, x: np.ndarray, prices: np.ndarray, paid: float, first: int) -> bool:
         """Whether to sell now. `x` and `prices` have a row for each minute from `first` on.
 
         Like buying, it takes two minutes in a row.
         """
-        if self.exit is None or len(prices) < 2:
-            return False
-        table = np.hstack([x, path_inputs(prices, paid, first, self.slippage)])[-2:]
-        return bool((self.exit(table) <= SELL_BELOW * self.stop).all())
+        worth = self.holding(x, prices, paid, first)[-2:]
+        return len(worth) == 2 and bool((worth <= self.sells_at).all())
 
     def save(self, path: Path) -> None:
         plain = {k: v for k, v in vars(self).items() if k not in ("buy", "exit")}

@@ -163,6 +163,17 @@ def test_every_speed_gives_the_same_minutes(tmp_path):
         assert np.allclose(candles, real)
 
 
+def test_any_speed_within_the_limits_can_be_chosen(tmp_path):
+    made = player(tmp_path)
+    for speed in (1, 42.5, 300):
+        made.act({"do": "speed", "value": speed})
+        assert made.snapshot("NIFTY")["speed"] == speed
+    for wrong in (0, 301, float("nan"), "60", True, None):
+        with pytest.raises(CollectorError):
+            made.act({"do": "speed", "value": wrong})
+    assert made.speed == 300
+
+
 def test_only_the_past_is_known(tmp_path):
     made = player(tmp_path)
     run(made, 600, 30)

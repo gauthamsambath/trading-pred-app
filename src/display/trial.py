@@ -92,12 +92,15 @@ class Trial:
         folder: Path,
         depth: Callable[[Contract], Depth | None],
         mock: bool = False,
+        window: Window | None = None,
     ):
+        """With a `window`, it trades that window's account instead of one of its own."""
         self.rule, self._board, self._depth = rule, board, depth
         folder, day, capital = folder / rule.id, board.session.day, board.settings.capital
         self._state = folder / "holding" / f"{day}.json"
-        self.account = Account(folder, day, capital, depth)
-        self._window = Window([board], self.account, mock)
+        self._window = window or Window([board], Account(folder, day, capital, depth), mock)
+        self.account = self._window.account
+        self._by = rule.name.lower() if window else "auto mode"
         self.before = self._results(folder, str(day))
         self._saver = Saver()
         self._judged = -1  # the last finished minute that was looked at
@@ -202,7 +205,7 @@ class Trial:
         self._setup, self._bought_bar = int(setups[finished]), bar
         self._save()
         lots = self._lots(side, strike)
-        self._window.trade(BUY, self._board.index.id, side, strike, lots, None, now, True)
+        self._window.trade(BUY, self._board.index.id, side, strike, lots, None, now, True, self._by)
 
     def _hold(self, now: datetime, bar: int, finished: int | None) -> None:
         held, setup = self.account.holding, self.rule.setups[self._setup]
@@ -216,7 +219,7 @@ class Trial:
         elif finished is not None and finished >= self._bought_bar:
             self._selling = self._selling or self._leaves(number, setup, finished)
         if self._selling:
-            self._window.sell_held(now, auto=True)
+            self._window.sell_held(now, True, self._by)
             self._from = max(self._from, after)
             self._problem = ""
 

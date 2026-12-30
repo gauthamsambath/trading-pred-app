@@ -281,8 +281,10 @@ Every minute, signal and trade goes into `data\live\signals`, one file per day w
 Double-click `scripts\replay-day.bat` to trade a past market day as if it were live. It needs no account, and opens beside the live app in a window of its own.
 
 1. Pick a date and press **Open day**, or press **Random day**. It starts at 9:15 am with a fresh paper account.
-2. Press **Play** and choose a speed from 1× to 60×. At 60× a whole day takes about six and a half minutes. You can pause at any moment, and pick an option while paused. The order fills when you press **Play**.
+2. Press **Play** and choose a speed from 1× to 75×. At 75× the market day, 9:15 to 3:30, takes five minutes. The slider and the box beside it set any other speed, up to 300×. A slow computer may not keep up with the fastest ones. You can pause at any moment, and pick an option while paused. The order fills when you press **Play**.
 3. The signals and paper trading work as on a live day, and see only what had happened up to that moment.
+
+**Watch the trained models trade.** Double-click `scripts\watch-models.bat`. It opens the signal screen and the paper window side by side, at 75×. Choose the day and press **Play**. The trained models then buy and sell by themselves in the paper account both windows show, and a line under the buttons says what they think. You can pause, or press **Sell** yourself. The models may buy again after that. The meters and the after-buy guide still show the simple trend rule, not the models. Leave auto mode off, because it would trade the same account.
 
 The line under the buttons says which prices are real:
 
