@@ -1,12 +1,13 @@
 """The newest prices, and the index minute by minute, built from live feed rows."""
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from math import ceil
 
 import numpy as np
 
 from collector.indexes import VIX_KEY
-from collector.market import Session, trading_expiry
+from collector.market import Session, option_close, trading_expiry
 from collector.upstox.instruments import Instrument
 from engine.day import MINUTES, Day, Past, empty_options, strike_grid
 from engine.features import NAMES, choose_strikes, features
@@ -16,6 +17,7 @@ from engine.settings import Settings
 from .candles import Candles
 
 STALE_SECONDS = 15
+LONGEST = 435  # minutes from 9:15 to 16:30. A practice session can last longer, but ends here
 
 
 @dataclass
@@ -53,6 +55,9 @@ class Board:
         chain = [o for o in options if o.expiry == self.expiry]
         self._places = {o.key: (o.kind == "PE", o.strike) for o in chain}
         self._keys = {place: key for key, place in self._places.items()}
+        self.close = min(
+            option_close(session, self.expiry), session.start + timedelta(minutes=LONGEST)
+        )  # these options stop trading
         self.candles = Candles(session)
         self.lot_size: int = chain[0].lot_size
         self.strikes = sorted({o.strike for o in chain})
@@ -61,14 +66,21 @@ class Board:
         self.spot_seen: datetime | None = None
         self.previous_close: float | None = None
         self.vix: float | None = None
-        self._spot = np.full((MINUTES, 4), np.nan)
-        self._vix = np.full(MINUTES, np.nan)
+        self._option_seen: datetime | None = None
+        # The engine's days end at 15:14. Here signals go on until the options stop.
+        self._minutes = max(MINUTES, ceil((self.close - session.start).total_seconds() / 60))
+        self._spot = np.full((self._minutes, 4), np.nan)
+        self._vix = np.full(self._minutes, np.nan)
         self._grid = strike_grid(self.strikes[0], self.strikes[-1], self.index.step)
-        self._options = empty_options(len(self._grid))
+        self._options = empty_options(len(self._grid), self._minutes)
         self._choice: dict[int, tuple[float, bool]] | None = None
 
     def bar(self, now: datetime) -> int:
         return int((now - self.session.start).total_seconds() // 60)
+
+    def left(self, now: datetime) -> float:
+        """Minutes until these options stop trading."""
+        return (self.close - now).total_seconds() / 60
 
     def update(self, rows: list[dict], now: datetime) -> None:
         self._choice = None
@@ -85,7 +97,7 @@ class Board:
                 self.add_index(self.bar(now), price, price, price, price)
             elif key == VIX_KEY:
                 self.vix = price
-                if 0 <= self.bar(now) < MINUTES:
+                if 0 <= self.bar(now) < self._minutes:
                     self._vix[self.bar(now)] = price
             elif key in self._places:
                 quote = Quote(
@@ -97,14 +109,15 @@ class Board:
                     _levels(row, "ask"),
                 )
                 self._quotes[self._places[key]] = quote
+                self._option_seen = now
                 is_put, strike = self._places[key]
-                if 0 <= self.bar(now) < MINUTES and strike % step == 0:
+                if 0 <= self.bar(now) < self._minutes and strike % step == 0:
                     place = round((strike - self._grid[0]) / step)
                     side = PUT if is_put else CALL
                     self._options["close"][side, self.bar(now), place] = price
 
     def add_index(self, bar: int, first: float, high: float, low: float, last: float) -> None:
-        if not 0 <= bar < MINUTES:
+        if not 0 <= bar < self._minutes:
             return
         row = self._spot[bar]
         if np.isnan(row[0]):
@@ -145,8 +158,16 @@ class Board:
         step = self.index.step
         return Day(day, expiry, self._spot, self._vix, self._grid, self._options, step=step)
 
+    def index_fresh(self, now: datetime) -> bool:
+        return self._recent(self.spot_seen, now)
+
     def fresh(self, now: datetime) -> bool:
-        seen = self.spot_seen
+        """Whether prices are arriving. Options trade on after the shares behind the index stop."""
+        after = now >= self.session.cash_end and self._recent(self._option_seen, now)
+        return after or self.index_fresh(now)
+
+    @staticmethod
+    def _recent(seen: datetime | None, now: datetime) -> bool:
         return seen is not None and (now - seen).total_seconds() <= STALE_SECONDS
 
     def readings(self) -> dict[str, np.ndarray]:

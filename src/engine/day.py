@@ -24,7 +24,7 @@ def clock(bar: int) -> str:
 class Day:
     date: date
     expiry: date
-    spot: np.ndarray  # (minutes, 4): open, high, low, close
+    spot: np.ndarray  # (minutes, 4): open, high, low, close. The live screen has more minutes
     vix: np.ndarray  # (minutes,)
     strikes: np.ndarray  # (strikes,), evenly spaced without holes
     options: dict[str, np.ndarray]  # field -> (side, minutes, strikes)
@@ -35,12 +35,12 @@ class Day:
     def years_left(self) -> np.ndarray:
         """Time to expiry at the end of each bar."""
         seconds = (at(self.expiry, 15, 30) - at(self.date, 9, 15)).total_seconds()
-        left = seconds - 60 * np.arange(1, MINUTES + 1)
+        left = seconds - 60 * np.arange(1, len(self.spot) + 1)
         return np.maximum(left, 60) / (365 * 86400)
 
 
-def empty_options(strikes: int) -> dict[str, np.ndarray]:
-    return {name: np.full((2, MINUTES, strikes), np.nan, np.float32) for name in FIELDS}
+def empty_options(strikes: int, minutes: int = MINUTES) -> dict[str, np.ndarray]:
+    return {name: np.full((2, minutes, strikes), np.nan, np.float32) for name in FIELDS}
 
 
 def strike_grid(low: float, high: float, step: int) -> np.ndarray:

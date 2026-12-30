@@ -231,8 +231,8 @@ def test_a_winner_can_run_past_the_target_until_the_stop_or_the_close(tmp_path):
     assert state["position"]["target"] is None
     assert state["sides"]["call"]["status"] == "HOLD"
     assert "Letting it run" in state["sides"]["call"]["why"]
-    m.tick(355, m.spot)
-    m.tick(355.05, m.spot)
+    m.tick(387, m.spot)
+    m.tick(387.05, m.spot)
     assert m.account.holding is None and m.desk.trades[0]["why"] == "time"
 
 

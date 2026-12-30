@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .day import MINUTES, OPEN_MINUTE, Day, Past, fill_forward
+from .day import OPEN_MINUTE, Day, Past, fill_forward
 from .pricing import CALL, PUT, delta, implied_vol, theta_per_hour
 from .settings import Settings
 
@@ -101,7 +101,7 @@ def choose_strikes(day: Day, settings: Settings) -> tuple[np.ndarray, np.ndarray
     those minutes without trading them.
     """
     chain = read_chain(day)
-    strikes, allowed = np.empty((2, MINUTES)), np.zeros((2, MINUTES), bool)
+    strikes, allowed = np.empty((2, len(day.spot))), np.zeros((2, len(day.spot)), bool)
     for side in (CALL, PUT):
         first = itm_strike(side, chain.spot, day.step)
         strikes[side] = first
@@ -151,7 +151,7 @@ def _read_chain(day: Day) -> Chain:
 
 
 def _features(day: Day, past: Past, strikes: np.ndarray | None) -> np.ndarray:
-    minutes = np.arange(MINUTES)
+    minutes = np.arange(len(day.spot))
     known = np.isfinite(day.spot[:, 3])
     vix = fill_forward(day.vix.astype(float), 30)
     chain = _read_chain(day)
@@ -213,7 +213,7 @@ def _features(day: Day, past: Past, strikes: np.ndarray | None) -> np.ndarray:
     traded = np.stack([rolling_sum(np.nansum(volume[s], axis=1), 15) for s in (CALL, PUT)])
     share = traded / traded.sum(0)
 
-    ones = np.ones(MINUTES)
+    ones = np.ones(len(minutes))
     rows = []
     for side in (CALL, PUT):
         way = 1.0 if side == CALL else -1.0
@@ -253,7 +253,7 @@ def _features(day: Day, past: Past, strikes: np.ndarray | None) -> np.ndarray:
             "minute": OPEN_MINUTE + minutes + 1.0,
             "weekday": ones * day.date.weekday(),
         }
-        rows.append(np.stack([np.broadcast_to(values[n], MINUTES) for n in NAMES], axis=1))
+        rows.append(np.stack([np.broadcast_to(values[n], len(minutes)) for n in NAMES], axis=1))
     table = np.stack(rows)
     table = np.where(np.isfinite(table), table, np.nan)
     table[:, ~np.isfinite(spot)] = np.nan  # no index price, so no opinion

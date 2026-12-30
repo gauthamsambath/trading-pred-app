@@ -5,7 +5,6 @@ from datetime import datetime
 from collector.config import CollectorError
 from collector.market import from_ms
 from display.board import Board
-from engine.day import EXIT_BAR
 from engine.pricing import CALL, PUT
 
 from .account import BUY, SELL, Account, Depth, charges, walk
@@ -13,7 +12,8 @@ from .fills import Contract
 
 SIDES = {"call": CALL, "put": PUT}
 ROWS = 7  # strikes shown on each side of the index
-CLOSE_BAR = EXIT_BAR + 10  # anything still held is sold ten minutes after the last SELL
+LAST_MINUTES = 3  # buying stops and SELL shows this long before the options stop trading
+SOLD_MINUTES = 1  # anything still held is sold this long before
 AUTOMATIC = "Sold automatically before the close"
 
 
@@ -33,7 +33,7 @@ class Window:
         return self._boards[busy.contract.index if busy else self._chosen]
 
     def update(self, now: datetime) -> None:
-        if self._board.bar(now) >= CLOSE_BAR:
+        if self._board.left(now) <= SOLD_MINUTES:
             if self.account.holding or self.account.waiting:
                 self.account.close_out(now, AUTOMATIC)
         else:
@@ -78,8 +78,8 @@ class Window:
             raise CollectorError("That option is not in today’s list.")
         if not board.fresh(now):
             raise CollectorError("Prices are not arriving, so the order was not placed.")
-        if kind == BUY and board.bar(now) >= EXIT_BAR:
-            raise CollectorError("It is too late in the day to buy.")
+        if kind == BUY and board.left(now) <= LAST_MINUTES:
+            raise CollectorError("The market is about to close, so nothing new can be bought.")
         contract = Contract(index, side, float(strike), str(board.expiry), board.lot_size)
         self.account.place(kind, contract, lots, limit, now, auto)
         self._chosen = index  # stay there after it is sold

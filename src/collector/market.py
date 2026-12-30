@@ -53,6 +53,14 @@ def session_for(day: date, start: datetime | None = None, end: datetime | None =
     return Session(day, start, max(end, usual_end), datetime.combine(day, usual_cash_end, IST))
 
 
+def option_close(session: Session, expiry: date) -> datetime:
+    """When the options that expire on `expiry` stop trading on this session's day."""
+    late = session.cash_end < session.end and session.day >= CLOSING_TIMES[0][0]
+    if expiry == session.day and late:
+        return min(session.end, datetime.combine(session.day, EXPIRING_CLOSE, IST))
+    return session.end
+
+
 def now() -> datetime:
     return datetime.now(IST)
 
