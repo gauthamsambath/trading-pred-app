@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+from scipy.special import expit, logit
 
 from collector.config import CollectorError
 from collector.files import Saver
@@ -27,6 +28,7 @@ from paper.fills import BUY, SELL, Contract
 from paper.window import Window
 
 from .board import Board
+from .practice import BASE, STRENGTH, WEIGHTS
 
 log = logging.getLogger("display")
 
@@ -34,6 +36,11 @@ LAST_BAR = 370  # the last minute that can lead to a purchase ends at 3:26 pm
 SELL_BAR = 374  # whatever is still held is sold at 3:29 pm
 DAY_LOSS = 0.10  # of the money the day opened with
 SPARE = 0.02  # money kept back, because the price can rise before the order reaches the market
+
+
+# Everything a rule may look at, as one value a minute: "close" of the index and "vol", both
+# without gaps, and the engine's index inputs under their own names.
+Minutes = dict[str, np.ndarray]
 
 
 @dataclass(frozen=True)
@@ -49,7 +56,7 @@ class Rule:
     id: str
     name: str
     text: str
-    signal: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]
+    signal: Callable[[Minutes], tuple[np.ndarray, np.ndarray]]
     setups: tuple[Setup, ...]
 
 
@@ -66,8 +73,9 @@ def move(close: np.ndarray, vol: np.ndarray, minutes: int) -> np.ndarray:
         return (close - lag(close, minutes)) / usual
 
 
-def steady(close: np.ndarray, vol: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def steady(minutes: Minutes) -> tuple[np.ndarray, np.ndarray]:
     """Direction (1 call, -1 put, 0 nothing) and setup at the end of every minute."""
+    close, vol = minutes["close"], minutes["vol"]
     path = rolling_sum(np.abs(close - lag(close, 1)), 30)
     straight = np.abs(close - lag(close, 30)) > 0.25 * np.maximum(path, 1e-9)
     strong = move(close, vol, 15)
@@ -78,10 +86,24 @@ def steady(close: np.ndarray, vol: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return np.where(straight, follow, pullback), np.where(straight, 0, 1)
 
 
-def midday(close: np.ndarray, vol: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    strong, bar = move(close, vol, 15), np.arange(len(close))
-    way = np.where(strong > 2, 1, np.where(strong < -2, -1, 0))
-    return np.where((bar >= 135) & (bar <= 285), way, 0), np.zeros(len(close), int)
+def at_midday(way: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Only the minutes ending from 11:31 am to 2:01 pm. There is one setup."""
+    bar = np.arange(len(way))
+    return np.where((bar >= 135) & (bar <= 285), way, 0), np.zeros(len(way), int)
+
+
+def midday(minutes: Minutes) -> tuple[np.ndarray, np.ndarray]:
+    strong = move(minutes["close"], minutes["vol"], 15)
+    return at_midday(np.where(strong > 2, 1, np.where(strong < -2, -1, 0)))
+
+
+def midday_trend(minutes: Minutes) -> tuple[np.ndarray, np.ndarray]:
+    """The signal screen's trend score, at 65% or more for two minutes in a row."""
+    total = sum(weight * np.nan_to_num(minutes[name]) for name, weight in WEIGHTS.items())
+    score = STRENGTH * np.where(np.isfinite(minutes["move_5m"]), np.clip(total, -4, 4), 0)
+    call, put = (expit(logit(BASE) + side * score) >= 0.65 for side in (1, -1))
+    way = call.astype(int) - put
+    return at_midday(np.where(way == lag(way.astype(float), 1), way, 0))
 
 
 # Fixed on 30 December 2026. See the note at the top before changing a number.
@@ -101,6 +123,14 @@ RULES = (
         "until 3:29.",
         midday,
         (Setup(12),),
+    ),
+    Rule(
+        "midday-trend-1",
+        "Midday trend rule",
+        "Follows the trend score between 11:30 and 2:00 when it is 65% or more for two minutes. "
+        "Stop 8 points, then holds until 3:29.",
+        midday_trend,
+        (Setup(8),),
     ),
 )
 
@@ -153,9 +183,9 @@ class Trial:
         return results
 
     def signals(self) -> tuple[np.ndarray, np.ndarray]:
-        board = self._board
-        vol = fill(board.readings()["implied_vol"].astype(float))
-        return self.rule.signal(fill(board.closes), vol)
+        readings = self._board.readings()
+        vol = fill(readings["implied_vol"].astype(float))
+        return self.rule.signal({**readings, "close": fill(self._board.closes), "vol": vol})
 
     def update(self, now: datetime) -> None:
         """Call this about twice a second, after the prices."""
