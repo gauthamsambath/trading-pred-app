@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 import duckdb
@@ -23,13 +24,16 @@ from ..files import swap
 from ..indexes import Index
 from ..market import at, expiries, expiry_for
 from ..storage import write_parquet
-from .api import INDIA_VIX, DhanAccessError, DhanApi, DhanError
+from .api import INDIA_VIX, OPTION_FIELDS, DhanAccessError, DhanApi, DhanError, schema_for
 
 log = logging.getLogger("collector")
 
 LONG_CALL_DAYS = 28  # Dhan's sources disagree: up to 30 days a call, or only one.
 SIDES = ("CALL", "PUT")
 MAX_FAILURES_IN_A_ROW = 25
+# Strikes on each side of the money for the near expiry, most useful first. The first group holds
+# every price of the trades that training samples on 99% of days, so all its months come first.
+NEAR_GROUPS = (4, 6, 10)
 # On expiry day an at-the-money option ends almost at its exercise value. More time value
 # than this share of the index means the expiry date is probably wrong.
 MAX_EXPIRY_TIME_VALUE = 0.0015
@@ -44,6 +48,7 @@ class Job:
     offset: int
     start: date
     end: date
+    only_expiry_days: bool = False
 
     def path(self, root: Path) -> Path:
         strike = f"ATM{self.offset:+d}" if self.offset else "ATM"
@@ -83,6 +88,8 @@ class History:
         self._last = today - timedelta(days=1)
         self._first = today - timedelta(days=round(365.25 * config.years) - 2)
         self._probe_file = root / f"probe-{index.id}.json"
+        self._trading: set[date] = set()
+        self._expiries: set[date] = set()
 
     # Step 1: a handful of calls that show what the plan really delivers.
 
@@ -124,6 +131,10 @@ class History:
         )
         jobs = len(self._jobs(oldest))
         calls = jobs * (21 if chunk == 1 else 2)
+        essential = self._essential(oldest)
+        first_calls = sum(5 if job.only_expiry_days else 21 for job in essential)
+        if chunk > 1:
+            first_calls = 2 * len(essential)
         minutes = calls / self._config.requests_per_second / 60
         yes = {True: "yes", False: "NO"}
         return "\n".join(
@@ -133,6 +144,7 @@ class History:
                 f"  Days Dhan sends per request: {chunk}",
                 f"  Far strikes available: {yes[wide.num_rows > 0]}",
                 f"  Following expiry available: {yes[following.num_rows > 0]}",
+                f"  Most useful part, which comes first: about {first_calls:,} requests",
                 f"  Full download: about {calls:,} requests, at least {minutes:.0f} minutes",
             ]
         )
@@ -185,26 +197,47 @@ class History:
 
     # Step 2: the full download. Finished files are skipped, so it can stop and resume.
 
-    def _jobs(self, first: date) -> list[Job]:
-        widths = {1: self._config.near_expiry_strikes, 2: self._config.next_expiry_strikes}
-        # Newest months and strikes closest to the money first: the most useful data arrives
-        # early if the token or the subscription runs out.
+    def _months(self, first: date) -> list[tuple[date, date]]:
+        """Newest first, so the most useful data arrives early if the subscription runs out."""
+        return list(reversed(list(month_spans(first, self._last))))
+
+    def _essential(self, first: date) -> list[Job]:
+        """What training needs: near strikes, and next week's contract on days that one expires."""
+        near = min(NEAR_GROUPS[0], self._config.near_expiry_strikes)
         return [
-            Job(code, side, offset, start, end)
-            for start, end in reversed(list(month_spans(first, self._last)))
-            for code, width in widths.items()
+            Job(code, side, offset, start, end, only_expiry_days=code == 2)
+            for start, end in self._months(first)
+            for code, width in ((1, near), (2, self._config.next_expiry_strikes))
             for offset in sorted(range(-width, width + 1), key=abs)
             for side in SIDES
         ]
 
-    def download(self) -> str:
+    def _jobs(self, first: date) -> list[Job]:
+        """Everything: a group of strikes for all months, before the next group."""
+        limit = self._config.near_expiry_strikes
+        edges = sorted({min(edge, limit) for edge in NEAR_GROUPS} | {limit})
+        groups = [(1, range(low, high)) for low, high in pairwise([0, *(e + 1 for e in edges)])]
+        groups.append((2, range(self._config.next_expiry_strikes + 1)))
+        return [
+            Job(code, side, offset, start, end)
+            for code, distances in groups
+            for start, end in self._months(first)
+            for distance in distances
+            for offset in ((-distance, distance) if distance else (0,))
+            for side in SIDES
+        ]
+
+    def download(self, essential: bool = False) -> str:
+        """Everything, or only the part that training needs most."""
         if not self._probe_file.exists():
             raise CollectorError("Run the Dhan test first, so the download knows Dhan's limits.")
         probe = json.loads(self._probe_file.read_text(encoding="utf-8"))
         first, chunk = max(self._first, date.fromisoformat(probe["oldest"])), probe["days_per_call"]
         self._download_index()
-        todo = [job for job in self._jobs(first) if not self._is_done(job)]
-        log.info("%s months of strikes left to download", f"{len(todo):,}")
+        jobs = self._essential(first) if essential else self._jobs(first)
+        todo = [job for job in jobs if not self._is_done(job)]
+        part = "the most useful part" if essential else "everything"
+        log.info("%s, %s: %s months of strikes left", self._index.name, part, f"{len(todo):,}")
         failed: list[Job] = []
         in_a_row = 0
         pool = ThreadPoolExecutor(self._config.workers)
@@ -227,27 +260,43 @@ class History:
                         ) from None
                 if count % 50 == 0 or count == len(todo):
                     log.info("%s of %s done", f"{count:,}", f"{len(todo):,}")
+        except BaseException:
+            self._api.stop()
+            raise
         finally:
             pool.shutdown(cancel_futures=True)
         if failed:
             return f"{len(failed)} pieces failed. Run the download again to retry just those."
-        return "The download is complete."
+        if essential:
+            return f"{self._index.name}: the most useful part is complete."
+        return f"{self._index.name}: the download is complete."
 
     def _is_done(self, job: Job) -> bool:
         path = job.path(self._options)
         if not path.exists():
             return False
         # A month saved while it was still running must be fetched again once more days exist.
-        saved_to = pq.read_schema(path).metadata[b"asked_to"].decode()
-        return date.fromisoformat(saved_to) >= job.end
+        saved = pq.read_schema(path).metadata
+        if b"only_expiry_days" in saved and not job.only_expiry_days:
+            return False
+        return date.fromisoformat(saved[b"asked_to"].decode()) >= job.end
 
     def _download_job(self, job: Job, chunk: int) -> None:
-        tables = [
-            self._options_of(job.side, job.offset, job.code, start, end)
+        # A month can hold no wanted day at all, such as one that began yesterday, on a holiday.
+        tables = [schema_for(OPTION_FIELDS).empty_table()]
+        tables += [
+            self._api.options(self._index, job.side, job.offset, job.code, start, end, patient=True)
             for start, end in chunks(job.start, job.end, chunk)
-            if chunk > 1 or start.weekday() < 5 or start in self._weekend_sessions
+            if chunk > 1 or self._wanted(start, job.only_expiry_days)
         ]
-        self._save(tables, job.path(self._options), job.end)
+        part = job.only_expiry_days and chunk == 1
+        self._save(tables, job.path(self._options), job.end, part)
+
+    def _wanted(self, day: date, only_expiry_days: bool) -> bool:
+        if only_expiry_days:
+            return day in self._expiries
+        # The index prices of the last days can be late, so only trust them for older days.
+        return day in self._trading or (day.weekday() < 5 and day > max(self._trading))
 
     def _download_index(self) -> None:
         for name, security_id in ((self._index.id, self._index.dhan_id), ("INDIAVIX", INDIA_VIX)):
@@ -257,13 +306,14 @@ class History:
                     saved_to = pq.read_schema(path).metadata[b"asked_to"].decode()
                     if date.fromisoformat(saved_to) >= end:
                         continue
-                self._save([self._api.index(security_id, start, end)], path, end)
-        self._weekend_sessions = {d for d in self.trading_days() if d.weekday() >= 5}
+                self._save([self._api.index(security_id, start, end, patient=True)], path, end)
+        days = self.trading_days()
+        self._trading, self._expiries = set(days), set(expiries(self._index, days))
 
     @staticmethod
-    def _save(tables: list[pa.Table], path: Path, asked_to: date) -> None:
-        table = pa.concat_tables(tables).replace_schema_metadata({"asked_to": asked_to.isoformat()})
-        write_parquet(table, path)
+    def _save(tables: list[pa.Table], path: Path, asked_to: date, part: bool = False) -> None:
+        about = {"asked_to": asked_to.isoformat()} | ({"only_expiry_days": "yes"} if part else {})
+        write_parquet(pa.concat_tables(tables).replace_schema_metadata(about), path)
 
     # Step 3: regroup into real contracts, then check the result.
 

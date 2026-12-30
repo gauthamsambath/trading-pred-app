@@ -268,9 +268,12 @@ def run(options: argparse.Namespace, config: Config) -> int:
             print(history.probe())
     elif options.command == "download-history":
         with keep_awake():
-            for history in dhan_histories(config, online=True):
-                print(history.download())
-                print(history.build())
+            histories = dhan_histories(config, online=True)
+            # Both indexes get what training needs before either gets the rest.
+            for essential in (True, False):
+                for history in histories:
+                    print(history.download(essential))
+                    print(history.build())
     elif options.command == "build-history":
         for history in dhan_histories(config, online=False):
             print(history.build())

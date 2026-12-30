@@ -1,4 +1,6 @@
+import threading
 from datetime import date, timedelta
+from time import monotonic
 
 import duckdb
 import pytest
@@ -55,7 +57,7 @@ def test_download_and_build(dhan, tmp_path):
     history = open_history(dhan, tmp_path)
     report = history.probe()
     assert f"Days Dhan sends per request: {28 if dhan.days_per_call > 1 else 1}" in report
-    assert history.download() == "The download is complete."
+    assert history.download() == "Bank Nifty: the download is complete."
     summary = history.build()
     covered = [d for d in dhan.days if d < TODAY]
     assert f"Trading days covered: {len(covered)}" in summary
@@ -142,6 +144,80 @@ def test_busy_server_is_retried(dhan):
     assert len(dhan.calls) == 3
 
 
+LIMIT = (429, {"errorCode": "DH-904", "errorMessage": "Too many requests"})
+
+
+def test_download_waits_at_dhans_limit(dhan, tmp_path, caplog):
+    open_history(dhan, tmp_path).probe()
+    caplog.set_level("INFO", "collector")
+    dhan.failures = [LIMIT] * 40
+    history = open_history(dhan, tmp_path)
+    history._api._limit_wait = 0.01
+    assert history.download() == "Bank Nifty: the download is complete."
+    assert not dhan.failures
+    assert caplog.text.count("request limit is reached") == caplog.text.count("answers again") >= 1
+
+
+@pytest.mark.parametrize("dhan", [{"days_per_call": 1}], indirect=True)
+def test_what_training_needs_comes_first(dhan, tmp_path):
+    history = open_history(dhan, tmp_path, index=NIFTY)
+    history.probe()
+    dhan.calls.clear()
+    assert "most useful part is complete" in history.download(essential=True)
+    asked = [c for c in dhan.calls if "expiryCode" in c]
+    near = {date.fromisoformat(c["fromDate"]) for c in asked if c["expiryCode"] == 1}
+    following = {date.fromisoformat(c["fromDate"]) for c in asked if c["expiryCode"] == 2}
+    # No request is spent on holidays, and next week's contract is only asked on expiry days.
+    assert near == {day for day in dhan.days if day < TODAY}
+    assert following == {d for d in market.expiries(NIFTY, history.trading_days()) if d < TODAY}
+    assert "no option prices: 0" in history.build()
+
+    dhan.calls.clear()
+    history.download(essential=True)
+    assert not [c for c in dhan.calls if "expiryCode" in c]
+    history.download()
+    assert {c["expiryCode"] for c in dhan.calls if "expiryCode" in c} == {2}
+    dhan.calls.clear()
+    history.download()
+    history.download(essential=True)
+    assert dhan.calls == []
+
+
+@pytest.mark.parametrize("dhan", [{"days_per_call": 1}], indirect=True)
+def test_a_month_that_has_only_begun(dhan, tmp_path):
+    sunday = date(2026, 3, 1)
+    history = open_history(dhan, tmp_path, today=sunday + timedelta(days=1))
+    history.probe()
+    assert history.download() == "Bank Nifty: the download is complete."
+
+
+def test_strikes_near_the_money_come_first(tmp_path):
+    config = HistoryConfig(years=1, near_expiry_strikes=10, next_expiry_strikes=3)
+    jobs = History(None, tmp_path, NIFTY, config, TODAY)._jobs(date(2026, 1, 1))
+    assert len(jobs) == len(set(jobs)) == 3 * (21 + 7) * 2
+    order = [(j.code, abs(j.offset)) for j in jobs]
+    first = 3 * 9 * 2
+    assert {pair for pair in order[:first]} == {(1, d) for d in range(5)}
+    assert jobs[0].start == date(2026, 3, 1) and jobs[first - 1].start == date(2026, 1, 1)
+
+
+def test_a_waiting_download_can_be_stopped(dhan):
+    dhan.failures = [LIMIT] * 100
+    api = DhanApi("client", TOKEN, 100_000, dhan.url, retry_seconds=0.001)
+    threading.Timer(0.2, api.stop).start()
+    begin = monotonic()
+    with pytest.raises(DhanError, match="stopped"):
+        api.index(BANKNIFTY.dhan_id, date(2026, 2, 2), date(2026, 2, 6), patient=True)
+    assert monotonic() - begin < 5
+    assert len(dhan.failures) == 94  # six quick tries, then nothing while waiting
+
+
+def test_the_small_test_does_not_wait_at_the_limit(dhan, tmp_path):
+    dhan.failures = [LIMIT] * 100
+    with pytest.raises(DhanError, match="6 tries"):
+        open_history(dhan, tmp_path).probe()
+
+
 def test_expired_token_stops_the_download(dhan, tmp_path):
     open_history(dhan, tmp_path).probe()
     dhan.calls.clear()
@@ -156,7 +232,7 @@ def test_a_failed_piece_is_retried_next_time(dhan, tmp_path):
     history._download_index()
     dhan.failures = [(400, {"errorCode": "DH-905", "errorMessage": "Bad input"})]
     assert "1 pieces failed" in history.download()
-    assert history.download() == "The download is complete."
+    assert history.download() == "Bank Nifty: the download is complete."
 
 
 def test_download_stops_when_everything_fails(dhan, tmp_path, monkeypatch):
