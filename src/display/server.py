@@ -130,6 +130,8 @@ class Screen:
             state = self._chart.snapshot(now, dict(parse_qsl(parts.query)).get("symbol", ""))
         else:
             state = self._parts[path].snapshot(now)
+            if path == SIGNALS and PAPER in self._parts:
+                state["selling"] = self._parts[PAPER].selling
             if self._auto:
                 state["auto"] = self._auto.snapshot(now)
         return json.dumps(state, allow_nan=False)
@@ -137,6 +139,8 @@ class Screen:
     def _act(self, path: str, action: dict) -> None:
         if action.get("type") == "auto" and self._auto:
             self._auto.switch(action.get("value"))
+        elif action.get("type") == "sell_paper" and PAPER in self._parts:
+            self._parts[PAPER].act({"type": "sell_held"}, self._clock())
         else:
             self._parts[path].act(action, self._clock())
 

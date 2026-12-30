@@ -13,6 +13,7 @@ from display.auto import Auto
 from display.server import PAPER, SIGNALS, Screen
 from engine.journal import read_trades
 from paper.account import Account
+from replay.player import ReplayScreen
 
 
 class Hands(Both):
@@ -176,6 +177,34 @@ def test_both_windows_have_the_same_switch(tmp_path):
         assert json.loads(screen._state(path))["auto"]["on"] is True
     screen._act(SIGNALS, {"type": "auto", "value": False})
     assert not m.auto.on
+
+
+def test_the_signal_screen_sells_the_paper_option_itself(tmp_path):
+    m = Hands(tmp_path, on=False)
+    m.walk(2, 0, SPOT)
+    screen = Screen(m.desk, m.paper, clock=lambda: m.now, auto=m.auto)
+    with pytest.raises(CollectorError, match="nothing left to sell"):
+        screen._act(SIGNALS, {"type": "sell_paper"})
+    m.order("buy")
+    assert m.desk.position and json.loads(screen._state(SIGNALS))["selling"] is False
+    # A limit order of yours that is waiting makes way.
+    option = {"side": "call", "strike": 63_300.0, "lots": 1}
+    m.paper.act({"type": "sell", "limit": 2_000} | option, m.now)
+    screen._act(SIGNALS, {"type": "sell_paper"})
+    assert json.loads(screen._state(SIGNALS))["selling"] is True
+    screen._act(SIGNALS, {"type": "sell_paper"})  # a second press changes nothing
+    m.tick(m.time + 0.05, SPOT)
+    assert [o.state for o in m.account.orders] == ["filled", "cancelled", "filled"]
+    assert "by you" in m.account.orders[1].note and not m.account.orders[2].auto
+    assert m.account.holding is None and m.desk.position is None and len(m.desk.trades) == 1
+
+
+def test_a_replay_sells_from_the_signal_screen(tmp_path):
+    made = player(tmp_path)
+    screen = ReplayScreen(made)
+    assert json.loads(screen._state(SIGNALS))["selling"] is False
+    with pytest.raises(CollectorError, match="nothing left to sell"):
+        screen._act(SIGNALS, {"type": "sell_paper"})
 
 
 def test_a_replay_trades_by_itself(tmp_path, monkeypatch):

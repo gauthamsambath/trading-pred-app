@@ -43,6 +43,8 @@ class Window:
         kind = action.get("type")
         if kind == "cancel":
             self.account.cancel(now)
+        elif kind == "sell_held":
+            self.sell_held(now)
         elif kind == "reset":
             self.account.reset(action.get("value"), now)
         elif kind == "index":
@@ -81,6 +83,27 @@ class Window:
         contract = Contract(index, side, float(strike), str(board.expiry), board.lot_size)
         self.account.place(kind, contract, lots, limit, now, auto)
         self._chosen = index  # stay there after it is sold
+
+    def sell_held(self, now: datetime, auto: bool = False) -> None:
+        """Sell all of what is held at the market price, in place of any limit order waiting."""
+        held, order = self.account.holding, self.account.waiting
+        if not held:
+            raise CollectorError("There is nothing left to sell in the paper account.")
+        if self.selling:
+            return  # already on its way
+        option = held.contract
+        if not self._boards[option.index].fresh(now):
+            raise CollectorError("Prices are not arriving, so the order was not placed.")
+        if order:
+            by = "auto mode" if auto else "you"
+            self.account.cancel(now, f"Cancelled by {by}, to sell now")
+        self.trade(SELL, option.index, option.side, option.strike, held.lots, None, now, auto)
+
+    @property
+    def selling(self) -> bool:
+        """A sale at the market price has been placed and is about to fill."""
+        order = self.account.waiting
+        return bool(order and order.action == SELL and order.limit is None)
 
     def snapshot(self, now: datetime) -> dict:
         board, account = self._board, self.account

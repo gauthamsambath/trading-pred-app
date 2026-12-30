@@ -193,6 +193,10 @@ class _Part:
     def __init__(self, player: Player, name: str):
         self._player, self._name = player, name
 
+    @property
+    def selling(self) -> bool:
+        return self._player.window.selling
+
     def snapshot(self, now: datetime) -> dict:
         state = getattr(self._player, self._name).snapshot(now)
         index = state["index"]["id"] if self._name == "desk" else state["id"]

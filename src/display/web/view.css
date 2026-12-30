@@ -90,6 +90,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 250px minmax(0, 1fr)
 .pnl { font: 600 40px/1.1 var(--signs); }
 .pnl small { font: 500 17px var(--words); }
 .links { display: flex; gap: 18px; margin-top: 6px; }
+.side .act > button:disabled { opacity: .6; cursor: default; }
 .links button { border: 0; background: none; color: inherit; padding: 0; text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
 
 .ticket { background: var(--bg); color: var(--ink); border-radius: 8px; padding: 14px; display: grid; grid-template-columns: 1.2fr 1fr .7fr; gap: 10px; }
