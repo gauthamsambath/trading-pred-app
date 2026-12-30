@@ -124,6 +124,7 @@ When you sell, the signal screen saves the trade with its prices and your profit
 
 - **What is learned:** what the market looked like when you bought, and whether the target came before the stop. A sale at the target or higher shows that it did. For any other sale the engine looks up what the market did, because a paper trade without a target can pass it and still end at the stop. One trade counts as much as 20 minutes of market history.
 - **What is not changed:** the unseen days that judge a model. Your trades only add to what it learns, so a lucky streak cannot make a model pass.
+- **Trades made by a program in a separate account** can be added as `<day>-contest.json` in the same folder and format. One counts as 5 minutes of history, and all of a day's together never for more than one of yours, because a program can buy many times in one market move. Leave out trades that aim for a few points within seconds, because the models learn about the target and the stop.
 - **Zerodha trades** can only be read on the day you make them, with the signal screen open and signed in at some point after the sale.
 
 The report has a section on your own trades, and `uv run engine status` counts them.
