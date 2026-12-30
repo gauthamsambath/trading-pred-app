@@ -9,12 +9,15 @@ import asyncio
 import logging
 import random
 import time
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from collector.config import CollectorError
 from collector.indexes import INDEXES
+from collector.upstox.api import UpstoxApi
 from display.board import Board
+from display.chart import Chart
 from display.desk import Desk
 from display.server import Screen
 from engine import settings as engine_settings
@@ -35,7 +38,9 @@ RANDOM_TRIES = 8
 
 
 class Player:
-    def __init__(self, home: Path, folder: Path, shelf: Shelf):
+    def __init__(self, home: Path, folder: Path, shelf: Shelf, api: UpstoxApi | None = None):
+        """`api` is for the days before the replayed one, on the price chart."""
+        self._api = api
         self._home, self._folder, self.shelf = home, folder, shelf
         self.playing = self.loading = False
         self.speed = SPEEDS[0]
@@ -55,6 +60,7 @@ class Player:
         window = Window(boards, account, mock=False, replay=True)
         journal = folder / "journal" / f"{past.day}.json"
         desk = Desk(boards, False, journal, account, replay=True)
+        self.chart = Chart(desk, "Replay", self._api, live=False)
         self.past, self.boards, self.window, self.desk = past, boards, window, desk
         self._second = 0.0
         self.playing, self.problem = False, ""
@@ -191,10 +197,23 @@ class _Part:
             getattr(self._player, self._name).act(action, now)
 
 
+class _Chart:
+    """The chart of whichever day is open."""
+
+    def __init__(self, player: Player):
+        self._player = player
+
+    def snapshot(self, now: datetime, symbol: str) -> dict:
+        return self._player.chart.snapshot(now, symbol)
+
+    async def bars(self, query: Mapping[str, str], now: datetime) -> dict:
+        return await self._player.chart.bars(query, now)
+
+
 class ReplayScreen(Screen):
     def __init__(self, player: Player, port: int = PORT):
         super().__init__(_Part(player, "desk"), _Part(player, "window"), port, None,
-                         lambda: player.now)  # fmt: skip
+                         lambda: player.now, _Chart(player))  # fmt: skip
         self._player, self._last = player, time.monotonic()
 
     def _update(self) -> None:

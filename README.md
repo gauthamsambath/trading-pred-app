@@ -155,6 +155,22 @@ Double-click `scripts\practice-app.bat` to try it on simulated prices at any hou
 
 Trades are kept in the `journal` folder beside the live recordings, one file per day for each of Paper and Zerodha.
 
+## The price chart
+
+The chart at the bottom of the signal screen can also fill the screen (**Expand**, or the F key) or open in a browser tab of its own (**New tab**). Open as many tabs as you like, for example one for the index and one for the call. It works the same on live prices, on the practice market and in a replay.
+
+- **What to show:** Nifty 50, Bank Nifty, India VIX, or any call or put near the money.
+- **Intervals:** 1, 2, 3, 4, 5, 10, 15 and 30 minutes, 1 to 4 hours, day, week and month.
+- **Styles:** candles, hollow candles, bars, line, area and Heikin Ashi, on a normal, log or percent scale.
+- **Move around:** drag to go back in time, and scroll the mouse wheel to zoom. Drag the price scale to stretch it. Older prices load by themselves, back to January 2022 for minutes and about nine years for days.
+- **Indicators:** moving averages, Bollinger Bands, Supertrend, VWAP, parabolic SAR, day pivots, volume, RSI, MACD, stochastic, ADX, ATR, CCI and on-balance volume, each with its own settings. An index has no volume, so VWAP and volume only work on options.
+- **Drawing:** trend line, ray, horizontal and vertical line, channel, Fibonacci levels, rectangle, and a measure for points and percent. Right-click a drawing to remove it. Drawings and settings are kept in the browser on this computer.
+- **Your trades** are marked on the index and on the option. The chart of the option you hold also shows the price you paid, the stop and the target.
+
+Past prices come from Upstox. Expired contracts, and most options in a replay, only have the day itself. A replay never shows anything after the replayed moment. The indicators are there for you to read: the signals do not use them.
+
+The drawing is done by [KLineChart](https://github.com/klinecharts/KLineChart) 10.1.2 (Apache 2.0), which is included in `src\display\web\vendor`, so nothing is loaded from the internet. `src\display\web\indicators.js` replaces its RSI, MACD and SAR with the formulas most trading apps use.
+
 ## Connect Zerodha
 
 This lets the signal screen read your own option trades. It uses Zerodha's official API, which is free for personal use, and only asks for the list of your orders. It never places, changes or cancels one.

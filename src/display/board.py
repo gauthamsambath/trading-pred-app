@@ -13,6 +13,8 @@ from engine.features import NAMES, choose_strikes, features
 from engine.pricing import CALL, PUT
 from engine.settings import Settings
 
+from .candles import Candles
+
 STALE_SECONDS = 15
 
 
@@ -50,6 +52,8 @@ class Board:
         self.expiry: date = trading_expiry(self.index, session.day, expiries)
         chain = [o for o in options if o.expiry == self.expiry]
         self._places = {o.key: (o.kind == "PE", o.strike) for o in chain}
+        self._keys = {place: key for key, place in self._places.items()}
+        self.candles = Candles(session)
         self.lot_size: int = chain[0].lot_size
         self.strikes = sorted({o.strike for o in chain})
         self._quotes: dict[tuple[bool, float], Quote] = {}
@@ -73,6 +77,8 @@ class Board:
             price, key = row["price"], row["key"]
             if not price:
                 continue
+            if key in (self.index.key, VIX_KEY) or key in self._places:
+                self.candles.add(key, now, price, row.get("volume"))
             if key == self.index.key:
                 self.spot, self.spot_seen = price, now
                 self.previous_close = row["previous_close"] or self.previous_close
@@ -108,6 +114,14 @@ class Board:
     def quote(self, side: int, strike: float) -> Quote | None:
         return self._quotes.get((side != CALL, strike))
 
+    def key(self, side: int, strike: float) -> str | None:
+        """Upstox's name for an option."""
+        return self._keys.get((side != CALL, strike))
+
+    def quoted(self) -> list[float]:
+        """The strikes that have live prices."""
+        return sorted({strike for _, strike in self._quotes})
+
     def strike(self, side: int) -> float | None:
         """The strike to buy right now, by the same rule as the backtest."""
         choice = self._choose()
@@ -134,11 +148,6 @@ class Board:
     def fresh(self, now: datetime) -> bool:
         seen = self.spot_seen
         return seen is not None and (now - seen).total_seconds() <= STALE_SECONDS
-
-    def minutes(self) -> list[float | None]:
-        known = np.flatnonzero(np.isfinite(self._spot[:, 3]))
-        closes = self._spot[: known[-1] + 1, 3] if len(known) else []
-        return [None if np.isnan(v) else round(float(v), 2) for v in closes]
 
     def readings(self) -> dict[str, np.ndarray]:
         """The engine's index inputs for calls, as one value a minute."""

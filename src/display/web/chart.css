@@ -1,0 +1,57 @@
+:root {
+  --rise: light-dark(#1a8f5a, #3dbb80);
+  --fall: light-dark(#d6403a, #f0625b);
+  --line: light-dark(#2563c9, #6ba4ff);
+  --grid: light-dark(#eceef0, #24272b);
+}
+html, body { height: 100%; }
+body { display: flex; flex-direction: column; max-width: none; padding: 0; overflow: hidden; font-size: 15px; }
+button, input, select { min-height: 34px; }
+button { padding: 0 10px; font-weight: 500; }
+
+#bar { flex: none; align-items: center; justify-content: flex-start; gap: 6px 8px; padding: 6px 10px; border-bottom: 1px solid var(--rule); }
+#bar select { width: auto; max-width: 130px; padding: 0 6px; }
+#bar #index { font-weight: 600; }
+#bar #option { max-width: 122px; }
+#bar #type { max-width: 108px; }
+#quote { white-space: nowrap; margin-right: 6px; }
+#quote b { font: 600 20px/1 var(--signs); }
+#intervals { display: flex; }
+#intervals button { border-color: transparent; background: none; padding: 0 6px; }
+#intervals button:not([aria-pressed="true"]):hover { background: var(--panel); }
+#intervals [aria-pressed="true"], #moreIntervals.on { background: var(--ink); color: var(--bg); }
+#view { display: flex; gap: 6px; margin-left: auto; }
+
+#indicators { position: relative; }
+#indicators summary { list-style: none; padding: 0 10px; line-height: 32px; border: 1px solid var(--rule); border-radius: 6px; font-weight: 500; }
+#indicators summary::-webkit-details-marker { display: none; }
+#indicators summary:hover { border-color: var(--ink); }
+#list { position: absolute; z-index: 20; top: 40px; right: 0; width: 380px; max-width: 90vw; max-height: 70vh; overflow: auto; padding: 8px 14px 14px; background: var(--bg); border: 1px solid var(--rule); border-radius: 8px; box-shadow: 0 8px 28px #0003; }
+#list h2 { font-size: 14px; color: var(--soft); margin: 10px 0 2px; }
+.indicator { display: flex; align-items: center; gap: 6px; min-height: 36px; }
+.indicator label { flex: 1; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.indicator input[type="checkbox"] { width: 18px; min-height: 18px; margin: 0; }
+.indicator input[type="number"] { width: 58px; min-height: 30px; padding: 0 4px; }
+.indicator.off { color: var(--soft); }
+.indicator small { font-size: 13px; }
+
+#problem { flex: none; margin: 0; padding: 6px 12px; background: var(--warn); color: var(--bg); font-weight: 600; }
+#stage { flex: 1; display: flex; gap: 0; min-height: 0; }
+#tools { flex: none; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0; border-right: 1px solid var(--rule); overflow-y: auto; }
+#tools button { width: 36px; min-height: 36px; padding: 0; border-color: transparent; background: none; display: grid; place-items: center; }
+#tools button:not([aria-pressed="true"]):hover { background: var(--panel); }
+#tools [aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+#tools svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#tools hr { width: 24px; border: 0; border-top: 1px solid var(--rule); margin: 4px 0; }
+#chart { flex: 1; }
+#foot { flex: none; display: flex; align-items: center; gap: 16px; min-height: 26px; padding: 2px 12px; color: var(--soft); font-size: 13px; border-top: 1px solid var(--rule); }
+#note { margin-right: auto; }
+#foot > select, #foot > button { width: auto; min-height: 24px; padding: 0 6px; border-color: transparent; background: none; font-size: 13px; }
+#foot > select:hover, #foot > button:hover { border-color: var(--rule); }
+#note button { min-height: 0; padding: 0 6px; border: 0; background: none; text-decoration: underline; }
+
+/* Inside the signal screen. In full screen it has everything. */
+.small #tools, .small #quote, .small #index, .small #foot { display: none; }
+.small #list { right: auto; left: 0; }
+.small #bar { padding: 0 0 6px; border: 0; }
+@media (max-width: 760px) { #tools { display: none; } #view { margin-left: 0; } }
