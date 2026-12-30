@@ -19,8 +19,19 @@ const Replay = (() => {
   const speeds = make("div", { className: "speeds" });
   speeds.setAttribute("role", "group");
   speeds.setAttribute("aria-label", "Speed");
+  // The slider is finer at low speeds, where a small change matters more.
+  const slider = make("input", { type: "range", min: 0, max: 100, step: "any" });
+  slider.setAttribute("aria-label", "Speed slider");
+  const custom = make("input", { type: "number", min: 1, step: "any", required: true });
+  custom.setAttribute("aria-label", "Speed, times real time");
+  const speedOf = (place) => { const n = state.fastest ** (place / 100); return n < 10 ? Math.round(n * 2) / 2 : Math.round(n); };
+  slider.oninput = () => { custom.value = speedOf(slider.value); };
+  slider.onchange = () => act("speed", speedOf(slider.value));
+  const own = make("form", { className: "own-speed" }, slider, make("label", {}, custom, " ×"), make("button", { textContent: "Set speed" }));
+  own.onsubmit = (event) => { event.preventDefault(); act("speed", custom.valueAsNumber); };
+  let shown = null;
   const title = make("b"), text = make("span");
-  box.append(form, random, play, speeds, again, make("p", {}, title, " ", text));
+  box.append(form, random, play, speeds, own, again, make("p", {}, title, " ", text));
 
   function draw(next, sender) {
     box.hidden = !next;
@@ -30,6 +41,12 @@ const Replay = (() => {
     [day.min, day.max] = [state.first, state.last];
     if (!speeds.children.length) speeds.append(...state.speeds.map((n) => button(`${n}×`, () => act("speed", n))));
     state.speeds.forEach((n, place) => speeds.children[place].setAttribute("aria-pressed", n === state.speed));
+    custom.max = state.fastest;
+    if (shown !== state.speed) { // only when it changed, so that typing is not disturbed
+      shown = state.speed;
+      custom.value = shown;
+      slider.value = 100 * Math.log(shown) / Math.log(state.fastest);
+    }
     put(play, state.playing ? "Pause" : "Play");
     play.disabled = state.loading || state.over;
     for (const node of [random, again, form.lastElementChild]) node.disabled = state.loading;

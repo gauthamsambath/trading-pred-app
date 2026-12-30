@@ -37,6 +37,7 @@ log = logging.getLogger("replay")
 
 PORT = 8771  # next to the live app, so both can be open
 SPEEDS = (1, 2, 5, 10, 30, 60, 75)  # 75 plays 9:15 to 3:30 in five minutes
+FASTEST = 300
 STEP = 5  # the market is never moved by more than this many seconds at once
 BUSY_SECONDS = 0.35  # a slow computer plays a little slower, instead of freezing the screen
 RANDOM_TRIES = 8
@@ -153,7 +154,9 @@ class Player:
 
     def act(self, action: dict) -> None:
         kind, value = action.get("do"), action.get("value")
-        if kind == "speed" and value in SPEEDS:
+        if kind == "speed":
+            if type(value) not in (int, float) or not 1 <= value <= FASTEST:
+                raise CollectorError(f"Choose a speed from 1 to {FASTEST}.")
             self.speed = value
         elif kind == "pause":
             self.playing = False
@@ -225,6 +228,7 @@ class Player:
             "over": self.over,
             "speed": self.speed,
             "speeds": SPEEDS,
+            "fastest": FASTEST,
         }
 
 
