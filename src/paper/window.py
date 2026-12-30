@@ -32,10 +32,6 @@ class Window:
         busy = self.account.holding or self.account.waiting
         return self._boards[busy.contract.index if busy else self._chosen]
 
-    def _contract(self, side: str, strike: float) -> Contract:
-        board = self._board
-        return Contract(board.index.id, side, float(strike), str(board.expiry), board.lot_size)
-
     def update(self, now: datetime) -> None:
         if self._board.bar(now) >= CLOSE_BAR:
             if self.account.holding or self.account.waiting:
@@ -59,18 +55,32 @@ class Window:
                 )
             self._chosen = name
         elif kind in (BUY, SELL):
-            side, strike = action.get("side"), action.get("strike")
-            if side not in SIDES or strike not in self._board.strikes:
-                raise CollectorError("That option is not in today’s list.")
-            if not self._board.fresh(now):
-                raise CollectorError("Prices are not arriving, so the order was not placed.")
-            if kind == BUY and self._board.bar(now) >= EXIT_BAR:
-                raise CollectorError("It is too late in the day to buy.")
-            limit = action.get("limit")
-            self._chosen = self._board.index.id  # stay there after it is sold
-            self.account.place(kind, self._contract(side, strike), action.get("lots"), limit, now)
+            option = (action.get("side"), action.get("strike"), action.get("lots"))
+            self.trade(kind, self._board.index.id, *option, action.get("limit"), now)
         else:
             raise CollectorError("That button no longer applies.")
+
+    def trade(
+        self,
+        kind: str,
+        index: str,
+        side: str,
+        strike: float,
+        lots: int,
+        limit: float | None,
+        now: datetime,
+        auto: bool = False,
+    ) -> None:
+        board = self._boards[index]
+        if side not in SIDES or strike not in board.strikes:
+            raise CollectorError("That option is not in today’s list.")
+        if not board.fresh(now):
+            raise CollectorError("Prices are not arriving, so the order was not placed.")
+        if kind == BUY and board.bar(now) >= EXIT_BAR:
+            raise CollectorError("It is too late in the day to buy.")
+        contract = Contract(index, side, float(strike), str(board.expiry), board.lot_size)
+        self.account.place(kind, contract, lots, limit, now, auto)
+        self._chosen = index  # stay there after it is sold
 
     def snapshot(self, now: datetime) -> dict:
         board, account = self._board, self.account
@@ -123,7 +133,7 @@ class Window:
                     "lots": o.lots,
                     "limit": o.limit,
                     "state": o.state,
-                    "note": o.note,
+                    "note": o.note or ("By auto mode" if o.auto else ""),
                     "price": prices.get(n),
                 }
                 for prices in [self._fill_prices()]
