@@ -69,6 +69,8 @@ This needs a Dhan account with the paid Data API plan.
 3. Run `scripts\test-dhan.bat`. It makes a few small requests and reports how far back each index goes and how long the full download will take.
 4. If the result looks right, run `scripts\download-history.bat`. It can be stopped and run again, and it continues where it left off. If the token expires, create a new one and run it again.
 
+It first gets what training needs most, for both indexes and every month: strikes up to 4 from the money, and next week's contract on days that one expires. Strikes further away follow. Dhan gives two days of one strike per request, and stops answering for a while after about 10,000 requests. The download then waits and tries again every 15 minutes, so leave the window open.
+
 The history has no buy and sell quotes, so spreads must be estimated in backtests.
 
 ## Where the data goes
