@@ -15,6 +15,7 @@ from collector.indexes import BANKNIFTY, NIFTY
 from collector.market import IST, at
 from collector.storage import TICK_SCHEMA, write_parquet
 from engine import cli, upstox_index
+from engine.account import carry, growth
 from engine.costs import round_trip
 from engine.day import (
     EXIT_BAR,
@@ -28,12 +29,13 @@ from engine.day import (
 )
 from engine.evening import PAPER_DAYS, Engine, Registry, folds
 from engine.features import NAMES, choose_strikes, features, itm_strike
+from engine.gate import account_checks
 from engine.holding import Lessons, first_sell, held_minutes, train_hold
 from engine.journal import Lived, OwnTrade, read_trades
 from engine.models import RECIPES, Model, Recipe, train
 from engine.outcomes import STOP, TARGET, TIME, TURNED, outcomes
 from engine.pricing import CALL, PUT, implied_vol, price
-from engine.replay import replay_day
+from engine.replay import Trade, replay_day
 from engine.report import render, verdict
 from engine.risk import DayRisk
 from engine.samples import SampleStore
@@ -373,6 +375,36 @@ def test_a_saved_model_gives_the_same_confidence(tmp_path, kind):
     again = Model.load(tmp_path / "m.json")
     np.testing.assert_array_equal(again.confidence(days[0].x), model.confidence(days[0].x))
     assert again.break_even == model.break_even
+
+
+def test_each_day_uses_what_the_last_one_left(tmp_path):
+    settings = replace(Settings(), capital=20_000)
+    days = SampleStore(tmp_path, settings).build(PracticeSource(3))
+    for day, year in zip(days, (2024, 2024, 2025), strict=True):
+        day.date, day.allowed[:], day.paid[:] = date(year, 1, day.date.day), True, 500.0
+    seen = []
+
+    def play(points):
+        def trade(day, now):
+            seen.append((now.capital, now.lots))
+            rupees = points * now.lots * 30
+            wide = rupees - 100 * now.lots
+            return [Trade(day.date, CALL, 50, 60, 0.6, True, TARGET, now.lots, rupees, wide)]
+
+        return trade
+
+    first, second = carry(days, settings, play(1_000))
+    # 30,000 made on one lot buys two lots the next day, and the second lot costs extra slippage.
+    assert seen == [(20_000, 1), (50_000, 2), (20_000, 1)]
+    assert (first.end, first.trades, first.most_lots) == (50_000 + 60_000 - 10, 2, 2)
+    assert (second.start, second.end, second.fall) == (20_000, 50_000, 0)
+
+    # After losing 10,500 the account cannot buy a lot for 15,000, so the year stops there.
+    first, _ = carry(days, settings, play(-350))
+    assert (first.end, first.trades, first.too_poor) == (9_500, 1, 1)
+    assert first.lowest == 9_500 and first.fall == pytest.approx(0.525)
+    checks = account_checks([first, second])
+    assert [c.passed for c in checks] == [True, False] and growth([first, second]) > 0
 
 
 # Stored data
