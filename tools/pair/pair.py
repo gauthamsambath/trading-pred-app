@@ -147,11 +147,11 @@ def main(step):
         y1=[np.concatenate([net-now for net,now,_ in m]).astype(np.float32) if m else np.empty(0,np.float32) for m in M];say("rows",a);save("Y1.pkl",y1);P=[None]*n;ms={}
         with pool("R","Y1") as p:
             for k,s,m,o in p.imap_unordered(exit_block,[(k,s) for k in ("trees","line") for s in blocks(EXIT_FROM,n)]):
-                ms[k,s]=m
+                ms[k,s]=m;say(f"   exit models: {len(ms)} of {3*len(blocks(EXIT_FROM,n))} trained")
                 for i,q in enumerate(o or []):P[s+i]=q
         say("first exit models");save("Y2.pkl",[y1[d] if P[d] is None else later(out[d],P[d]) for d in range(n)]);del out
         with pool("R","Y2") as p:
-            for k,s,m,_ in p.imap_unordered(exit_block,[("trees2",s) for s in blocks(EXIT_FROM,n)]):ms[k,s]=m
+            for k,s,m,_ in p.imap_unordered(exit_block,[("trees2",s) for s in blocks(EXIT_FROM,n)]):ms[k,s]=m;say(f"   exit models: {len(ms)} of {3*len(blocks(EXIT_FROM,n))} trained")
         save("MODELS.pkl",ms)
         for k in EXITS[1:]:say(k,"worth on later days",np.round([ms[k,s][3] for s in blocks(EXIT_FROM,n)],2).tolist())
     if step=="policy":
@@ -159,7 +159,7 @@ def main(step):
         with pool("MODELS") as p:
             for d,o in p.imap_unordered(policy,range(EXIT_FROM,n),chunksize=5):
                 pol[d]=o
-                if len(pol)%200==0:say(len(pol))
+                if len(pol)%50==0:say(f"   exits tried on {len(pol)} of {n-EXIT_FROM} days")
         save("POL.pkl",pol)
         for k in EXITS:
             v=[];f=[]
@@ -172,7 +172,7 @@ def main(step):
         with pool("POL") as p:
             for ex,k,s,raw,o in p.imap_unordered(buy_block,jobs):
                 out.setdefault((ex,k),{}).update(o);out.setdefault(("raw",ex,k),{})[s]=raw;c+=1
-                if c%36==0:say(c,"of",len(jobs))
+                if c%6==0:say(f"   buy models: {c} of {len(jobs)} trained")
         save("BUY.pkl",out);say("done")
 if __name__=="__main__":
     if E_("SPAWN"): import multiprocessing as mp; mp.set_start_method("spawn")
