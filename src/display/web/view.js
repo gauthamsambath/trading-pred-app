@@ -177,9 +177,13 @@ const View = (() => {
       put($("line").firstElementChild, line == null ? "No trades" : `Needs ${Math.round(line * 100)}%`);
       return;
     }
-    const low = Math.min(held.stop, held.bid) , high = Math.max(held.target, held.bid);
+    // Without a target, leave some room above the price paid.
+    const top = held.target ?? held.entry + 1.5 * (held.entry - held.stop);
+    const low = Math.min(held.stop, held.bid) , high = Math.max(top, held.bid);
     const at = (value) => ((value - low) / (high - low)) * 100;
     for (const rung of document.querySelectorAll(".rung")) {
+      rung.hidden = held[rung.dataset.k] == null;
+      if (rung.hidden) continue;
       rung.style.bottom = `${at(held[rung.dataset.k])}%`;
       put(rung.querySelector("b"), price(held[rung.dataset.k]));
     }

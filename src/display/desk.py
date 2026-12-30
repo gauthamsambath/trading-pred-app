@@ -107,16 +107,18 @@ class Desk:
         record: Callable[[dict], None] = lambda row: None,
         zerodha: Reader | None = None,
         replay: bool = False,
+        ride: bool = False,
     ):
         """The first board is on screen at the start. `untested` lets the trend rule
         give signals for paper trades on live prices. `replay` is for a past day, where only
-        paper trades make sense.
+        paper trades make sense. `ride` holds paper trades without a profit target, until the
+        stop or 3:10 pm.
         """
         self.live = {board.index.id: Live(board) for board in boards}
         self._chosen = boards[0].index.id
         self.mock, self._replay = mock, replay
         self._file, self._paper, self._untested, self._record = file, paper, untested, record
-        self._zerodha = zerodha
+        self._zerodha, self._ride = zerodha, ride
         self.books = {name: self._load(self._path(name)) for name in (PAPER, ZERODHA)}
         self._finish_earlier()
         self.following = PAPER if paper and not self.books[ZERODHA].position else ZERODHA
@@ -154,6 +156,9 @@ class Desk:
     def _signals(self, name: str) -> bool:
         """The trend rule is untested, so on live prices it may only guide paper trades."""
         return self.mock or (name == PAPER and self._untested)
+
+    def _rides(self, name: str) -> bool:
+        return self._ride and name == PAPER
 
     # The day so far
 
@@ -272,9 +277,11 @@ class Desk:
         if live.board.bar(now) >= EXIT_BAR:
             reason = "time"
         if quote:
-            bid, stop, target = quote.sell_at, *self.levels(held)
+            bid, stop, target = quote.sell_at, *self.levels(held, name)
             if bid <= stop:
                 reason = "stop"
+            elif target is None:
+                pass  # let it run
             elif bid >= target:
                 reason = "target"
             elif (chance := self._holding(name, held, bid, now)) is not None:
@@ -290,9 +297,12 @@ class Desk:
             held.sell = reason
             self._save(name)
 
-    def levels(self, held: Position) -> tuple[float, float]:
+    def levels(self, held: Position, name: str | None = None) -> tuple[float, float | None]:
+        """Stop and target, in the app being followed unless `name` is given. The target is None
+        when winners may run."""
         s = self.live[held.index].board.settings
-        return max(held.entry - s.stop_points, 0.05), held.entry + s.target_points
+        target = None if self._rides(name or self.following) else held.entry + s.target_points
+        return max(held.entry - s.stop_points, 0.05), target
 
     def _holding(self, name: str, held: Position, bid: float, now: datetime) -> float | None:
         """Chance of reaching the target before the stop from here."""
@@ -303,7 +313,7 @@ class Desk:
         trend = practice.trend(live.readings, bar) if bar < len(live.readings["vix"]) else None
         if trend is None:
             return None
-        stop, target = self.levels(held)
+        stop, target = self.levels(held, name)
         base = (bid - stop) / (target - stop)
         return practice.chance(trend if held.side == "call" else -trend, base)
 
@@ -749,6 +759,8 @@ class Desk:
         }
 
     def _hold_text(self, held: Position, now: datetime) -> str:
+        if self._rides(self.following):
+            return "Letting it run. SELL shows at the stop, or at 3:10 pm. No profit target."
         quote = self.live[held.index].board.quote(SIDES[held.side], held.strike)
         chance = self._holding(self.following, held, quote.sell_at, now) if quote else None
         if chance is None:

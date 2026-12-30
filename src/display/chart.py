@@ -197,5 +197,7 @@ class Chart:
         levels = None
         if held and (held.index, held.side, held.strike) == (board.index.id, side, strike):
             stop, target = self._desk.levels(held)
-            levels = {"stop": stop, "entry": held.entry, "target": target}
+            levels = {"stop": stop, "entry": held.entry}
+            if target is not None:
+                levels["target"] = target
         return {"marks": marks, "levels": levels}

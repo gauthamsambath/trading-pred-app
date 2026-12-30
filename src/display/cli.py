@@ -26,7 +26,7 @@ from .board import Board
 from .chart import Chart
 from .desk import Desk
 from .feed import Feed, earlier_today
-from .record import Recorder, untested_signals
+from .record import Recorder, let_winners_run, untested_signals
 from .server import PORT, Screen
 
 log = logging.getLogger("display")
@@ -84,6 +84,7 @@ async def show(config: Config, window: bool) -> None:
         untested_signals(config.home),
         Recorder(config.live_dir / "signals" / f"{today}.jsonl"),
         zerodha,
+        ride=let_winners_run(config.home),
     )
     chart = Chart(desk, "Simulated prices" if config.mock else "Live Upstox prices", api)
     auto = Auto(desk, paper, config.live_dir / "paper" / "auto.json")
