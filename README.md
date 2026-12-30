@@ -106,7 +106,7 @@ The engine picks the best data it has:
 
 | Data | When | What the result means |
 |---|---|---|
-| Estimated | Until 312 days of option prices are stored | Real index and India VIX prices from Upstox (free, from 2022, no token needed), with option prices worked out by formula. Shows whether direction was predictable. No model can go live from this. |
+| Estimated | Until 312 days of option prices are stored | Real index and India VIX prices from Upstox (free, from 2022, no token needed), with option prices worked out by formula. How much options move by time of day and days to expiry is measured on real prices. Shows whether direction was predictable. No model can go live from this. |
 | Real | Once 312 days of option prices are stored | Real option prices from Dhan, Upstox or your own recordings. Only days that really have prices count. Only these can put a model on the meters. |
 
 ### What it does

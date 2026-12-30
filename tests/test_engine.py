@@ -40,7 +40,7 @@ from engine.report import render, verdict
 from engine.risk import DayRisk
 from engine.samples import SampleStore
 from engine.settings import Settings, load
-from engine.sources import EstimatedSource, RealSource
+from engine.sources import EstimatedSource, RealSource, usual_vol
 from engine.stats import deflated_sharpe, longest_losing_run
 
 QUICK = [Recipe("Weighted sum", "linear", {"shrink": 300.0})]
@@ -517,6 +517,17 @@ def test_estimated_prices_use_the_real_index(tmp_path, practice_day):
     np.testing.assert_allclose(loaded.spot, day.spot)
     assert np.isfinite(loaded.options["close"]).all()
     assert not source.can_go_live
+    # Volatility falls through the day, as it did in real prices, so waiting costs more.
+    vol = np.nanmedian(
+        features(loaded, Past())[CALL][:, NAMES.index("implied_vol")].reshape(-1, 25), 1
+    )
+    assert vol[1] / vol[-1] == pytest.approx(1.119 / 1.095, rel=0.02)
+
+
+def test_options_near_expiry_move_more():
+    near, far = usual_vol(NIFTY, 1), usual_vol(NIFTY, 6)
+    assert (near > 1.1).all() and (far < 0.95).all()
+    assert near[0] > near[-1] and far[0] > far[-1]
 
 
 # Free index history
