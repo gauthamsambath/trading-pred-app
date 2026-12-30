@@ -21,6 +21,7 @@ from paper.fills import Contract
 from paper.window import Window, depth_on
 from zerodha.reader import Reader
 
+from . import review
 from .auto import Auto
 from .board import Board
 from .chart import Chart
@@ -50,13 +51,14 @@ def known(boards: list[Board], index: str, side: str, strike: float, expiry: str
     return None
 
 
-async def show(config: Config, window: bool) -> None:
+async def show(config: Config, window: bool) -> str | None:
+    """Run the live app. If the market is closed, return at once and say so."""
     api, today = open_upstox(config), market.now().date()
     session = await find_session(api, today)
     if session is None:
-        raise CollectorError("The market is closed today, so there are no prices to show.")
+        return "The market is closed today."
     if market.now() >= session.end:
-        raise CollectorError("The market has closed for today.")
+        return "The market has closed for today."
     # The first index, Nifty 50, is on screen when the app opens.
     universes = list((await load_universes(api, config, today, session.end)).values())
     boards = []
@@ -109,7 +111,12 @@ def main(arguments: list[str] | None = None) -> int:
     try:
         config = collector_config.load()
         with keep_awake(screen=True):
-            asyncio.run(show(config, window=not options.no_window))
+            closed = asyncio.run(show(config, window=not options.no_window))
+        if closed:  # outside keep_awake, so the laptop may sleep
+            log.info("%s You can look back at your trades.", closed)
+            ready = (lambda url: None) if options.no_window else open_window
+            asyncio.run(review.run(config.live_dir / "journal", ready))
+            code = 0
     except* CollectorError as group:
         print(f"\nStopped: {group.exceptions[0]}", file=sys.stderr)
     except* httpx.HTTPError as group:
