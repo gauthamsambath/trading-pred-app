@@ -40,6 +40,10 @@ def let_winners_run(home: Path) -> bool:
     return _switch(home, "let_winners_run_in_paper", False)
 
 
+def trial_rules(home: Path) -> bool:
+    return _switch(home, "trial_rules_in_paper", False)
+
+
 def _switch(home: Path, name: str, usual: bool) -> bool:
     """A switch in config.toml. The file has already been read once, so it can be parsed."""
     path = home / "config.toml"

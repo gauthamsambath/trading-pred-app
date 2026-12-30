@@ -246,7 +246,7 @@ class TwoIndexes(Market):
         self.desk = Desk([self.nifty, self.board], True, self.file)
         self.nifty_spot = 25_410.0
 
-    def tick(self, minutes, spot, spread=1.0):
+    def nifty_rows(self):
         rows = [{"key": NIFTY.key, "price": self.nifty_spot, "previous_close": 25_400.0}]
         for key, (is_put, strike) in self.nifty._places.items():
             away = strike - self.nifty_spot if is_put else self.nifty_spot - strike
@@ -254,7 +254,10 @@ class TwoIndexes(Market):
             quote = {"bid_price_1": price, "ask_price_1": price}
             quote |= {"bid_quantity_1": 650, "ask_quantity_1": 650}
             rows.append({"key": key, "price": price} | quote)
-        self.nifty.update(rows, moment(minutes))
+        return rows
+
+    def tick(self, minutes, spot, spread=1.0):
+        self.nifty.update(self.nifty_rows(), moment(minutes))
         return super().tick(minutes, spot, spread)
 
 
