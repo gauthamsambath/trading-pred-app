@@ -16,7 +16,7 @@ from .player import PORT, Player, ReplayScreen
 from .shelf import Shelf
 
 
-async def show(day: date | None, window: bool) -> None:
+async def show(day: date | None, window: bool, models: bool = False) -> None:
     config = collector_config.load()
     folder = config.home / "data" / "replay"
     # Practice recordings have invented prices, so this is always the folder with real ones.
@@ -25,9 +25,15 @@ async def show(day: date | None, window: bool) -> None:
     past = await asyncio.to_thread(shelf.load, day) if day else await asyncio.to_thread(
         shelf.latest
     )  # fmt: skip
-    player = Player(config.home, folder / "trades", shelf, UpstoxApi(""))
+    player = Player(config.home, folder / "trades", shelf, UpstoxApi(""), models)
     player.start(past)
-    await ReplayScreen(player).run(open_window if window else lambda url: None)
+
+    def ready(url: str) -> None:
+        open_window(url)
+        if models:
+            open_window(f"{url}/paper")
+
+    await ReplayScreen(player).run(ready if window else lambda url: None)
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -36,13 +42,16 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument(
         "--no-window", action="store_true", help="serve the page, but do not open it"
     )
+    parser.add_argument(
+        "--models", action="store_true", help="let the trained models trade the paper account"
+    )
     options = parser.parse_args(arguments)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
     for name in ("httpx", "httpcore", "websockets"):
         logging.getLogger(name).setLevel(logging.WARNING)
     try:
         with keep_awake(screen=True):
-            asyncio.run(show(options.day, not options.no_window))
+            asyncio.run(show(options.day, not options.no_window, options.models))
     except CollectorError as error:
         print(f"\nStopped: {error}", file=sys.stderr)
     except OSError as error:

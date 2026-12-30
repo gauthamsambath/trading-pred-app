@@ -7,8 +7,10 @@ import numpy as np
 import pytest
 from practice import PracticeSource
 from test_display import START
+from test_replay import DAY, run, shelf
 from test_trial import Bench
 
+from collector.config import CollectorError
 from collector.indexes import BANKNIFTY
 from collector.market import session_for
 from collector.upstox.instruments import Instrument
@@ -21,6 +23,7 @@ from engine.pair import PATH_NAMES, RULE_NAMES, Line, Pair, Points, path_inputs,
 from engine.pricing import CALL, PUT
 from engine.settings import Settings
 from paper.window import depth_on
+from replay.player import Player
 
 
 def line(inputs, shift=0.0, **weights):
@@ -151,6 +154,31 @@ def test_it_asks_for_more_after_a_loss_and_buys_nothing_without_a_promise(tmp_pa
     assert m.trial._asks() == pytest.approx(1 + 40 * lost, abs=0.01) if lost < 0.05 else True
     m.until(15)
     assert len(m.bought) == 1  # 1.5 points are no longer enough
+
+
+def test_the_trained_models_trade_the_account_on_screen_and_you_can_sell(tmp_path):
+    made = Player(tmp_path, tmp_path / "trades", shelf(tmp_path), models=True)
+    with pytest.raises(CollectorError, match="pair.json"):
+        made.start(made.shelf.load(DAY))
+    file = tmp_path / "data" / "engine" / "NIFTY" / "pair.json"
+    pair(line(NAMES, is_call=3.0), line((*NAMES, *PATH_NAMES), shift=0.5)).save(file)
+    made.start(made.shelf.load(DAY))
+    assert made.speed == 75
+    run(made, 6 * 60, 30)
+    assert "start after" in made.snapshot("NIFTY")["text"]
+    while not made.window.account.holding:
+        assert made._second < 60 * 60
+        made.move(5)
+    assert made.desk.snapshot(made.now)["position"]["side"] == "call"
+    assert "By trained models" in [o["note"] for o in made.window.snapshot(made.now)["orders"]]
+    made.move(120)
+    text = made.snapshot("NIFTY")["text"]
+    assert "holding on is worth +0.50" in text
+    made.window.act({"type": "sell_held"}, made.now)
+    made.move(5)
+    assert "Buy model: call +3.00" in made.snapshot("NIFTY")["text"]
+    assert not made.window.account.holding
+    assert [fill.action for fill in made.window.account.fills][:2] == ["buy", "sell"]
 
 
 def test_missing_far_strikes_follow_the_index(days):

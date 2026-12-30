@@ -21,7 +21,7 @@ from display.board import Board
 from display.chart import Chart
 from display.desk import Desk
 from display.guide import Choice, Guide
-from display.pair import pair_trials
+from display.pair import PairTrial, pair_trials
 from display.record import let_winners_run, trial_rules
 from display.server import Screen
 from display.trial import Trials
@@ -36,19 +36,23 @@ from .shelf import FIRST_DAY, NoTrading, Shelf
 log = logging.getLogger("replay")
 
 PORT = 8771  # next to the live app, so both can be open
-SPEEDS = (1, 2, 5, 10, 30, 60)
+SPEEDS = (1, 2, 5, 10, 30, 60, 75)  # 75 plays 9:15 to 3:30 in five minutes
 STEP = 5  # the market is never moved by more than this many seconds at once
 BUSY_SECONDS = 0.35  # a slow computer plays a little slower, instead of freezing the screen
 RANDOM_TRIES = 8
 
 
 class Player:
-    def __init__(self, home: Path, folder: Path, shelf: Shelf, api: UpstoxApi | None = None):
-        """`api` is for the days before the replayed one, on the price chart."""
-        self._api = api
+    def __init__(self, home: Path, folder: Path, shelf: Shelf, api: UpstoxApi | None = None,
+                 models: bool = False):  # fmt: skip
+        """`api` is for the days before the replayed one, on the price chart.
+
+        With `models`, the trained pair trades the paper account that both windows show.
+        """
+        self._api, self._models = api, models
         self._home, self._folder, self.shelf = home, folder, shelf
         self.playing = self.loading = False
-        self.speed = SPEEDS[0]
+        self.speed = SPEEDS[-1] if models else SPEEDS[0]
         self.problem = ""
         self._task: asyncio.Task | None = None
         self.auto: Auto | None = None
@@ -81,8 +85,18 @@ class Player:
                 boards,
                 folder / "trials",
                 lambda c: depth_on(boards, c),
-                more=pair_trials(self._home),
+                # The pair has the main account when it trades there.
+                **({} if self._models else {"more": pair_trials(self._home)}),
             )
+        self.pair: PairTrial | None = None
+        if self._models:
+            nifty = next(board for board in boards if board.index.id == "NIFTY")
+            made = pair_trials(self._home)(
+                nifty, folder / "models", lambda c: depth_on(boards, c), window=window
+            )
+            if not made:
+                raise CollectorError("The trained models (pair.json) are not on this computer.")
+            self.pair = made[0]
         self._second = 0.0
         self.playing, self.problem = False, ""
         self._show(None)
@@ -111,6 +125,8 @@ class Player:
         self.desk.update(self.now)
         self.auto.update(self.now)
         self.guide.update(self.now)
+        if self.pair:
+            self.pair.update(self.now)
         if self.trials:
             self.trials.update(self.now)
 
@@ -193,6 +209,9 @@ class Player:
             text = "The day is over. Start it again, or open another one."
         elif self.window.account.waiting and not self.playing:
             text = "Paused. Your order fills when you press Play."
+        elif self.pair:
+            text = f"The trained models trade by themselves. {self.pair.thinking()}"
+            text += " You can press Pause or Sell at any time."
         else:
             text = self.past.about(index)
         return {
