@@ -213,7 +213,7 @@ class FakeDhan:
         if headers.get("access-token") != TOKEN:
             return 401, {"errorCode": "DH-901", "errorMessage": "Invalid token"}
         start, end = (date.fromisoformat(request[k]) for k in ("fromDate", "toDate"))
-        days = [d for d in self.days if start <= d < end]
+        days = [d for d in self.days if start <= d < end]  # the end date is left out
         minutes = range(0, 375, 25)  # a sample of each day keeps the tests fast
         if path == "/charts/intraday":
             points = [(d, m) for d in days for m in minutes]
@@ -224,7 +224,10 @@ class FakeDhan:
                 "timestamp": [self.stamp(d, m) for d, m in points],
             }
         assert path == "/charts/rollingoption"
-        days = [d for d in days if d >= self.oldest][: self.days_per_call]
+        if (end - start).days >= self.days_per_call:
+            text = "Missing required fields, bad values for parameters etc."
+            return 400, {"errorCode": "DH-905", "errorMessage": text}
+        days = [d for d in self.days if max(start, self.oldest) <= d <= end]
         index = next(i for i in INDEXES.values() if i.dhan_id == request["securityId"])
         assert request["expiryFlag"] == ("WEEK" if index.weekly else "MONTH")
         call = request["drvOptionType"] == "CALL"

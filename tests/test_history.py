@@ -10,7 +10,7 @@ from collector import market
 from collector.config import CollectorError, HistoryConfig
 from collector.dhan import history as history_module
 from collector.dhan.api import DhanAccessError, DhanApi, DhanError
-from collector.dhan.history import History
+from collector.dhan.history import History, spans
 from collector.indexes import BANKNIFTY, NIFTY
 
 TODAY = date(2026, 3, 16)
@@ -52,11 +52,11 @@ def contracts(root, sql, index=BANKNIFTY):
         return db.execute(sql).fetchall()
 
 
-@pytest.mark.parametrize("dhan", [{}, {"days_per_call": 1}], indirect=True)
+@pytest.mark.parametrize("dhan", [{}, {"days_per_call": 2}, {"days_per_call": 1}], indirect=True)
 def test_download_and_build(dhan, tmp_path):
     history = open_history(dhan, tmp_path)
     report = history.probe()
-    assert f"Days Dhan sends per request: {28 if dhan.days_per_call > 1 else 1}" in report
+    assert f"Days Dhan sends per request: {min(28, dhan.days_per_call)}" in report
     assert history.download() == "Bank Nifty: the download is complete."
     summary = history.build()
     covered = [d for d in dhan.days if d < TODAY]
@@ -123,8 +123,8 @@ def test_download_resumes_and_refreshes_the_unfinished_month(dhan, tmp_path):
 
     dhan.days.append(TODAY + timedelta(days=1))
     open_history(dhan, tmp_path, TODAY + timedelta(days=2)).download()
-    asked = {c["fromDate"] for c in dhan.calls}
-    assert asked == {"2026-03-01"}
+    asked = {c["fromDate"][:7] for c in dhan.calls}
+    assert asked == {"2026-03"}
 
 
 def test_oldest_month_is_found(dhan, tmp_path):
@@ -189,6 +189,13 @@ def test_a_month_that_has_only_begun(dhan, tmp_path):
     history = open_history(dhan, tmp_path, today=sunday + timedelta(days=1))
     history.probe()
     assert history.download() == "Bank Nifty: the download is complete."
+
+
+def test_two_days_fit_in_one_call():
+    days = weekdays(date(2026, 3, 2), date(2026, 3, 13), {date(2026, 3, 11)})
+    calls = [(a.day, b.day) for a, b in spans(days, 2)]
+    assert calls == [(2, 3), (4, 5), (6, 6), (9, 10), (12, 13)]
+    assert [(a.day, b.day) for a, b in spans(days, 1)] == [(d.day, d.day) for d in days]
 
 
 def test_strikes_near_the_money_come_first(tmp_path):

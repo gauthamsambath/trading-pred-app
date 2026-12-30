@@ -28,7 +28,10 @@ from .api import INDIA_VIX, OPTION_FIELDS, DhanAccessError, DhanApi, DhanError, 
 
 log = logging.getLogger("collector")
 
-LONG_CALL_DAYS = 28  # Dhan's sources disagree: up to 30 days a call, or only one.
+# Dhan's documents say up to 30 calendar days a call. In December 2026 it refused more than 2.
+LONG_CALL_DAYS = 28
+SHORT_CALL_DAYS = 2
+CALLS_PER_MONTH = {1: 21, 2: 13, LONG_CALL_DAYS: 2}
 SIDES = ("CALL", "PUT")
 MAX_FAILURES_IN_A_ROW = 25
 # Strikes on each side of the money for the near expiry, most useful first. The first group holds
@@ -74,6 +77,14 @@ def chunks(start: date, end: date, days: int) -> Iterator[tuple[date, date]]:
         start = stop + timedelta(days=1)
 
 
+def spans(days: list[date], length: int) -> Iterator[tuple[date, date]]:
+    """The fewest calls for `days`, each over at most `length` calendar days."""
+    while days:
+        inside = [day for day in days if (day - days[0]).days < length]
+        yield inside[0], inside[-1]
+        days = days[len(inside) :]
+
+
 def days_in(table: pa.Table) -> set[date]:
     return {moment.date() for moment in table["time"].to_pylist()}
 
@@ -110,17 +121,7 @@ class History:
         chunk = LONG_CALL_DAYS
         # A day or two can be missing at the end while Dhan catches up. Half cannot.
         if len(days_in(table)) < len(expected) / 2:
-            chunk = 1
-            for day in sorted(expected, reverse=True)[:5]:
-                table = self._options_of("CALL", 0, 1, day, day)
-                if table.num_rows:
-                    break
-            else:
-                raise DhanError(
-                    f"Dhan sent index prices but no {self._index.name} option prices, so the "
-                    "download would be empty. Do not pay for another month before Dhan "
-                    "explains this."
-                )
+            chunk, table = self._short_calls(sorted(expected)[-6:])
         self._check_values(table)
         wide = self._options_of("PUT", self._config.near_expiry_strikes, 1, *self._recent(table))
         following = self._options_of("CALL", 0, 2, *self._recent(table))
@@ -130,11 +131,12 @@ class History:
             json.dumps({"days_per_call": chunk, "oldest": oldest.isoformat()}), encoding="utf-8"
         )
         jobs = len(self._jobs(oldest))
-        calls = jobs * (21 if chunk == 1 else 2)
+        calls = jobs * CALLS_PER_MONTH[chunk]
         essential = self._essential(oldest)
-        first_calls = sum(5 if job.only_expiry_days else 21 for job in essential)
-        if chunk > 1:
-            first_calls = 2 * len(essential)
+        first_calls = sum(
+            min(5, CALLS_PER_MONTH[chunk]) if job.only_expiry_days else CALLS_PER_MONTH[chunk]
+            for job in essential
+        )
         minutes = calls / self._config.requests_per_second / 60
         yes = {True: "yes", False: "NO"}
         return "\n".join(
@@ -147,6 +149,26 @@ class History:
                 f"  Most useful part, which comes first: about {first_calls:,} requests",
                 f"  Full download: about {calls:,} requests, at least {minutes:.0f} minutes",
             ]
+        )
+
+    def _short_calls(self, days: list[date]) -> tuple[int, pa.Table]:
+        """Find out if a call can cover two days, on the most recent ones."""
+        for length in (SHORT_CALL_DAYS, 1):
+            for start, end in reversed(list(spans(days, length))):
+                try:
+                    table = self._options_of("CALL", 0, 1, start, end)
+                except DhanAccessError:
+                    raise
+                except DhanError:
+                    if length == 1:
+                        raise
+                    break  # Dhan refuses two days, so try one
+                if table.num_rows and len(days_in(table)) >= length:
+                    return length, table
+        raise DhanError(
+            f"Dhan sent index prices but no {self._index.name} option prices, so the "
+            "download would be empty. Do not pay for another month before Dhan "
+            "explains this."
         )
 
     @staticmethod
@@ -175,11 +197,9 @@ class History:
         low, high = self._first, self._last - timedelta(days=30)
 
         def has_data(start: date) -> bool:
-            spans = [(start, start + timedelta(days=6))]
-            if chunk == 1:
-                spans = list(chunks(*spans[0], 1))
+            week = chunks(start, start + timedelta(days=6), chunk)
             try:
-                return any(self._options_of("CALL", 0, 1, a, b).num_rows for a, b in spans)
+                return any(self._options_of("CALL", 0, 1, a, b).num_rows for a, b in week)
             except DhanAccessError:
                 raise
             except DhanError:
@@ -282,15 +302,16 @@ class History:
         return date.fromisoformat(saved[b"asked_to"].decode()) >= job.end
 
     def _download_job(self, job: Job, chunk: int) -> None:
+        length = (job.end - job.start).days + 1
+        month = [job.start + timedelta(days=n) for n in range(length)]
+        wanted = [day for day in month if self._wanted(day, job.only_expiry_days)]
         # A month can hold no wanted day at all, such as one that began yesterday, on a holiday.
         tables = [schema_for(OPTION_FIELDS).empty_table()]
         tables += [
             self._api.options(self._index, job.side, job.offset, job.code, start, end, patient=True)
-            for start, end in chunks(job.start, job.end, chunk)
-            if chunk > 1 or self._wanted(start, job.only_expiry_days)
+            for start, end in spans(wanted, chunk)
         ]
-        part = job.only_expiry_days and chunk == 1
-        self._save(tables, job.path(self._options), job.end, part)
+        self._save(tables, job.path(self._options), job.end, job.only_expiry_days)
 
     def _wanted(self, day: date, only_expiry_days: bool) -> bool:
         if only_expiry_days:

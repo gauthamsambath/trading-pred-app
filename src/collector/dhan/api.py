@@ -167,8 +167,8 @@ class DhanApi:
                 "drvOptionType": side,
                 "requiredData": OPTION_FIELDS,
                 "fromDate": start.isoformat(),
-                # Dhan may leave out the end date, so ask one day more and trim.
-                "toDate": (end + timedelta(days=1)).isoformat(),
+                # Checked on real data: this includes the end date, unlike the index prices.
+                "toDate": end.isoformat(),
             },
             patient,
         )
