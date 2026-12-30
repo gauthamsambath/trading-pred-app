@@ -1,0 +1,174 @@
+"""A buy model and an exit model, trained and judged as a pair. Every opinion about a day comes from earlier days.
+
+python pair.py samples|exits|policy|buys|judge   (WORK, HOME_DIR, SOURCE from the environment)
+1 samples  no profit target: a trade ends at the stop, at 15:29, or when the exit model says sell
+2 exits    walk forward: points that holding should gain over selling now
+3 policy   what buying at every minute would have earned with each exit model, on days it had not seen
+4 buys     walk forward: points a purchase should earn with that exit model
+5 judge    Gautham's account: every lot it can buy, stop at 10% down, carried through each year
+"""
+import os, sys, time, pickle, numpy as np
+from dataclasses import replace
+from multiprocessing import Pool
+from pathlib import Path
+import lightgbm as lgb
+from collector.indexes import INDEXES
+from engine import settings as es
+from engine.samples import SampleStore
+from engine.holding import held_minutes, sampled_trades, first_sell
+from engine.day import FIRST_SIGNAL as F, EXIT_BAR
+from engine.features import NAMES
+E_=os.environ.get; W=Path(E_("WORK","/tmp/pair")); HOME=Path(E_("HOME_DIR","/tmp/fixhome")); IDX=INDEXES[E_("INDEX","NIFTY")]
+BASE=es.load(HOME,IDX); S=replace(BASE,target_points=10_000.0)
+WORKERS=int(E_("WORKERS","4"))
+EXIT_FROM,BUY_FROM,STEP,MOST,GAP=120,250,40,750,2
+EXITS=("hold","trees","trees2","line"); BUYS=("line","small","trees")
+T={"objective":"regression","feature_fraction":0.5,"bagging_fraction":0.7,"bagging_freq":1,"max_bin":63,"seed":7,"deterministic":True,"force_row_wise":True,"verbosity":-1,"num_threads":1}
+if E_("SOURCE")=="practice":  # a made-up market with a real pattern planted in it: the training must find it
+    from engine.settings import Settings
+    S=Settings(capital=50_000,target_points=10_000,stop_points=30,max_premium=5_000)
+def source():
+    if E_("SOURCE")=="practice":
+        sys.path.insert(0,"tests");from practice import PracticeSource;return PracticeSource(500,edge=float(E_("EDGE","0.15")))
+    from engine import sources
+    return (sources.EstimatedSource if E_("SOURCE","estimated")=="estimated" else sources.RealSource)(HOME/"data",IDX)
+def load():
+    d=SampleStore(W/"samples",S).build(source())
+    return d[-int(E_("LAST","9999")):]
+def table(day,side,at,h):
+    """What the exit model sees each minute: the market, and the trade's own price path so far."""
+    first=at+F+1+S.delay_minutes; paid=float(day.paid[side,at])
+    p=day.price[side,first:h.bars[-1]+1,day.contract[side,at]].astype(float)
+    i=np.maximum.accumulate(np.where(np.isfinite(p),np.arange(len(p)),0)); p=p[i]; p=np.where(np.isfinite(p),p,paid)
+    g=np.r_[-S.slippage_points,p-paid]; peak=np.maximum.accumulate(g); worst=np.minimum.accumulate(g); n=np.arange(len(g))
+    since=n-np.maximum.accumulate(np.where(g>=peak,n,0)); ch=lambda k:g-g[np.maximum(n-k,0)]
+    c=np.cumsum(np.r_[0,np.abs(np.diff(g))]); rough=(c-c[np.maximum(n-10,0)])/np.minimum(np.maximum(n,1),10)
+    t=np.column_stack([g,peak,peak-g,since,ch(1),ch(3),ch(5),ch(10),rough,n,EXIT_BAR-(first+n-1),g/paid,worst])[1:]
+    return np.hstack([h.inputs[:,:len(NAMES)],t[h.bars-first]]).astype(np.float32)
+def line_fit(x,y,shrink=.01):
+    with np.errstate(all="ignore"): c=np.nanmean(x,0);s=np.nanstd(x,0)
+    c=np.nan_to_num(c);s=np.where(np.nan_to_num(s)>1e-9,s,1);t=np.nan_to_num(np.clip((x-c)/s,-4,4));t=np.column_stack([t,np.ones(len(t))]).astype(float)
+    P=np.eye(t.shape[1])*len(t)*shrink;P[-1,-1]=0
+    return c,s,np.linalg.solve(t.T@t+P,t.T@y)
+def guess(m,x):
+    if isinstance(m,tuple): c,s,w=m;return np.nan_to_num(np.clip((x-c)/s,-4,4))@w[:-1]+w[-1]
+    return m.predict(x,num_threads=1)
+SHAPES={"trees2":(6,150,50.,1000),"xtrees":(6,150,50.,1000),"small":(4,200,20.,500),"trees":(15,120,20.,500)}
+def fit(kind,x,y):
+    if kind=="line": return line_fit(x,y)
+    l,r,l2,leaf=SHAPES[kind]
+    return lgb.train(T|{"num_leaves":l,"learning_rate":.04,"lambda_l2":l2,"min_data_in_leaf":min(leaf,max(20,len(y)//50))},lgb.Dataset(x,label=y),r)
+def shrunk(kind,rows,a,b,folds=2):
+    """Fit on days a..b, and shrink the opinion to what it was worth on later days inside them."""
+    n=b-a;size=n//(folds+2);G=[];Y=[]
+    for f in range(folds):
+        st=b-(folds-f)*size;sp=st+size if f<folds-1 else b
+        m=fit(kind,*rows(a,st-GAP));x,y=rows(st,sp);G.append(guess(m,x));Y.append(y)
+    g=np.concatenate(G);y=np.concatenate(Y);c=g-g.mean();v=float(c@c);raw=float(c@y)/v if v>0 else 0.
+    sl=min(max(raw,0.),1.);return fit(kind,*rows(a,b)),sl,float(y.mean()-sl*g.mean()),raw
+said=lambda m,x:m[1]*guess(m[0],x)+m[2]
+def blocks(start,n): return range(start,n,STEP)
+def pack(m): return (m[0] if isinstance(m[0],tuple) else m[0].model_to_string(),*m[1:])
+def unpack(m): return (m[0] if isinstance(m[0],tuple) else lgb.Booster(model_str=m[0]),*m[1:])
+# ---- exits
+def rows_of(day):
+    X=[];M=[]
+    for side,at,h in sampled_trades(day,S): X.append(table(day,side,at,h));M.append((float(day.net[side,at]),h.net_now.astype(np.float32),h.bars.astype(np.int16)))
+    return (np.concatenate(X) if X else np.empty((0,len(NAMES)+13),np.float32)),M
+def exit_rows(a,b,Y):
+    x=[];y=[]
+    for d in range(a,b): k=slice(d%3,None,3);x.append(R[d][0][k]);y.append(Y[d][k])
+    return np.concatenate(x),np.concatenate(y)
+def exit_block(job):
+    kind,start=job;b=start-GAP;a=max(0,b-MOST);Y=Y2 if kind=="trees2" else Y1
+    m=shrunk("xtrees" if kind=="trees" else kind,lambda p,q:exit_rows(p,q,Y),a,b)
+    out=[said(m,R[d][0]).astype(np.float32) if len(R[d][0]) else np.empty(0,np.float32) for d in range(start,min(start+STEP,len(R)))] if kind=="trees" else None
+    return kind,start,pack(m),out
+def later(day_rows,p):
+    """What holding is worth when the first exit model decides from the next minute on."""
+    o=0;y=[]
+    for net,now,bars in day_rows[1]:
+        n=len(bars);low=p[o:o+n]<=-.1*S.stop_points;ok=np.r_[False,low[1:]&low[:-1]&(np.diff(bars)==1)];v=net;r=np.empty(n)
+        for t in range(n-1,-1,-1): r[t]=v-now[t];v=float(now[t]) if ok[t] else v
+        y.append(r);o+=n
+    return np.concatenate(y).astype(np.float32) if y else np.empty(0,np.float32)
+# ---- policy
+def policy(d):
+    day=D[d];ms={k:unpack(MODELS[k,(d-EXIT_FROM)//STEP*STEP+EXIT_FROM]) for k in EXITS[1:]};sh=day.net.shape
+    out={k:[day.net.copy(),day.net_wide.copy(),day.exit_bar.copy()] for k in EXITS};X=[];H=[]
+    for side in (0,1):
+        for at in np.flatnonzero(day.usable[side]&day.allowed[side]):
+            h=held_minutes(day,side,int(at),S)
+            if h is not None: X.append(table(day,side,int(at),h));H.append((side,at,h))
+    if H:
+        ends=np.cumsum([len(x) for x in X]);X=np.concatenate(X)
+        for k,m in ms.items():
+            for (side,at,h),p in zip(H,np.split(said(m,X),ends[:-1])):
+                i=first_sell(p,h.bars,S.stop_points)
+                if i>=0: o=out[k];o[0][side,at]=h.net_now[i];o[1][side,at]=h.net_now_wide[i];o[2][side,at]=h.sold_bar[i]
+    return d,out
+# ---- buys
+def buy_rows(ex,a,b,every=3):
+    x=[];y=[]
+    for d in range(a,b):
+        day=D[d];net=POL[d][ex][0]
+        for s in (0,1):
+            t=np.arange(d%every,net.shape[1],every);t=t[(day.usable[s]&day.allowed[s])[t]];x.append(day.x[s,t]);y.append(net[s,t])
+    return np.concatenate(x).astype(np.float32),np.concatenate(y).astype(float)
+def buy_block(job):
+    ex,kind,start=job;b=start-GAP;a=max(EXIT_FROM,b-MOST);m=shrunk(kind,lambda p,q:buy_rows(ex,p,q),a,b);out={}
+    for d in range(start,min(start+STEP,len(D))):
+        x=D[d].x;q=said(m,x.reshape(-1,x.shape[2])).reshape(x.shape[:2]).astype(np.float32);q[~np.isfinite(x[:,:,1:]).any(2)]=np.nan;out[d]=q
+    return ex,kind,start,m[3],out
+def save(n,o): pickle.dump(o,open(W/n,"wb"),-1)
+def read(n): return pickle.load(open(W/n,"rb"))
+# ---- running. Windows starts each worker empty, so workers read what they need from WORK.
+def prep(*names):
+    g=globals();g["D"]=load();g["N"]=len(g["D"]);import warnings;warnings.filterwarnings("ignore")
+    for n in names:
+        if n=="R":
+            X=np.load(W/"X.npy",mmap_mode="r");M,ends=read("meta.pkl");st=np.r_[0,ends[:-1]];g["R"]=[(X[a:b],m) for a,b,m in zip(st,ends,M)]
+        else: g[n]=read(n+".pkl")
+def pool(*names): return Pool(WORKERS,prep,names)
+def rows_at(d): return rows_of(D[d])
+def main(step):
+    t0=time.time();say=lambda *a:print(*a,round(time.time()-t0),"s",flush=True);W.mkdir(exist_ok=True,parents=True)
+    prep();n=len(D);say(step,n,"days",D[0].date,D[-1].date)
+    if step=="exits":
+        with pool() as p: out=p.map(rows_at,range(n),chunksize=20)
+        ends=np.cumsum([len(x) for x,_ in out]);mm=np.lib.format.open_memmap(W/"X.npy","w+",np.float32,(int(ends[-1]),len(NAMES)+13));a=0
+        for x,_ in out: mm[a:a+len(x)]=x;a+=len(x)
+        mm.flush();del mm;save("meta.pkl",([m for _,m in out],ends))
+        y1=[np.concatenate([net-now for net,now,_ in m]).astype(np.float32) if m else np.empty(0,np.float32) for _,m in out];say("rows",a);save("Y1.pkl",y1);P=[None]*n;ms={}
+        with pool("R","Y1") as p:
+            for k,s,m,o in p.imap_unordered(exit_block,[(k,s) for k in ("trees","line") for s in blocks(EXIT_FROM,n)]):
+                ms[k,s]=m
+                for i,q in enumerate(o or []):P[s+i]=q
+        say("first exit models");save("Y2.pkl",[y1[d] if P[d] is None else later(out[d],P[d]) for d in range(n)]);del out
+        with pool("R","Y2") as p:
+            for k,s,m,_ in p.imap_unordered(exit_block,[("trees2",s) for s in blocks(EXIT_FROM,n)]):ms[k,s]=m
+        save("MODELS.pkl",ms)
+        for k in EXITS[1:]:say(k,"worth on later days",np.round([ms[k,s][3] for s in blocks(EXIT_FROM,n)],2).tolist())
+    if step=="policy":
+        pol={}
+        with pool("MODELS") as p:
+            for d,o in p.imap_unordered(policy,range(EXIT_FROM,n),chunksize=5):
+                pol[d]=o
+                if len(pol)%200==0:say(len(pol))
+        save("POL.pkl",pol)
+        for k in EXITS:
+            v=[];f=[]
+            for d in pol:
+                u=D[d].usable&D[d].allowed
+                if u.any():v.append(pol[d][k][0][u].mean());f.append(v[-1]-pol[d]["hold"][0][u].mean())
+            f=np.array(f);say(f"{k:7} buying at any minute {np.mean(v):+.2f} points, against holding {f.mean():+.3f} t {f.mean()/f.std()*len(f)**.5 if f.any() else 0:+.1f}")
+    if step=="buys":
+        out={};jobs=[(e,k,s) for s in blocks(BUY_FROM,n) for e in EXITS for k in BUYS];c=0
+        with pool("POL") as p:
+            for ex,k,s,raw,o in p.imap_unordered(buy_block,jobs):
+                out.setdefault((ex,k),{}).update(o);out.setdefault(("raw",ex,k),{})[s]=raw;c+=1
+                if c%36==0:say(c,"of",len(jobs))
+        save("BUY.pkl",out);say("done")
+if __name__=="__main__":
+    if E_("SPAWN"): import multiprocessing as mp; mp.set_start_method("spawn")
+    main(sys.argv[1])
