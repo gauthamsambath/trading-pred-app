@@ -175,6 +175,8 @@ It follows the paper option you hold and says when to sell. Switch it on or off 
 | Stop moves up to the price paid (the guide) | +₹61,000 | −₹26,000 |
 | When the trend turns (the extra tick) | −₹63,000 | −₹1,26,000 |
 
+Real options seem to lose value faster during the day than these estimates assume. With a correction for that, taken from only 4 real days, moving the stop up lost ₹2,56,000 over 2023 to 2026, against ₹1,77,000 for simply holding. So expect the guide to cost something next to holding, not to be free.
+
 The guide works in a replay too, with switches of its own. The rules are in `src\display\guide.py`.
 
 Trades are kept in the `journal` folder beside the live recordings, one file per day for each of Paper and Zerodha.
