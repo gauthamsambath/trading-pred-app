@@ -29,7 +29,8 @@ from .chart import Chart
 from .desk import Desk
 from .feed import Feed, earlier_today
 from .guide import Choice, Guide
-from .pair import pair_trials
+from .models import Models, on_this_computer
+from .pair import pair_trials, saved_pairs
 from .record import Recorder, let_winners_run, trial_rules, untested_signals
 from .server import PORT, Screen
 from .trial import Trials
@@ -90,6 +91,10 @@ async def show(config: Config, window: bool) -> str | None:
             config.home, config.live_dir / "zerodha", today, config.zerodha_key,
             config.zerodha_secret, lambda *option: known(boards, *option),
         )  # fmt: skip
+    folder = config.live_dir / "paper"
+    if trial_rules(config.home) or saved_pairs(config.home, "NIFTY"):
+        await asyncio.to_thread(yesterday, config, today)
+    brains = await asyncio.to_thread(on_this_computer, config.home, boards)
     desk = Desk(
         boards,
         config.mock,
@@ -99,14 +104,14 @@ async def show(config: Config, window: bool) -> str | None:
         Recorder(config.live_dir / "signals" / f"{today}.jsonl"),
         zerodha,
         ride=let_winners_run(config.home),
+        models=Models(brains, folder / "models.json"),
     )
     chart = Chart(desk, "Simulated prices" if config.mock else "Live Upstox prices", api)
-    auto = Auto(desk, paper, config.live_dir / "paper" / "auto.json")
-    guide = Guide(desk, paper, config.live_dir / "paper" / "guide.json", Choice(on=True))
+    auto = Auto(desk, paper, folder / "auto.json")
+    guide = Guide(desk, paper, folder / "guide.json", Choice(on=True))
     trials = None
     if trial_rules(config.home):
         folder, more = config.live_dir / "trials", pair_trials(config.home)
-        await asyncio.to_thread(yesterday, config, today)
         trials = Trials(boards, folder, lambda c: depth_on(boards, c), config.mock, more)
     screen = Screen(
         desk, paper, zerodha=zerodha, chart=chart, auto=auto, guide=guide, trials=trials

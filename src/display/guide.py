@@ -1,7 +1,9 @@
 """The after-buy guide: follows a paper trade after it is bought, and says when to sell.
 
 It only ever sells. It may move the stop closer to the price, never further away. In suggestion
-mode it only speaks; in full control it also places the sale, in the paper account.
+mode it only speaks; in full control it also places the sale, in the paper account. Auto mode
+places the sale too, whatever the guide's mode is. The rules here are the "simple trend" choice for
+selling. When a trained model is chosen instead, that decides and the guide shows what it says.
 
 What past Nifty 50 days say, on 2022 to 2024 and then 2025 to 2026, one lot, after charges, with
 estimated option prices and the screen's own BUY signals:
@@ -159,9 +161,9 @@ class Guide:
         self._problem = ""
         if not (self.choice.on and self.choice.full and self._window.account.holding):
             return
-        if self._desk.guide_sells:
+        if seller := self._desk.paper_seller:
             try:
-                self._window.sell_held(now, auto=True, by="the after-buy guide")
+                self._window.sell_held(now, auto=True, by=f"the after-buy guide, {seller}")
             except CollectorError as error:
                 self._problem = str(error)
 
@@ -170,6 +172,8 @@ class Guide:
 
     def _text(self) -> str:
         choice = self.choice
+        if self._desk.hands_free:
+            return "Auto mode is on, so it sells by itself, on paper only."
         if not choice.on:
             return "Off. After a buy, the screen only watches the first stop and the close."
         if self._problem:

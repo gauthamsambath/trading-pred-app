@@ -178,6 +178,8 @@ const View = (() => {
         put($(`${side}Share`), known ? `${Math.round(s.confidence * 100)}%` : "–");
       }
       const line = state.day.line;
+      // Only the simple trend has a confidence. Without it the line would mean nothing.
+      $("line").hidden = line != null && SIDES.every((side) => state.sides[side].confidence == null) && SIDES.some((side) => state.sides[side].status !== "OFF");
       $("gauge").classList.toggle("shut", line == null);
       $("line").style.bottom = `${(line ?? 1) * 100}%`;
       put($("line").firstElementChild, line == null ? "No trades" : `Needs ${Math.round(line * 100)}%`);
@@ -230,9 +232,9 @@ const View = (() => {
       return;
     }
     const cell = (value, className = "") => make("td", { textContent: value, className });
-    const head = make("tr", {}, ...["Time", "Option", "Bought, sold", "Best price", "Result"].map((t) => make("th", { textContent: t })));
+    const head = make("tr", {}, ...["Time", "Option", "Bought, sold", "Who", "Best price", "Result"].map((t) => make("th", { textContent: t })));
     $("trades").replaceChildren(make("table", {}, make("tbody", {}, head, ...state.trades.map((t) => make("tr", {},
-      cell(`${t.from}–${t.to}`), cell(`${t.name} ${t.side === "call" ? "Call" : "Put"} ${number(t.strike)} × ${t.lots}`), cell(`${price(t.entry)}, ${price(t.exit)}`), cell(price(t.best)), cell(rupees(t.rupees), tone(t.rupees)))))));
+      cell(`${t.from}–${t.to}`), cell(`${t.name} ${t.side === "call" ? "Call" : "Put"} ${number(t.strike)} × ${t.lots}`), cell(`${price(t.entry)}, ${price(t.exit)}`), cell(t.buyer || t.seller ? `Bought by ${t.buyer || "you"}, sold by ${t.seller || "you"}` : "–"), cell(price(t.best)), cell(rupees(t.rupees), tone(t.rupees)))))));
   }
 
   /* The chart is a page of its own, so it can also be opened in a tab. */
