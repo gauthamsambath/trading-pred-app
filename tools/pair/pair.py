@@ -18,11 +18,13 @@ from engine.samples import SampleStore
 from engine.holding import held_minutes, sampled_trades, first_sell
 from engine.day import FIRST_SIGNAL as F, EXIT_BAR
 from engine.features import NAMES
+from engine import pair as EP
+from engine.sources import IndexBars
 E_=os.environ.get; W=Path(E_("WORK","/tmp/pair")); HOME=Path(E_("HOME_DIR","/tmp/fixhome")); IDX=INDEXES[E_("INDEX","NIFTY")]
 BASE=es.load(HOME,IDX); S=replace(BASE,target_points=10_000.0)
 WORKERS=int(E_("WORKERS","4"))
 EXIT_FROM,BUY_FROM,STEP,MOST,GAP=120,250,40,750,2
-EXITS=("hold","trees","trees2","line"); BUYS=("line","small","trees")
+EXITS=("hold","trees","trees2","line"); BUYS=("line","small","trees","line+rules","small+rules","trees+rules")
 T={"objective":"regression","feature_fraction":0.5,"bagging_fraction":0.7,"bagging_freq":1,"max_bin":63,"seed":7,"deterministic":True,"force_row_wise":True,"verbosity":-1,"num_threads":int(E_("THREADS","1"))}
 if E_("SOURCE")=="practice":  # a made-up market with a real pattern planted in it: the training must find it
     from engine.settings import Settings
@@ -38,13 +40,7 @@ def load():
     return d[-int(E_("LAST","9999")):]
 def table(day,side,at,h):
     """What the exit model sees each minute: the market, and the trade's own price path so far."""
-    first=at+F+1+S.delay_minutes; paid=float(day.paid[side,at])
-    p=day.price[side,first:h.bars[-1]+1,day.contract[side,at]].astype(float)
-    i=np.maximum.accumulate(np.where(np.isfinite(p),np.arange(len(p)),0)); p=p[i]; p=np.where(np.isfinite(p),p,paid)
-    g=np.r_[-S.slippage_points,p-paid]; peak=np.maximum.accumulate(g); worst=np.minimum.accumulate(g); n=np.arange(len(g))
-    since=n-np.maximum.accumulate(np.where(g>=peak,n,0)); ch=lambda k:g-g[np.maximum(n-k,0)]
-    c=np.cumsum(np.r_[0,np.abs(np.diff(g))]); rough=(c-c[np.maximum(n-10,0)])/np.minimum(np.maximum(n,1),10)
-    t=np.column_stack([g,peak,peak-g,since,ch(1),ch(3),ch(5),ch(10),rough,n,EXIT_BAR-(first+n-1),g/paid,worst])[1:]
+    first=at+F+1+S.delay_minutes;t=EP.path_inputs(day.price[side,first:h.bars[-1]+1,day.contract[side,at]],float(day.paid[side,at]),first,S.slippage_points)
     return np.hstack([h.inputs[:,:len(NAMES)],t[h.bars-first]]).astype(np.float32)
 def line_fit(x,y,shrink=.01):
     with np.errstate(all="ignore"): c=np.array([np.nanmean(v,dtype=float) for v in x.T]);s=np.array([np.nanstd(v,dtype=float) for v in x.T])
@@ -111,17 +107,27 @@ def policy(d):
                 if i>=0: o=out[k];o[0][side,at]=h.net_now[i];o[1][side,at]=h.net_now_wide[i];o[2][side,at]=h.sold_bar[i]
     return d,out
 # ---- buys
-def buy_rows(ex,a,b,every=3):
+def seen(d,rules):
+    """The buy model's inputs for each side and signal minute."""
+    x=D[d].x
+    if not rules: return x
+    if d not in RULED:
+        if not BARS: BARS.append(IndexBars(HOME/"data"/"history").days(IDX.id))
+        full=np.full((2,F+x.shape[1],x.shape[2]),np.nan,np.float32);full[:,F:]=x
+        RULED[d]=EP.rule_inputs(full,BARS[0][D[d].date][:F+x.shape[1],3])[:,F:]
+    return np.concatenate([x,RULED[d]],2)
+RULED={};BARS=[]
+def buy_rows(ex,rules,a,b,every=3):
     x=[];y=[]
     for d in range(a,b):
-        day=D[d];net=POL[d][ex][0]
+        day=D[d];net=POL[d][ex][0];z=seen(d,rules)
         for s in (0,1):
-            t=np.arange(d%every,net.shape[1],every);t=t[(day.usable[s]&day.allowed[s])[t]];x.append(day.x[s,t]);y.append(net[s,t])
+            t=np.arange(d%every,net.shape[1],every);t=t[(day.usable[s]&day.allowed[s])[t]];x.append(z[s,t]);y.append(net[s,t])
     return np.concatenate(x).astype(np.float32),np.concatenate(y).astype(float)
 def buy_block(job):
-    ex,kind,start=job;b=start-GAP;a=max(EXIT_FROM,b-MOST);m=shrunk(kind,lambda p,q:buy_rows(ex,p,q),a,b);out={}
+    ex,kind,start=job;b=start-GAP;a=max(EXIT_FROM,b-MOST);rules=kind.endswith('+rules');m=shrunk(kind.removesuffix('+rules'),lambda p,q:buy_rows(ex,rules,p,q),a,b);out={}
     for d in range(start,min(start+STEP,len(D))):
-        x=D[d].x;q=said(m,x.reshape(-1,x.shape[2])).reshape(x.shape[:2]).astype(np.float32);q[~np.isfinite(x[:,:,1:]).any(2)]=np.nan;out[d]=q
+        x=seen(d,rules);q=said(m,x.reshape(-1,x.shape[2])).reshape(x.shape[:2]).astype(np.float32);q[~np.isfinite(x[:,:,1:len(NAMES)]).any(2)]=np.nan;out[d]=q
     return ex,kind,start,m[3],out
 def save(n,o): pickle.dump(o,open(W/n,"wb"),-1)
 def read(n): return pickle.load(open(W/n,"rb"))

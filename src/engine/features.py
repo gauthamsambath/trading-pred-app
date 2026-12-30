@@ -15,11 +15,11 @@ from .day import OPEN_MINUTE, Day, Past, fill_forward
 from .pricing import CALL, PUT, delta, implied_vol, theta_per_hour
 from .settings import Settings
 
-VERSION = 1
+VERSION = 2
 STALE = 5  # minutes a price stays usable when nothing newer arrives
 OPENING_RANGE = 15
 CHEAPER_STRIKES = 15  # how far to look for an affordable option
-CHAIN = 10  # strikes each side used for open interest and volume
+CHAIN = 3  # strikes each side used for open interest and volume. Dhan's history has only 4
 MINUTES_A_YEAR = 252 * 375
 
 NAMES = (
@@ -204,6 +204,8 @@ def _features(day: Day, past: Past, strikes: np.ndarray | None) -> np.ndarray:
     near = np.abs(day.strikes[None, :] - middle[:, None]) <= CHAIN * day.step
     oi = np.where(near, fill_forward(day.options["oi"].astype(float), 15, axis=1), np.nan)
     whole_oi = fill_forward(day.options["oi"].astype(float), 15, axis=1)
+    # A strike far away half an hour ago is in live prices but not in the history, so leave it out.
+    whole_oi = np.where(near, whole_oi, np.nan)
     earlier = np.stack([lag(whole_oi[side], 30) for side in (CALL, PUT)])
     both = np.isfinite(oi) & np.isfinite(earlier)
     oi_change = np.where(both, oi - earlier, 0).sum(2) / np.where(both, earlier, 0).sum(2)

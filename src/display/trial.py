@@ -21,7 +21,7 @@ import numpy as np
 from collector.config import CollectorError
 from collector.files import Saver
 from collector.market import from_ms
-from engine.features import MINUTES_A_YEAR, lag, rolling_sum
+from engine.rules import fill, midday, steady
 from paper.account import Account, Depth, charges, walk
 from paper.fills import BUY, SELL, Contract
 from paper.window import Window
@@ -51,37 +51,6 @@ class Rule:
     text: str
     signal: Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]
     setups: tuple[Setup, ...]
-
-
-def fill(values: np.ndarray) -> np.ndarray:
-    """Repeat the last value over minutes without one."""
-    known = np.where(np.isfinite(values), np.arange(len(values)), 0)
-    return values[np.maximum.accumulate(known)]
-
-
-def move(close: np.ndarray, vol: np.ndarray, minutes: int) -> np.ndarray:
-    """The move over some minutes, where 1 is the usual size going by implied volatility."""
-    usual = close * vol * np.sqrt(minutes / MINUTES_A_YEAR)
-    with np.errstate(all="ignore"):
-        return (close - lag(close, minutes)) / usual
-
-
-def steady(close: np.ndarray, vol: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Direction (1 call, -1 put, 0 nothing) and setup at the end of every minute."""
-    path = rolling_sum(np.abs(close - lag(close, 1)), 30)
-    straight = np.abs(close - lag(close, 30)) > 0.25 * np.maximum(path, 1e-9)
-    strong = move(close, vol, 15)
-    hour, dip = move(close, vol, 60), move(close, vol, 5)
-    follow = np.where(strong > 1.5, 1, np.where(strong < -1.5, -1, 0))
-    pullback = np.where((hour > 0.7) & (dip < -0.3), 1, 0)
-    pullback = np.where((hour < -0.7) & (dip > 0.3), -1, pullback)
-    return np.where(straight, follow, pullback), np.where(straight, 0, 1)
-
-
-def midday(close: np.ndarray, vol: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    strong, bar = move(close, vol, 15), np.arange(len(close))
-    way = np.where(strong > 2, 1, np.where(strong < -2, -1, 0))
-    return np.where((bar >= 135) & (bar <= 285), way, 0), np.zeros(len(close), int)
 
 
 # Fixed on 30 December 2026. See the note at the top before changing a number.
@@ -236,13 +205,16 @@ class Trial:
             self._selling, after = True, bar + 1  # the minute of a stop is over before the next buy
         elif bar >= SELL_BAR or self._stopped:
             self._selling = True
-        elif setup.until_opposite and finished is not None and finished >= self._bought_bar:
-            way = self.signals()[0][finished]
-            self._selling = self._selling or way == (-1 if number == 0 else 1)
+        elif finished is not None and finished >= self._bought_bar:
+            self._selling = self._selling or self._leaves(number, setup, finished)
         if self._selling:
             self._window.sell_held(now, auto=True)
             self._from = max(self._from, after)
             self._problem = ""
+
+    def _leaves(self, number: int, setup: Setup, finished: int) -> bool:
+        """Whether the minute that just ended says to sell."""
+        return setup.until_opposite and self.signals()[0][finished] == (-1 if number == 0 else 1)
 
     def snapshot(self, now: datetime) -> dict:
         state = self._window.snapshot(now)
@@ -262,7 +234,10 @@ class Trial:
 
 
 class Trials:
-    """All trial rules, on Nifty 50, which is the index they were searched on."""
+    """All trial rules, on Nifty 50, which is the index they were searched on.
+
+    `more` makes further trials that need more than a rule, such as trained models.
+    """
 
     def __init__(
         self,
@@ -270,9 +245,11 @@ class Trials:
         folder: Path,
         depth: Callable[[Contract], Depth | None],
         mock: bool = False,
+        more: Callable[..., list[Trial]] = lambda *given: [],
     ):
         nifty = [board for board in boards if board.index.id == "NIFTY"]
-        self.all = [Trial(rule, board, folder, depth, mock) for board in nifty for rule in RULES]
+        self.all = [trial for board in nifty for trial in more(board, folder, depth, mock)]
+        self.all += [Trial(rule, board, folder, depth, mock) for board in nifty for rule in RULES]
 
     @property
     def holding(self) -> bool:
