@@ -103,12 +103,12 @@
     if ($("trialRows").dataset.text === text) return;
     $("trialRows").dataset.text = text;
     $("trialRows").replaceChildren(...list.map((t) => {
-      const now = t.problem ? `The last order was not placed. ${t.problem}` : t.holding ? `Holding ${title(t.holding.side, t.holding.strike)}, ${rupees(t.holding.rupees)} so far.` : "Holding nothing.";
+      const now = t.problem ? `The last order was not placed. ${t.problem}` : t.holding ? `Holding ${t.holding.lots} ${t.holding.lots === 1 ? "lot" : "lots"} of ${title(t.holding.side, t.holding.strike)}, ${rupees(t.holding.rupees)} so far.` : t.stopped ? "Stopped for the day at the 10% loss limit." : "Holding nothing.";
       const done = `${t.trades} ${t.trades === 1 ? "trade" : "trades"} finished today.`;
       const total = t.days > 1 ? make("small", { textContent: `${rupees(t.total)} over ${t.days} days` }) : "";
       return make("div", { className: "trial" },
         make("p", {}, make("b", { textContent: t.name }), make("small", { textContent: t.text }), make("small", { textContent: `${now} ${done}` })),
-        make("p", {}, make("b", { className: tone(t.today), textContent: rupees(t.today) }), make("small", { textContent: "today" }), total));
+        make("p", {}, make("b", { className: tone(t.today), textContent: rupees(t.today) }), make("small", { textContent: "today" }), make("small", { textContent: `Balance ₹${number(t.balance)}` }), total));
     }));
   }
 

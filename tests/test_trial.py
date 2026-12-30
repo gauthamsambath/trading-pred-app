@@ -53,7 +53,7 @@ class Bench(Both):
         return [f for f in self.trial.account.fills if f.action == action]
 
 
-def test_it_buys_one_lot_when_the_minute_ends(tmp_path):
+def test_it_buys_when_the_minute_ends(tmp_path):
     m = Bench(tmp_path, {10: (1, 0)})
     assert not m.until(10.9).orders
     held = m.until(11.3).holding
@@ -93,15 +93,47 @@ def test_what_is_held_is_sold_at_3_29(tmp_path):
     assert not m.trial.account.holding and len(m.trial.account.fills) == 2
 
 
-def test_losses_do_not_stop_it_but_an_empty_account_does(tmp_path):
-    m = Bench(tmp_path, {10: (1, 0), 14: (1, 0)})
+def test_it_buys_as_many_lots_as_the_money_can_pay_for(tmp_path):
+    for money in (20_000, 45_000, 200_000):
+        m = Bench(tmp_path / str(money), {10: (1, 0)})
+        m.trial.account.opening = m.trial.account.cash = money
+        fill = m.until(11.3).fills[0]
+        one = fill.price * fill.contract.lot_size
+        assert fill.lots == int(money * 0.98 // (one * 1.001))
+        assert 0 <= m.trial.account.cash < one + money * 0.03
+
+
+def test_a_ten_percent_loss_sells_everything_and_ends_the_day(tmp_path):
+    m = Bench(tmp_path, {10: (1, 0), 14: (1, 0), 20: (1, 0)})
+    m.trial.account.opening = m.trial.account.cash = 200_000
+    paid = m.until(11.5).fills[0].price
+    for _ in range(12):  # slowly down, about a point of premium at a time
+        m.until(m.time + 0.1, m.nifty_spot - 3)
+        if m.trial.snapshot(START + timedelta(minutes=m.time))["stopped"]:
+            break
+    m.until(m.time + 0.2)
+    assert m.trial.account.fills[1].price > paid - 20  # before the rule's own stop
+    assert 0.87 < m.trial.account.cash / 200_000 < 0.905
+    m.until(15.5, m.nifty_spot + 60)
+    m.trial = m.open()  # a restart does not start it again
+    m.until(21.5)
+    assert len(m.bought) == 1
+
+
+def test_a_smaller_loss_does_not_end_the_day_and_gains_have_no_cap(tmp_path):
+    m = Bench(tmp_path, {10: (1, 1), 14: (-1, 0), 16: (1, 0)})
     m.until(11.5)
-    m.until(12.5, m.nifty_spot - 80)
-    assert m.trial.account.cash < 20_000 * 0.9
+    m.until(14.5, m.nifty_spot + 200)  # held far beyond any target
+    assert m.trial.account.holding
     m.until(15.5)
+    assert m.trial.account.cash > 20_000 * 1.2
+    m.until(17.5)
     assert len(m.bought) == 2
-    m = Bench(tmp_path / "poor", {10: (1, 0), 11: (1, 0)})
-    m.trial.account.cash = 5_000
+
+
+def test_an_empty_account_says_what_it_needs(tmp_path):
+    m = Bench(tmp_path, {10: (1, 0), 11: (1, 0)})
+    m.trial.account.opening = m.trial.account.cash = 5_000
     m.until(11.3)
     assert not m.trial.account.orders
     assert "needs" in m.trial.snapshot(START + timedelta(minutes=11.3))["problem"]
@@ -116,17 +148,20 @@ def test_a_restart_keeps_the_trade_and_how_to_sell_it(tmp_path):
     assert len(m.fills("sell")) == 1
 
 
-def test_every_day_starts_with_the_same_money_and_the_total_is_kept(tmp_path):
+def test_the_money_is_carried_to_the_next_day(tmp_path):
     folder = tmp_path / "trials" / "test"
     folder.mkdir(parents=True)
     empty = {"holding": None, "last_bid": None, "orders": [], "fills": []}
     for day, cash in (("2026-12-23", 21_500.0), ("2026-12-24", 19_200.0)):
-        (folder / f"{day}.json").write_text(json.dumps({"opening": 20_000.0, "cash": cash} | empty))
+        opening = 20_000.0 if cash > 21_000 else 21_500.0
+        text = json.dumps({"opening": opening, "cash": cash} | empty)
+        (folder / f"{day}.json").write_text(text)
     m = Bench(tmp_path, {})
     m.until(1)
-    assert m.trial.account.cash == m.trial.account.opening == 20_000
+    assert m.trial.account.cash == m.trial.account.opening == 19_200
     state = m.trial.snapshot(START + timedelta(minutes=1))
-    assert (state["days"], state["total"], state["today"]) == (3, 700, 0)
+    assert (state["days"], state["total"], state["today"]) == (3, -800, 0)
+    assert (state["balance"], state["stopped"]) == (19_200, False)
 
 
 def test_the_numbers_of_the_rules_have_not_changed():

@@ -4,8 +4,9 @@ They were picked by searching past days, so past days cannot prove them. Only da
 30 December 2026 can, and only while the numbers in `RULES` stay as they are. To try other
 numbers, add a rule under a new name instead of changing one.
 
-Each rule starts every day with the same money, as in the search, and never sees or touches the
-other accounts, the signal screen or a real broker.
+Each account carries its money from day to day and buys as many lots as it can pay for. When a day
+has lost a tenth of the money it opened with, everything is sold and the rule rests until the next
+day. It never sees or touches the other accounts, the signal screen or a real broker.
 """
 
 import json
@@ -21,7 +22,7 @@ from collector.config import CollectorError
 from collector.files import Saver
 from collector.market import from_ms
 from engine.features import MINUTES_A_YEAR, lag, rolling_sum
-from paper.account import Account, Depth
+from paper.account import Account, Depth, charges, walk
 from paper.fills import BUY, SELL, Contract
 from paper.window import Window
 
@@ -31,6 +32,8 @@ log = logging.getLogger("display")
 
 LAST_BAR = 370  # the last minute that can lead to a purchase ends at 3:26 pm
 SELL_BAR = 374  # whatever is still held is sold at 3:29 pm
+DAY_LOSS = 0.10  # of the money the day opened with
+SPARE = 0.02  # money kept back, because the price can rise before the order reaches the market
 
 
 @dataclass(frozen=True)
@@ -113,24 +116,24 @@ class Trial:
         depth: Callable[[Contract], Depth | None],
         mock: bool = False,
     ):
-        self.rule, self._board = rule, board
+        self.rule, self._board, self._depth = rule, board, depth
         folder, day, capital = folder / rule.id, board.session.day, board.settings.capital
         self._state = folder / "holding" / f"{day}.json"
         self.account = Account(folder, day, capital, depth)
         self._window = Window([board], self.account, mock)
-        if not self.account.orders and self.account.opening != capital:
-            self.account.reset(capital, board.session.start)  # the same money every day
         self.before = self._results(folder, str(day))
         self._saver = Saver()
         self._judged = -1  # the last finished minute that was looked at
         self._from = 0  # the first minute that may lead to the next purchase
         self._selling = False
+        self._stopped = False  # today's loss limit was reached
         self._setup = 0
         self._bought_bar = 0
         self._problem = ""
         if self._state.exists():
             try:
-                self._setup = int(json.loads(self._state.read_text(encoding="utf-8"))["setup"])
+                saved = json.loads(self._state.read_text(encoding="utf-8"))
+                self._setup, self._stopped = int(saved["setup"]), bool(saved.get("stopped"))
             except (ValueError, KeyError, TypeError):
                 log.warning("%s could not be read", self._state)
         if self.account.fills:
@@ -166,14 +169,49 @@ class Trial:
         try:
             if self.account.waiting:
                 return
+            if not self._stopped and self._value() <= self.account.opening * (1 - DAY_LOSS):
+                self._stopped = True
+                self._save()
             if self.account.holding:
                 self._hold(now, bar, finished if new else None)
             else:
                 self._selling = False
-                if new and self._from <= finished <= LAST_BAR and board.spot is not None:
+                if self._stopped or board.spot is None:
+                    return
+                if new and self._from <= finished <= LAST_BAR:
                     self._buy(now, bar, finished)
         except CollectorError as error:
             self._problem = str(error)
+
+    def _value(self) -> float:
+        """The money in the account if what it holds were sold now."""
+        held, cash = self.account.holding, self.account.cash
+        if not held:
+            return cash
+        units, depth = held.lots * held.contract.lot_size, self._depth(held.contract)
+        price = walk(depth.bids, units) if depth and depth.bids else held.price
+        return cash + price * units - charges(SELL, price, units)
+
+    def _lots(self, side: str, strike: float) -> int:
+        """As many as the money can buy. At least one, so that the account says what it lacks."""
+        board, money = self._board, self.account.cash * (1 - SPARE)
+        contract = Contract(board.index.id, side, float(strike), str(board.expiry), board.lot_size)
+        depth = self._depth(contract)
+        if not depth or not depth.asks:
+            return 1
+
+        def cost(lots: int) -> float:
+            units = lots * board.lot_size
+            price = walk(depth.asks, units)
+            return price * units + charges(BUY, price, units)
+
+        lots = int(money // (depth.asks[0][0] * board.lot_size))
+        while lots > 1 and cost(lots) > money:
+            lots -= 1
+        return max(lots, 1)
+
+    def _save(self) -> None:
+        self._saver.save(self._state, {"setup": self._setup, "stopped": self._stopped})
 
     def _buy(self, now: datetime, bar: int, finished: int) -> None:
         way, setups = self.signals()
@@ -185,8 +223,9 @@ class Trial:
         if strike is None or not self._board.suits(number):
             return
         self._setup, self._bought_bar = int(setups[finished]), bar
-        self._saver.save(self._state, {"setup": self._setup})
-        self._window.trade(BUY, self._board.index.id, side, strike, 1, None, now, True)
+        self._save()
+        lots = self._lots(side, strike)
+        self._window.trade(BUY, self._board.index.id, side, strike, lots, None, now, True)
 
     def _hold(self, now: datetime, bar: int, finished: int | None) -> None:
         held, setup = self.account.holding, self.rule.setups[self._setup]
@@ -195,7 +234,7 @@ class Trial:
         after = bar
         if quote and quote.sell_at <= max(held.price - setup.stop, 0.05):
             self._selling, after = True, bar + 1  # the minute of a stop is over before the next buy
-        elif bar >= SELL_BAR:
+        elif bar >= SELL_BAR or self._stopped:
             self._selling = True
         elif setup.until_opposite and finished is not None and finished >= self._bought_bar:
             way = self.signals()[0][finished]
@@ -212,10 +251,12 @@ class Trial:
             "name": self.rule.name,
             "text": self.rule.text,
             "today": today,
+            "balance": state["account"]["value"],
+            "stopped": self._stopped,
             "trades": sum(f.action == SELL for f in self.account.fills),
             "days": len(self.before) + 1,
             "total": sum(self.before) + today,
-            "holding": held and {k: held[k] for k in ("side", "strike", "rupees")},
+            "holding": held and {k: held[k] for k in ("side", "strike", "lots", "rupees")},
             "problem": self._problem,
         }
 
