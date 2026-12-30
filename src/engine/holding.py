@@ -14,6 +14,8 @@ from pathlib import Path
 import lightgbm as lgb
 import numpy as np
 
+from collector.files import write_text
+
 from .costs import round_trip
 from .day import EXIT_BAR, FIRST_SIGNAL
 from .features import NAMES
@@ -213,9 +215,7 @@ def cached_hold(
     if path.exists():
         return HoldModel.from_state(json.loads(path.read_text(encoding="utf-8"))), path
     model = train_hold(days, lessons)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(model.state()), encoding="utf-8")
-    temporary.replace(path)
+    write_text(path, json.dumps(model.state()))
     return model, path
 
 

@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 from scipy.special import expit, logit
 
+from collector.files import write_text
+
 from .features import NAMES, VERSION
 from .holding import HoldModel
 from .journal import TRADE_WEIGHT, Lived
@@ -209,9 +211,7 @@ class Model:
             "hold": self.hold.state() if self.hold else None,
         }
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(values), encoding="utf-8")
-        temporary.replace(path)
+        write_text(path, json.dumps(values))
 
     @classmethod
     def load(cls, path: Path) -> "Model":

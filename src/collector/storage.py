@@ -11,6 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .config import CollectorError
+from .files import swap
 
 DEPTH = 5
 TICK_SCHEMA = pa.schema(
@@ -51,7 +52,7 @@ def write_parquet(table: pa.Table, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     pq.write_table(table, temporary, compression="zstd")
-    os.replace(temporary, path)
+    swap(temporary, path)
 
 
 class LiveStore:
@@ -103,7 +104,7 @@ class LiveStore:
             (before,) = db.execute(f"SELECT count(*) FROM {source}", [files]).fetchone()
         if count != before:
             raise CollectorError(f"Merging {self.day} lost ticks, so the small files were kept.")
-        os.replace(merged, self.day_file)
+        swap(merged, self.day_file)
         for path in self.parts_dir.glob("*.parquet"):
             path.unlink()
         if self.parts_dir.exists():

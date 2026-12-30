@@ -8,7 +8,6 @@ expiry, which is what a backtest needs.
 import calendar
 import json
 import logging
-import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -20,6 +19,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from ..config import CollectorError, HistoryConfig
+from ..files import swap
 from ..indexes import Index
 from ..market import at, expiries, expiry_for
 from ..storage import write_parquet
@@ -333,7 +333,7 @@ class History:
                     [files, expiry],
                 ).fetchone()
                 if count:
-                    os.replace(temporary, target)
+                    swap(temporary, target)
                     written += count
                 else:
                     temporary.unlink()
