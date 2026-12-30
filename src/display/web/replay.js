@@ -30,14 +30,31 @@ const Replay = (() => {
   const own = make("form", { className: "own-speed" }, slider, make("label", {}, custom, " ×"), make("button", { textContent: "Set speed" }));
   own.onsubmit = (event) => { event.preventDefault(); act("speed", custom.valueAsNumber); };
   let shown = null;
+  const next = make("button", { type: "button", className: "play", onclick: () => act("next") });
+  const rounds = make("table");
+  const money = (v) => `${Math.round(v) < 0 ? "−" : "+"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
+  const NAMES = { mixed: "Mixed", simple: "Simple trend", trained: "Trained models" };
   const title = make("b"), text = make("span");
-  box.append(form, random, play, speeds, own, again, make("p", {}, title, " ", text));
+  box.append(form, random, play, speeds, own, again, next, make("p", {}, title, " ", text), rounds);
 
-  function draw(next, sender) {
-    box.hidden = !next;
-    if (!next) return;
-    if (state?.day !== next.day) day.value = next.day;
-    [state, send] = [next, sender];
+  function drawRounds() {
+    next.hidden = !state.next;
+    put(next, `Play again with ${NAMES[state.next]}`);
+    rounds.hidden = !state.rounds.length;
+    const all = JSON.stringify(state.rounds);
+    if (rounds.dataset.text === all) return;
+    rounds.dataset.text = all;
+    const row = (tag, ...cells) => make("tr", {}, ...cells.map((c) => make(tag, { textContent: c })));
+    rounds.replaceChildren(make("tbody", {}, row("th", "This day so far", "Buys", "Sells after a buy", "Trades", "Result"),
+      ...state.rounds.map((r, n) => row("td", `Round ${n + 1}${r.auto ? "" : ", auto mode off"}`, r.buy, r.sell, r.trades, money(r.rupees)))));
+  }
+
+  function draw(latest, sender) {
+    box.hidden = !latest;
+    if (!latest) return;
+    if (state?.day !== latest.day) day.value = latest.day;
+    [state, send] = [latest, sender];
+    drawRounds();
     [day.min, day.max] = [state.first, state.last];
     if (!speeds.children.length) speeds.append(...state.speeds.map((n) => button(`${n}×`, () => act("speed", n))));
     state.speeds.forEach((n, place) => speeds.children[place].setAttribute("aria-pressed", n === state.speed));

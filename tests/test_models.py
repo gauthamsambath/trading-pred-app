@@ -22,7 +22,7 @@ STAYS = line((*NAMES, *PATH_NAMES), shift=0.5)
 LEAVES = line((*NAMES, *PATH_NAMES), shift=-3.0)  # wants to sell once it may speak
 
 
-def replay(folder, buy=EAGER, leave=STAYS, models="") -> Player:
+def replay(folder, buy=EAGER, leave=STAYS, models=()) -> Player:
     pair(buy, leave).save(folder / "data" / "engine" / "NIFTY" / "pair.json")
     made = Player(folder, folder / "trades", shelf(folder), models=models)
     made.start(made.shelf.load(DAY))
@@ -209,10 +209,10 @@ def test_both_windows_show_and_change_the_same_choice(tmp_path):
 
 def test_watching_the_models_starts_with_them_chosen_and_auto_mode_on(tmp_path):
     with pytest.raises(CollectorError, match="pair.json"):
-        made = Player(tmp_path, tmp_path / "trades", shelf(tmp_path), models="trained")
+        made = Player(tmp_path, tmp_path / "trades", shelf(tmp_path), models=["trained"])
         made.start(made.shelf.load(DAY))
     (tmp_path / "config.toml").write_text("[display]\ntrial_rules_in_paper = true\n")
-    made = replay(tmp_path, models="trained")
+    made = replay(tmp_path, models=["trained"])
     assert made.speed == 75 and made.auto.on
     assert made.desk.models.chosen == {"buy": "buy-a", "sell": "sell-a"}
     run(made, 33 * 60, 10)
@@ -226,9 +226,22 @@ def test_watching_the_models_starts_with_them_chosen_and_auto_mode_on(tmp_path):
     )
 
 
-def test_a_replay_can_start_in_mixed_mode(tmp_path):
-    made = replay(tmp_path, models="mixed")
+def test_a_day_can_be_played_with_one_choice_after_another(tmp_path):
+    made = replay(tmp_path, models=["mixed", "trained"])
     assert made.auto.on and made.desk.models.chosen == {"buy": MIXED, "sell": MIXED}
+    made.act({"do": "play"})
+    made._second = made._length - 30
+    run(made, made._length, 5)
+    state = made.snapshot("NIFTY")
+    assert state["over"] and state["next"] == "trained"
+    assert [r["buy"] for r in state["rounds"]] == ["any one model"]
+    made.act({"do": "next"})
+    assert made.playing and made._second == 0 and not made.window.account.orders
+    assert made.desk.models.chosen == {"buy": "buy-a", "sell": "sell-a"}
+    state = made.snapshot("NIFTY")
+    assert state["next"] is None and len(state["rounds"]) == 1
+    with pytest.raises(CollectorError):
+        made.act({"do": "next"})
 
 
 def test_zerodha_keeps_the_simple_trend(tmp_path):

@@ -162,6 +162,7 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #replay .own-speed [type="range"] { width: 170px; padding: 0; border: 0; accent-color: var(--ink); }
 #replay .own-speed [type="number"] { width: 84px; }
 #replay p { margin: 0; flex-basis: 100%; color: var(--soft); font-size: 15px; }
+#replay table { flex-basis: 100%; }
 #replay p b { color: var(--ink); }
 #replay button:disabled { opacity: .5; cursor: default; }
 

@@ -309,6 +309,8 @@ Double-click `scripts\replay-day.bat` to trade a past market day as if it were l
 
 **Watch the models trade.** Choose them in the two lists, turn **Auto mode** on, and press **Play**. Only the models you chose trade the account on screen. You can change them at any moment, pause, or press **Sell** yourself. `scripts\watch-models.bat` does the same with the trained models already chosen, auto mode on and 75× set.
 
+**Compare models on one day.** `replay --models mixed simple trained` starts with Mixed. When the day is over, a button plays it again with the next choice and a fresh account. The result of every round of that day stays in a table at the top.
+
 The line under the buttons says which prices are real:
 
 | Prices | When |
