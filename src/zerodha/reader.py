@@ -13,6 +13,7 @@ import logging
 import os
 import secrets
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -22,6 +23,7 @@ import httpx
 
 from collector import market
 from collector.config import CollectorError
+from collector.files import Saver
 from paper.account import charges
 from paper.fills import BUY, SELL, Contract, Fill
 
@@ -53,8 +55,9 @@ class Reader:
     ):
         self._key, self._secret, self._known = key, secret, known
         self._session = home / "data" / "zerodha-session.json"
-        self._folder, self._file = folder, folder / f"{day}.json"
+        self._file = folder / f"{day}.json"
         self._day = day
+        self._saver = Saver()
         self._http = httpx.AsyncClient(base_url=api, timeout=10, headers={"X-Kite-Version": "3"})
         self._contracts: dict[str, tuple[Contract | None, int]] | None = None
         self._state: str | None = None  # proves that a sign-in was started from this app
@@ -102,10 +105,13 @@ class Reader:
                 "Zerodha refused the sign-in. Check api_key and api_secret in secrets.toml."
             )
         self._token, self.trouble = token, ""
-        self._session.parent.mkdir(parents=True, exist_ok=True)
         saved = {"access_token": token, "api_key": self._key, "ends": self._ends().isoformat()}
-        self._session.write_text(json.dumps(saved), encoding="utf-8")
-        os.chmod(self._session, 0o600)
+        try:
+            self._session.parent.mkdir(parents=True, exist_ok=True)
+            self._session.write_text(json.dumps(saved), encoding="utf-8")
+            os.chmod(self._session, 0o600)
+        except OSError:
+            log.warning("The sign-in works, but was not saved for the next time the app opens")
         self._wake.set()
 
     @staticmethod
@@ -128,7 +134,8 @@ class Reader:
 
     def _forget(self) -> None:
         self._token = None
-        self._session.unlink(missing_ok=True)
+        with suppress(OSError):  # Zerodha refuses an old token again, so it can wait
+            self._session.unlink(missing_ok=True)
 
     # Reading
 
@@ -237,7 +244,6 @@ class Reader:
     # Kept on disk, so that a restart does not count anything twice
 
     def _save(self) -> None:
-        self._folder.mkdir(parents=True, exist_ok=True)
         values = {
             "done": self._done,
             "owned": self._owned,
@@ -245,10 +251,8 @@ class Reader:
             "left_out": self.left_out,
             "fills": [asdict(fill) for fill in self.fills],
         }
-        temporary = self._file.with_suffix(".tmp")
-        temporary.write_text(json.dumps(values, indent=1), encoding="utf-8")
-        temporary.replace(self._file)
-        self._saved = len(self._done), self.linked
+        if self._saver.save(self._file, values):
+            self._saved = len(self._done), self.linked  # otherwise the next reading tries again
 
     def _load(self) -> None:
         if not self._file.exists():

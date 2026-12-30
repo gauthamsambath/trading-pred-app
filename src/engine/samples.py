@@ -8,6 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
+from collector.files import swap
+
 from .day import EXIT_BAR, FIRST_SIGNAL, LAST_SIGNAL, DaySummary, Past
 from .features import VERSION, choose_strikes, features
 from .outcomes import outcomes
@@ -151,7 +153,7 @@ class SampleStore:
         temporary = path.with_suffix(".tmp")
         with temporary.open("wb") as file:
             np.savez(file, key=np.array(key), **values)
-        temporary.replace(path)
+        swap(temporary, path)
 
     @staticmethod
     def _read(path: Path, key: str) -> DaySamples | None:

@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from collector.config import CollectorError
+from collector.files import write_text
 
 from . import gate
 from .features import NAMES
@@ -82,11 +83,8 @@ class Registry:
             self.retired, self.tried = saved["retired"], saved["tried"]
 
     def save(self) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
         values = {n: getattr(self, n) for n in ("live", "trial", "retired", "tried")}
-        temporary = self._path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(values, indent=1), encoding="utf-8")
-        temporary.replace(self._path)
+        write_text(self._path, json.dumps(values, indent=1))
 
     def model(self, entry: dict) -> Model:
         return Model.load(self.folder / "models" / f"{entry['id']}.json")

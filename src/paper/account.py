@@ -12,6 +12,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from collector.config import CollectorError
+from collector.files import Saver
 from engine.costs import BROKERAGE, GST, round_trip
 
 from .fills import BUY, SELL, Contract, Fill
@@ -87,6 +88,7 @@ class Account:
         self._last_bid: float | None = None
         self._last_seen_ms = 0  # when that bid was seen
         self._saved_ms = 0
+        self._saver = Saver()
         self.note = ""
         if self._file.exists():
             self._load(self._file)
@@ -161,6 +163,7 @@ class Account:
 
     def update(self, now: datetime, fresh: Callable[[Contract], bool]) -> None:
         """Call this about twice a second. `fresh` says whether live prices are arriving."""
+        self._saver.retry()
         now_ms = int(now.timestamp() * 1000)
         if order := self.waiting:
             self._try(order, now, now_ms, fresh(order.contract))
@@ -241,7 +244,6 @@ class Account:
         self._saved_ms = now_ms
 
     def _write(self, file: Path) -> None:
-        self._folder.mkdir(parents=True, exist_ok=True)
         values = {
             "opening": self.opening,
             "cash": self.cash,
@@ -251,9 +253,7 @@ class Account:
             "orders": [asdict(order) for order in self.orders],
             "fills": [asdict(fill) for fill in self.fills],
         }
-        temporary = file.with_suffix(".tmp")
-        temporary.write_text(json.dumps(values, indent=1), encoding="utf-8")
-        temporary.replace(file)
+        self._saver.save(file, values)
 
     def _load(self, file: Path) -> None:
         saved = json.loads(file.read_text(encoding="utf-8"))

@@ -5,20 +5,31 @@ the engine that person's taste, not what the market did.
 """
 
 import json
+import logging
 import tomllib
 from pathlib import Path
 
 from collector.config import CollectorError
 
+log = logging.getLogger("display")
+
 
 class Recorder:
     def __init__(self, file: Path):
         self._file = file
+        self._unsaved = ""
 
     def __call__(self, row: dict) -> None:
-        self._file.parent.mkdir(parents=True, exist_ok=True)
-        with self._file.open("a", encoding="utf-8") as out:
-            out.write(json.dumps(row, allow_nan=False) + "\n")
+        self._unsaved += json.dumps(row, allow_nan=False) + "\n"
+        try:
+            self._file.parent.mkdir(parents=True, exist_ok=True)
+            with self._file.open("a", encoding="utf-8") as out:
+                out.write(self._unsaved)
+        except OSError as error:
+            # Another program has it open. The next row, within a minute, takes these along.
+            log.warning("%s could not be saved, so it is tried again: %s", self._file.name, error)
+            return
+        self._unsaved = ""
 
 
 def untested_signals(home: Path) -> bool:

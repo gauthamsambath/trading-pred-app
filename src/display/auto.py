@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from collector.config import CollectorError
+from collector.files import Saver
 from paper.fills import BUY
 from paper.window import Window
 
@@ -24,6 +25,7 @@ class Auto:
         """With a `file`, the switch is remembered when the app is closed."""
         self._desk, self._window, self._file = desk, window, file
         self.on = on
+        self._saver = Saver()
         self._tried = -1  # the minute of the last buy, so a failed one is not repeated at once
         self._problem = ""
         if file and file.exists():
@@ -39,13 +41,11 @@ class Auto:
             self._desk.follow_app(PAPER)
         self.on, self._problem = on, ""
         if self._file:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            temporary = self._file.with_suffix(".tmp")
-            temporary.write_text(json.dumps({"on": on}), encoding="utf-8")
-            temporary.replace(self._file)
+            self._saver.save(self._file, {"on": on})
 
     def update(self, now: datetime) -> None:
         """Call this straight after the signal screen has been updated."""
+        self._saver.retry()
         if not self.on:
             return
         try:

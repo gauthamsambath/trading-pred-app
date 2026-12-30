@@ -17,6 +17,7 @@ from math import isfinite
 from pathlib import Path
 
 from collector.config import CollectorError
+from collector.files import Saver
 from collector.market import from_ms
 from engine.costs import round_trip
 from engine.day import EXIT_BAR, FIRST_SIGNAL, LAST_SIGNAL
@@ -119,6 +120,7 @@ class Desk:
         self.mock, self._replay = mock, replay
         self._file, self._paper, self._untested, self._record = file, paper, untested, record
         self._zerodha, self._ride = zerodha, ride
+        self._saver = Saver()
         self.books = {name: self._load(self._path(name)) for name in (PAPER, ZERODHA)}
         self._finish_earlier()
         self.following = PAPER if paper and not self.books[ZERODHA].position else ZERODHA
@@ -233,6 +235,7 @@ class Desk:
 
     def update(self, now: datetime) -> None:
         """Call this about twice a second."""
+        self._saver.retry()
         self.follow()
         finished = {name: self._judge(live, now) for name, live in self.live.items()}
         for name, book in self.books.items():
@@ -415,7 +418,7 @@ class Desk:
         trade, book.position = self._trade(held, fill.price, fill.lots, fill.time_ms, fill.charges)
         book.trades.append(trade)
         book.seen = len(fills)
-        self._write(file, book)
+        self._saver.save(file, asdict(book))
 
     def _trade(
         self, held: Position, price: float, lots: int, sold_ms: int, fee: float | None
@@ -587,14 +590,7 @@ class Desk:
         return self._file.with_name(f"{self._file.stem}-{name}.json")
 
     def _save(self, name: str) -> None:
-        self._write(self._path(name), self.books[name])
-
-    @staticmethod
-    def _write(file: Path, book: Book) -> None:
-        file.parent.mkdir(parents=True, exist_ok=True)
-        temporary = file.with_suffix(".tmp")
-        temporary.write_text(json.dumps(asdict(book), indent=1), encoding="utf-8")
-        temporary.replace(file)
+        self._saver.save(self._path(name), asdict(self.books[name]))
 
     def _load(self, file: Path) -> Book:
         if not file.exists():
