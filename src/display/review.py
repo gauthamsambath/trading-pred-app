@@ -31,6 +31,8 @@ WHY = {
     "target": "Target reached",
     "time": "End of the day",
     "turned": "The market turned",
+    "protect": "Fell back to the price paid",
+    "trend": "The trend turned",
 }
 OPENS = 8  # this page closes by itself at 8 am, so that it is never in the way of the live app
 

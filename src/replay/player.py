@@ -20,6 +20,7 @@ from display.auto import Auto
 from display.board import Board
 from display.chart import Chart
 from display.desk import Desk
+from display.guide import Choice, Guide
 from display.record import let_winners_run, trial_rules
 from display.server import Screen
 from display.trial import Trials
@@ -50,6 +51,7 @@ class Player:
         self.problem = ""
         self._task: asyncio.Task | None = None
         self.auto: Auto | None = None
+        self.guide: Guide | None = None
         self.trials: Trials | None = None
 
     # The day
@@ -68,8 +70,10 @@ class Player:
         desk = Desk(boards, False, journal, account, replay=True, ride=ride)
         self.chart = Chart(desk, "Replay", self._api, live=False)
         self.past, self.boards, self.window, self.desk = past, boards, window, desk
-        # The switch stays as it was when another day is opened, but not when the app is closed.
+        # The switches stay as they were when another day is opened, but not when the app is closed.
         self.auto = Auto(desk, window, on=bool(self.auto and self.auto.on))
+        choice = self.guide.choice if self.guide else Choice(on=True)
+        self.guide = Guide(desk, window, choice=choice)
         self.trials = None
         if trial_rules(self._home):
             self.trials = Trials(boards, folder / "trials", lambda c: depth_on(boards, c))
@@ -100,6 +104,7 @@ class Player:
     def _decide(self) -> None:
         self.desk.update(self.now)
         self.auto.update(self.now)
+        self.guide.update(self.now)
         if self.trials:
             self.trials.update(self.now)
 
@@ -242,6 +247,10 @@ class ReplayScreen(Screen):
     @property
     def _auto(self) -> Auto | None:
         return self._player.auto
+
+    @property
+    def _guide(self) -> Guide | None:
+        return self._player.guide
 
     @property
     def _trials(self) -> Trials | None:

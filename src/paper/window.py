@@ -72,6 +72,7 @@ class Window:
         limit: float | None,
         now: datetime,
         auto: bool = False,
+        by: str = "auto mode",
     ) -> None:
         board = self._boards[index]
         if side not in SIDES or strike not in board.strikes:
@@ -81,10 +82,10 @@ class Window:
         if kind == BUY and board.left(now) <= LAST_MINUTES:
             raise CollectorError("The market is about to close, so nothing new can be bought.")
         contract = Contract(index, side, float(strike), str(board.expiry), board.lot_size)
-        self.account.place(kind, contract, lots, limit, now, auto)
+        self.account.place(kind, contract, lots, limit, now, by if auto else "")
         self._chosen = index  # stay there after it is sold
 
-    def sell_held(self, now: datetime, auto: bool = False) -> None:
+    def sell_held(self, now: datetime, auto: bool = False, by: str = "auto mode") -> None:
         """Sell all of what is held at the market price, in place of any limit order waiting."""
         held, order = self.account.holding, self.account.waiting
         if not held:
@@ -95,9 +96,9 @@ class Window:
         if not self._boards[option.index].fresh(now):
             raise CollectorError("Prices are not arriving, so the order was not placed.")
         if order:
-            by = "auto mode" if auto else "you"
-            self.account.cancel(now, f"Cancelled by {by}, to sell now")
-        self.trade(SELL, option.index, option.side, option.strike, held.lots, None, now, auto)
+            self.account.cancel(now, f"Cancelled by {by if auto else 'you'}, to sell now")
+        what = (option.index, option.side, option.strike, held.lots)
+        self.trade(SELL, *what, None, now, auto, by)
 
     @property
     def selling(self) -> bool:
@@ -156,7 +157,7 @@ class Window:
                     "lots": o.lots,
                     "limit": o.limit,
                     "state": o.state,
-                    "note": o.note or ("By auto mode" if o.auto else ""),
+                    "note": o.note or (f"By {o.by or 'auto mode'}" if o.auto else ""),
                     "price": prices.get(n),
                 }
                 for prices in [self._fill_prices()]
