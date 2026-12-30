@@ -31,6 +31,7 @@ SIDES = {"call": CALL, "put": PUT}
 # How much one trade counts for, next to one minute of market history. An assumption: high enough
 # to matter as trades add up, low enough that a few of them cannot outweigh years of prices.
 TRADE_WEIGHT = 20
+LESSON = 2  # goes up when what a trade teaches changes
 
 
 @dataclass(frozen=True)
@@ -122,11 +123,10 @@ class Lived:
         points = trade.exit - trade.entry
         if points >= s.target_points - s.slippage_points:
             return at, True
-        if points <= s.slippage_points - s.stop_points:
-            return at, False
-        # Sold somewhere in between, so ask the market what holding on would have led to.
+        # Any other sale does not say which came first. Paper trades run on past the target, so
+        # even one that ended at its stop may have reached the target before. Ask the market.
         return at, bool(day.won[trade.side, at])
 
     def mark(self, days: list[DaySamples]) -> list[str]:
         """Changes when a trade on one of `days` changes, so that the model is trained again."""
-        return [repr(t) for day in days for t in self._by_day.get(day.date, ())]
+        return [f"{LESSON} {t!r}" for day in days for t in self._by_day.get(day.date, ())]

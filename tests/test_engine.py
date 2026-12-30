@@ -736,8 +736,12 @@ def test_what_a_trade_teaches(tmp_path):
     x, won = lesson(39)
     np.testing.assert_array_equal(x[0], day.x[CALL, at])
     assert won.tolist() == [True]
-    assert lesson(-26)[1].tolist() == [False]
-    assert lesson(3)[1].tolist() == [day.won[CALL, at]]  # sold early: what holding led to
+    # Only the market knows which came first when you sold elsewhere. A trade without a target
+    # can rise past it and still end at the stop.
+    for points in (3, -26):
+        for first in (True, False):
+            day.won[CALL, at] = first
+            assert lesson(points)[1].tolist() == [first]
     assert len(lesson(39, bought=3)[1]) == 0  # before signals are allowed
 
 
