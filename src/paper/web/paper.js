@@ -97,6 +97,21 @@
     }))));
   }
 
+  function trials() {
+    const list = state.trials || [], text = JSON.stringify(list);
+    $("trials").hidden = !list.length;
+    if ($("trialRows").dataset.text === text) return;
+    $("trialRows").dataset.text = text;
+    $("trialRows").replaceChildren(...list.map((t) => {
+      const now = t.problem ? `The last order was not placed. ${t.problem}` : t.holding ? `Holding ${title(t.holding.side, t.holding.strike)}, ${rupees(t.holding.rupees)} so far.` : "Holding nothing.";
+      const done = `${t.trades} ${t.trades === 1 ? "trade" : "trades"} finished today.`;
+      const total = t.days > 1 ? make("small", { textContent: `${rupees(t.total)} over ${t.days} days` }) : "";
+      return make("div", { className: "trial" },
+        make("p", {}, make("b", { textContent: t.name }), make("small", { textContent: t.text }), make("small", { textContent: `${now} ${done}` })),
+        make("p", {}, make("b", { className: tone(t.today), textContent: rupees(t.today) }), make("small", { textContent: "today" }), total));
+    }));
+  }
+
   function draw() {
     if (!state) return;
     const a = state.account, h = state.holding, q = quote();
@@ -127,6 +142,7 @@
     $("buy").disabled = !picked || !(cost > 0) || state.waiting;
     put($("buy"), state.waiting ? "An order is waiting" : "Buy on paper");
     orders();
+    trials();
   }
 
   /* The signal screen passes on what to trade as #index-side-strike. It is used once, and only
