@@ -122,7 +122,7 @@ If nothing passes, the meters should stay neutral.
 
 When you sell, the signal screen saves the trade with its prices and your profit or loss after charges, for Paper and for Zerodha. The evening training reads these from `data\live\journal`. Practice trades on simulated prices are never read.
 
-- **What is learned:** what the market looked like when you bought, and whether the target came before the stop. If you sold in between, the engine uses what holding on would have led to. One trade counts as much as 20 minutes of market history.
+- **What is learned:** what the market looked like when you bought, and whether the target came before the stop. A sale at the target or higher shows that it did. For any other sale the engine looks up what the market did, because a paper trade without a target can pass it and still end at the stop. One trade counts as much as 20 minutes of market history.
 - **What is not changed:** the unseen days that judge a model. Your trades only add to what it learns, so a lucky streak cannot make a model pass.
 - **Zerodha trades** can only be read on the day you make them, with the signal screen open and signed in at some point after the sale.
 
