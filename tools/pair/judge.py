@@ -32,6 +32,7 @@ def prep():
 def job(p):
     ex,k=p; o,a,f=run(ex,k,days_for(ex)); return p,o,a,f
 if __name__=="__main__":
+    if os.environ.get("SPAWN"): import multiprocessing as mp; mp.set_start_method("spawn")
     prep();pairs=[(e,k) for e in A.EXITS for k in A.BUYS]
     with Pool(A.WORKERS,prep) as p: res=p.map(job,pairs,chunksize=1)
     print("slippage",SLIP,"margin",MARGIN,"years",[y.first.year for y in res[0][2]])

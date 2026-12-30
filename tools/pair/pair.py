@@ -32,8 +32,9 @@ def source():
         sys.path.insert(0,"tests");from practice import PracticeSource;return PracticeSource(500,edge=float(E_("EDGE","0.15")))
     from engine import sources
     return (sources.EstimatedSource if E_("SOURCE","estimated")=="estimated" else sources.RealSource)(HOME/"data",IDX)
+DROP=set(E_("DROP","2025-04-30 2025-05-08 2025-10-20 2025-10-21").split())  # days whose stored option prices are mixed up or odd
 def load():
-    d=SampleStore(W/"samples",S).build(source())
+    d=[x for x in SampleStore(W/"samples",S).build(source()) if x.date.isoformat() not in DROP]
     return d[-int(E_("LAST","9999")):]
 def table(day,side,at,h):
     """What the exit model sees each minute: the market, and the trade's own price path so far."""
