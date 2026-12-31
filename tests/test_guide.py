@@ -1,6 +1,7 @@
 """The after-buy guide: when it says sell, and what it may do about it."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -282,6 +283,26 @@ def test_between_the_levels_nothing_is_sold_and_there_may_be_no_target(tmp_path)
     m.step(17)
     m.step(40)
     assert m.account.holding and not m.desk.paper_must_sell
+
+
+def test_the_open_trade_is_shown_in_percent_of_the_money_paid(tmp_path):
+    m = AtOnce(tmp_path, target=None)
+    m.hold()
+    for points in (0, 17):
+        m.step(points)
+        state = m.desk.snapshot(m.now)["position"]
+        paid = state["entry"] * m.account.holding.lots * m.desk.live["BANKNIFTY"].board.lot_size
+        assert state["percent"] == pytest.approx(state["rupees"] / paid * 100)
+        assert state["stop_percent"] < state["percent"] and state["target_percent"] is None
+        assert m.desk.exit_sign(m.now)["percent"] == state["percent"]
+        box = m.paper.snapshot(m.now)["holding"]
+        assert box["percent"] == pytest.approx(state["percent"], abs=0.01)
+    assert state["percent"] > 0
+
+
+def test_the_apps_own_settings_have_a_stop_and_no_target():
+    home = Path(__file__).parents[1]
+    assert paper_exits(home) == {"NIFTY": Exits(6), "BANKNIFTY": Exits(13)}
 
 
 def test_a_reason_that_is_only_shown_does_not_hide_the_stop(tmp_path):

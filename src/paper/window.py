@@ -115,13 +115,15 @@ class Window:
             bid = walk(depth.bids, units) if depth and depth.bids else holding.price
             value += bid * units - charges(SELL, bid, units)
             paid = holding.price * units + charges(BUY, holding.price, units)
+            result = bid * units - charges(SELL, bid, units) - paid
             held = {
                 "side": contract.side,
                 "strike": contract.strike,
                 "lots": holding.lots,
                 "paid": holding.price,
                 "bid": bid,
-                "rupees": bid * units - charges(SELL, bid, units) - paid,
+                "rupees": result,
+                "percent": result / (holding.price * units) * 100,
             }
         notice = ""
         if not board.fresh(now) and board.session.start <= now < board.session.end:
