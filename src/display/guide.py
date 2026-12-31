@@ -186,7 +186,7 @@ class Guide:
             return "Auto mode is on, so it sells by itself, on paper only."
         if self._problem:
             return f"The sale was not placed. {self._problem}"
-        levels = " The stop and the target still sell at once."
+        levels = " The stop still sells at once."
         levels = levels if self._desk.paper_sells_at_once() else ""
         if not choice.on:
             if levels:

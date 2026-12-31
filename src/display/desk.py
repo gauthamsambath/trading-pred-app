@@ -806,6 +806,7 @@ class Desk:
             "target": target,
             "at_once": held.index in self._exits,
             "rupees": self._rupees(held, bid),
+            "percent": self._percent(held, bid),
         }
 
     def _outlook(self, held: Position, now: datetime) -> dict:
@@ -1138,6 +1139,11 @@ class Desk:
         else:
             costs = held.fees + (charges("sell", price, units) if fee is None else fee)
         return float((price - held.entry) * units - costs)
+
+    def _percent(self, held: Position, price: float) -> float:
+        """The result after charges, as a percentage of the money paid for the option."""
+        units = held.lots * self.live[held.index].board.lot_size
+        return self._rupees(held, price) / (held.entry * units) * 100
 
     # What the training engine can learn from: every minute and signal, whether traded or not
 
@@ -1484,6 +1490,9 @@ class Desk:
             "top": target or held.entry + self.live[held.index].board.settings.target_points,
             "guide": self._outlook(held, now) if self._guides(self.following) else None,
             "rupees": self._rupees(held, bid),
+            "percent": self._percent(held, bid),
+            "stop_percent": self._percent(held, stop),
+            "target_percent": None if target is None else self._percent(held, target),
             "reasons": self._reasons(self.live[held.index], held.side, now, "sell"),
             "buyer": held.buyer,
         }

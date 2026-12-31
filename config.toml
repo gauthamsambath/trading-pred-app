@@ -35,13 +35,13 @@ let_winners_run_in_paper = true
 trial_rules_in_paper = true
 
 # The stop and target of paper trades, in premium points. When one is touched the app sells at once,
-# whether you or the app bought it. Leave out target_points to have no target. Remove a line to go
-# back to stop_points under [engine] below, where you press Sell yourself.
-# Tested on 936 past Nifty 50 days with real option prices, 6 and 18 lost far more than a stop of 12
-# without a target. The README has the numbers.
+# whether you or the app bought it. For a target too, write { stop_points = 6, target_points = 18 }.
+# Remove a line to go back to stop_points under [engine] below, where you press Sell yourself.
+# On 936 past Nifty 50 days with real option prices, 6 without a target did far better than 6 with 18,
+# and worse than 12 without a target. The README has the numbers.
 [display.paper_exits]
-NIFTY = { stop_points = 6, target_points = 18 }
-BANKNIFTY = { stop_points = 13, target_points = 39 }
+NIFTY = { stop_points = 6 }
+BANKNIFTY = { stop_points = 13 }
 
 [engine]
 # Your trading capital for the day in rupees. The 5% and 10% loss steps are measured on this.

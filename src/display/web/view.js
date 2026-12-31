@@ -14,6 +14,7 @@ const View = (() => {
   const price = (value) => number(value, 2);
   const rupees = (value) => `${Math.round(value) === 0 ? "" : value < 0 ? "−" : "+"}₹${number(Math.abs(Math.round(value)))}`;
   const share = (value, digits = 1) => `${value < 0 ? "−" : "+"}${number(Math.abs(value), digits)}%`;
+  const percent = (v) => { const n = Math.round(v * 10) / 10; return `${n === 0 ? "" : n < 0 ? "−" : "+"}${Math.abs(n).toFixed(1)}%`; };
   const tone = (value) => (value > 0 ? "gain" : value < 0 ? "loss" : "");
   const APPS = { paper: "Paper", zerodha: "Zerodha" };
   const paper = () => state.following === "paper";
@@ -150,7 +151,7 @@ const View = (() => {
     put(p.word, { OFF: "Off", WAIT: "Wait", BUY: "Buy", HOLD: "Hold", SELL: "Sell", EXIT: "Exit" }[s.status]);
     put(p.why, s.why);
     p.pnl.hidden = !held;
-    if (held) p.pnl.replaceChildren(rupees(held.rupees), make("small", { textContent: `  after charges, ${held.lots} ${held.lots > 1 ? "lots" : "lot"}` }));
+    if (held) p.pnl.replaceChildren(percent(held.percent), make("small", { textContent: `  ${rupees(held.rupees)} after charges, ${held.lots} ${held.lots > 1 ? "lots" : "lot"}` }));
     const reasons = held ? held.reasons : s.reasons;
     // With several models, the ticks and crosses are one model's view and not the reason to buy.
     p.sees.hidden = !state.day.asked || Boolean(held) || !reasons.length;
@@ -184,7 +185,7 @@ const View = (() => {
     $("eachRows").replaceChildren(head, ...rows);
     put($("eachHow"), `The bars are the average of these ${asked}. Only Simple trend works in percentages. For the others, yes is 100% and no is 0%. They change when a minute ends. ${state.day.follows ? `Buy shows when the average reaches ${Math.round((state.day.line ?? 1) * 100)}% and is higher than the other side’s.` : "Buy does not follow the average: it takes two models saying buy, and none for the other side."}`);
     const all = buy.past ? ` All together, with this choice: ${past(buy.past)}.` : "";
-    put($("eachPast"), `Past buys are test results on Nifty 50 from March 2023 to December 2026, after charges, held to a 12-point stop or 3:29 pm, not the app’s own stop and target. They are not the chance for this trade.${all} Most buys lost, and the few that won were larger.`);
+    put($("eachPast"), `Past buys are test results on Nifty 50 from March 2023 to December 2026, after charges, held to a 12-point stop or 3:29 pm, not the app’s own stop. They are not the chance for this trade.${all} Most buys lost, and the few that won were larger.`);
   }
 
   function drawMiddle() {
@@ -222,12 +223,18 @@ const View = (() => {
       if (rung.dataset.k === "entry") put(rung.firstElementChild, held.stop === held.entry ? "You paid, and stop" : "You paid");
       if (rung.hidden) continue;
       rung.style.bottom = `${at(held[rung.dataset.k])}%`;
+      // After a large gain the two lie close together, so the words move up to stay readable.
+      if (rung.dataset.k === "entry" && held.stop < held.entry) rung.style.bottom = `max(${at(held.entry)}%, ${at(held.stop)}% + 66px)`;
       put(rung.querySelector("b"), price(held[rung.dataset.k]));
+      const result = held[`${rung.dataset.k}_percent`];
+      if (result != null) put(rung.firstElementChild, `${rung.dataset.k === "stop" ? "Stop" : "Target"}, ${percent(result)}`);
     }
     document.querySelector(".rail .good").style.flex = 100 - at(held.entry);
     document.querySelector(".rail .bad").style.flex = at(held.entry);
     $("now").style.bottom = `${at(held.bid)}%`;
-    put($("now").firstElementChild, price(held.bid));
+    put($("nowPercent"), percent(held.percent));
+    put($("nowPrice"), price(held.bid));
+    $("now").dataset.tone = tone(Math.round(held.percent * 10));
   }
 
   function drawDay() {
