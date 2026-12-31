@@ -41,6 +41,7 @@ PAGES = {
     "/models.js": (WEB / "models.js", "text/javascript"),
     "/guide.js": (WEB / "guide.js", "text/javascript"),
     "/patterns.js": (WEB / "patterns.js", "text/javascript"),
+    "/signals.js": (WEB / "signals.js", "text/javascript"),
     "/live.js": (WEB / "live.js", "text/javascript"),
     "/chart": (WEB / "chart.html", "text/html"),
     "/chart.css": (WEB / "chart.css", "text/css"),
@@ -167,6 +168,8 @@ class Screen:
                 state["auto"] = self._auto.snapshot(now)
             if PAPER in self._parts:
                 state["models"] = self._desk.model_choices(now)
+            if path == PAPER:
+                state["signal"] = self._desk.paper_signal()
             if self._trials and path == PAPER:
                 state["trials"] = self._trials.snapshot(now)
         return json.dumps(state, allow_nan=False)

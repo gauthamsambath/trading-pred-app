@@ -135,6 +135,13 @@ tr.on td { font-weight: 700; }
 #trades p, details p { color: var(--soft); margin: 8px 0; font-size: 15px; }
 summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 
+#signals { margin: 0 0 14px; padding: 0 14px; border: 1px solid var(--rule); border-radius: 8px; }
+#signals summary span { color: var(--soft); font-weight: 400; margin-left: 8px; }
+#signals > div { max-height: 420px; overflow-y: auto; }
+#signals b { font-weight: 600; }
+#signals small { display: block; color: var(--soft); font-size: 14px; }
+#signals p { color: var(--soft); margin: 0 0 12px; }
+
 @media (max-width: 1000px) {
   #day { grid-template-columns: auto minmax(0, 1fr); }
   main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -214,7 +221,7 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 
 #patterns { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 8px; }
 #patterns p { margin: 6px 0 0; }
-#patterns .body { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 1.9fr); gap: 12px 28px; margin-top: 4px; }
+#patterns .body { display: grid; gap: 14px; margin-top: 4px; }
 #patterns .bar { display: flex; align-items: center; gap: 14px; }
 #patterns .bar p { margin: 0; }
 #patterns .bar b { display: block; }
@@ -253,7 +260,6 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #patterns .shape { stroke: var(--ink); stroke-width: 2.5; }
 #patterns .turn { fill: var(--bg); stroke: var(--ink); stroke-width: 2.5; }
 #patterns .broke { fill: var(--bg); stroke-width: 3; }
-#patterns text { fill: var(--soft); font: 500 12px var(--words); }
+#patterns text { fill: var(--soft); font: 500 14px var(--words); }
 #patterns .strong { fill: var(--ink); font-weight: 600; }
-@media (max-width: 1000px) { #patterns .body { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) { #patterns .pictures { grid-template-columns: minmax(0, 1fr); } }

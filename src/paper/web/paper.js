@@ -8,7 +8,7 @@
   const title = (side, strike) => `${side === "call" ? "Call" : "Put"} ${number(strike)}`;
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
   const make = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
-  let state, socket, picked = null, limit = false, problemUntil = 0;
+  let state, socket, picked = null, held = false, limit = false, problemUntil = 0;
 
   const say = (text) => { put($("notice"), text); $("notice").hidden = false; problemUntil = Date.now() + 6000; };
   function send(action) {
@@ -112,9 +112,29 @@
     }));
   }
 
+  /* Says when the option picked here is not the one the signal screen says to buy. It never
+     changes the pick by itself. */
+  function hint() {
+    const box = $("hint"), [text, button] = box.children, signal = state.signal, buy = signal?.buy;
+    const same = buy && picked && buy.side === picked.side && buy.strike === picked.strike && buy.index === picked.index;
+    box.hidden = !signal || state.holding || state.waiting || same || (!buy && !picked);
+    if (box.hidden) return;
+    const against = Boolean(buy && picked && (buy.side !== picked.side || buy.index !== picked.index));
+    box.classList.toggle("against", against);
+    button.hidden = !buy;
+    if (!buy) return put(text, "The signal screen does not say buy right now.");
+    const name = `${buy.index === state.id ? "" : `${state.indexes.find((c) => c.id === buy.index)?.name} `}${title(buy.side, buy.strike)}`;
+    put(text, `The signal screen says buy ${name}.${against ? ` You have picked ${title(picked.side, picked.strike)}.` : ""}`);
+    put(button, `${picked ? "Switch to" : "Pick"} ${name}`);
+    button.onclick = () => { asked = { ...buy }; ask(); };
+  }
+
   function draw() {
     if (!state) return;
-    const a = state.account, h = state.holding, q = quote();
+    const a = state.account, h = state.holding;
+    if (held && !h) picked = null; // the last trade is over, so the next one is chosen afresh
+    held = Boolean(h);
+    const q = quote();
     indexes();
     put($("spot"), number(state.index, 2));
     put($("expiry"), `Options expiring ${state.expiry}`);
@@ -140,7 +160,8 @@
     const price = limit ? typed("price") : q?.ask, cost = price * typed("lots") * state.lot_size;
     put($("cost"), !picked ? "" : cost > 0 ? `About ₹${number(cost)} plus charges for ${number(typed("lots") * state.lot_size)} units.` : "No price right now.");
     $("buy").disabled = !picked || !(cost > 0) || state.waiting;
-    put($("buy"), state.waiting ? "An order is waiting" : "Buy on paper");
+    put($("buy"), state.waiting ? "An order is waiting" : picked ? `Buy ${title(picked.side, picked.strike)} on paper` : "Buy on paper");
+    hint();
     orders();
     trials();
   }

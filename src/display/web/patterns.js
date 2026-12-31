@@ -64,7 +64,7 @@ const Patterns = (() => {
   }
 
   function real(p) {
-    const c = p.chart, W = 620, H = 230, left = 6, right = 74, top = 12, bottom = 24;
+    const c = p.chart, W = 620, H = 230, left = 6, right = 86, top = 12, bottom = 24;
     const prices = [...c.bars.flatMap((b) => [b[2], b[3]]), ...c.lines.flat().map((q) => q[1])];
     let low = Math.min(...prices), high = Math.max(...prices);
     const room = (high - low) * 0.5; // an aim far away would squeeze the candles

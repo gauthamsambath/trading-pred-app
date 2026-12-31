@@ -154,7 +154,7 @@ When the market is closed, `scripts\open-app.bat` opens a page with your past tr
 - **Bars and line:** a bar is the confidence that the trade reaches its target before its stop. The line is the confidence needed right now, and it rises as the day's losses grow. BUY shows after two finished minutes in a row above the line.
 - **Strike:** each side shows the strike the backtest would buy: the first in-the-money one, or a cheaper one if that costs more than `max_premium`.
 - **Paper or Zerodha:** you trade somewhere else, and the screen follows. The switch at the top picks whose trades it shows. Each has its own capital, trades and daily limits, so paper losses never count against real money. The screen starts on Paper, unless you still have a Zerodha trade open from earlier that day.
-- **Paper:** trades you make in the paper trading window show here by themselves. **Sell now, on paper** sells what you hold straight from this screen, at the market price. **Buy in paper trading** brings the paper window to the front with the option picked, and you confirm there.
+- **Paper:** trades you make in the paper trading window show here by themselves. **Sell now, on paper** sells what you hold straight from this screen, at the market price. **Buy in paper trading** brings the paper window to the front with the option picked, and you confirm there. If you pick an option in the paper window yourself, it tells you when that is not what the signal screen says to buy, and offers to switch. After each sale the pick is cleared.
 - **Zerodha:** trade in the Zerodha app. Your option trades show here within a few seconds once you have [connected it](#connect-zerodha). Without that, press **I bought this call** or **I bought this put** and save the price you paid.
 - **Your money:** a side stays off when one lot costs more than your capital for the day, less any losses so far.
 - **Keep the laptop plugged in with the lid open.** The app keeps the screen on, but Windows can still sleep on battery or with the lid closed, and prices stop while it sleeps.
@@ -163,6 +163,10 @@ When the market is closed, `scripts\open-app.bat` opens a page with your past tr
 - **Letting winners run:** with `let_winners_run_in_paper = true` in `config.toml`, paper trades have no profit target and no early SELL. They are held until the stop or the end of the day. Expect many small losses and a few large wins. In tests on past days this lost far less than the 18-point target, but no version was proven to make money. Zerodha trades keep the target.
 - **Signals on live prices are untested.** No model has passed its tests yet. While you follow Paper, a simple trend rule gives signals so there is something to practise with, and the top of the screen says they are untested. While you follow Zerodha, both sides stay off. To switch the untested signals off, set `untested_signals_in_paper = false` in `config.toml`.
 - **The trend rule** is in `display.practice`. In practice, too, signals can start 5 minutes after the practice market opens.
+
+### What was recommended today
+
+Open **Recommended today** on the signal screen to see every BUY and SELL it showed for the index on screen, and whether you acted on each one. The counts show without opening it. A trade counts when it is on the same side and was asked for while the signal was on screen, or up to two minutes after. Another strike counts too. The list is kept when you close the app, and the page for past trades shows it for earlier days.
 
 ### Choose the models
 
@@ -213,7 +217,7 @@ The guide works in a replay too, with switches of its own. The rules are in `src
 
 ### Trend and chart pattern
 
-Below the call and the put, the signal screen always says in words where the index has been going, and names the chart pattern in it right now. It says what the books expect next, draws the book's version, and marks the same shape on the real five-minute candles. It is there before and after a buy, whether anything is recommended or not. The switch on the section turns it on or off, and the app remembers your choice. It starts switched on.
+Right under the chart, the signal screen always says in words where the index has been going, and names the chart pattern in it right now. It says what the books expect next, draws the book's version, and marks the same shape on the real five-minute candles. It is there before and after a buy, whether anything is recommended or not. The switch on the section turns it on or off, and the app remembers your choice. It starts switched on.
 
 - **Before a buy it only informs.** It says whether the pattern points up or down. It never says BUY.
 - **Trend now** is what the price has done over the last 5 and 15 minutes and against today's average. It is not a forecast.

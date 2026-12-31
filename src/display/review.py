@@ -21,6 +21,7 @@ from collector import market
 from collector.indexes import INDEXES
 
 from .desk import PAPER, ZERODHA, when
+from .recommended import Recommended
 from .server import HOST, PORT, WEB, answer
 
 log = logging.getLogger("display")
@@ -34,14 +35,52 @@ WHY = {
     "protect": "Fell back to the price paid",
     "trend": "The trend turned",
 }
+BY = {"you": "by you", "auto": "automatically", "close": "by the app before the close"}
 OPENS = 8  # this page closes by itself at 8 am, so that it is never in the way of the live app
 
 
 def days(folder: Path) -> list[date]:
-    """Days with at least one saved trade, newest first."""
+    """Days with at least one saved trade or recommendation, newest first."""
     names = {f.name[:10] for app in APPS for f in folder.glob(f"????-??-??-{app}.json")}
     found = (date.fromisoformat(name) for name in names)
-    return sorted((day for day in found if any(_books(folder, day).values())), reverse=True)
+    traded = {day for day in found if any(_books(folder, day).values())}
+    shown = {date.fromisoformat(f.stem) for f in _signals(folder).glob("????-??-??.jsonl")}
+    return sorted(traded | shown, reverse=True)
+
+
+def _signals(folder: Path) -> Path:
+    return folder.parent / "signals"
+
+
+def _recommended(folder: Path, day: date) -> str:
+    """What the screen told you to do that day, and whether you did."""
+    shown, result = Recommended.read(_signals(folder) / f"{day}.jsonl"), ""
+    for name, index in INDEXES.items():
+        listed = shown.listed(name)
+        if not listed["count"]:
+            continue
+        rows = "".join(_recommendation(row) for row in listed["rows"])
+        missed = listed["count"] - listed["acted"]
+        result += (
+            f"<details><summary>Recommended on {html.escape(index.name)}: {listed['count']}. "
+            f"Acted on {listed['acted']}, not acted on {missed}.</summary>"
+            "<table><tr><th>Shown</th><th>Recommended</th><th>Acted on</th></tr>"
+            f"{rows}</table></details>"
+        )
+    return result or "<p>The screen recommended nothing that day.</p>"
+
+
+def _recommendation(row: dict) -> str:
+    until = f"–{row['until']}" if row["until"] not in (None, row["from"]) else ""
+    strike = f" {row['strike']:,.0f}" if row["strike"] else ""
+    price = f" at {row['price']:,.2f}" if row["price"] else ""
+    done, acted = row["done"], "No"
+    if done:
+        verb = "bought" if row["action"] == "buy" else "sold"
+        other = "" if done["strike"] == row["strike"] else f" {done['strike']:,.0f}"
+        acted = f"Yes, {verb}{other} {done['time']} at {done['price']:,.2f}, {BY[done['by']]}"
+    what = f"{row['action'].title()} {row['side']}{strike}{price}"
+    return f"<tr><td>{row['from']}{until}</td><td>{html.escape(what)}</td><td>{acted}</td></tr>"
 
 
 def _books(folder: Path, day: date) -> dict[str, dict]:
@@ -121,6 +160,7 @@ def page(folder: Path, wanted: str = "") -> str:
             f'<form><label for="which">Day</label> <select id="which" name="day" '
             f'onchange="this.form.submit()">{links}</select></form>'
         ) + "".join(_section(app, book) for app, book in _books(folder, day).items())
+        body += _recommended(folder, day)
     return (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
