@@ -32,10 +32,16 @@ class HistoryConfig:
 
 
 @dataclass(frozen=True)
+class BackupConfig:
+    repository: str = ""  # a private one on GitHub, as owner/name
+
+
+@dataclass(frozen=True)
 class Config:
     home: Path
     recorder: RecorderConfig = field(default_factory=RecorderConfig)
     history: HistoryConfig = field(default_factory=HistoryConfig)
+    backup: BackupConfig = field(default_factory=BackupConfig)
     mock: bool = False  # take prices from the practice server instead of Upstox
     upstox_token: str = field(default="", repr=False)
     dhan_client_id: str = field(default="", repr=False)
@@ -105,6 +111,7 @@ def load(home: Path | None = None) -> Config:
     try:
         recorder = RecorderConfig(**settings.get("recorder", {}))
         history = HistoryConfig(**settings.get("history", {}))
+        backup = BackupConfig(**settings.get("backup", {}))
     except TypeError as error:
         raise CollectorError(f"config.toml has a setting I do not know: {error}") from None
     upstox, dhan = secrets.get("upstox", {}), secrets.get("dhan", {})
@@ -113,6 +120,7 @@ def load(home: Path | None = None) -> Config:
         home=home,
         recorder=recorder,
         history=history,
+        backup=backup,
         mock=use_mock(),
         upstox_token=str(upstox.get("analytics_token", "")).strip(),
         dhan_client_id=str(dhan.get("client_id", "")).strip(),

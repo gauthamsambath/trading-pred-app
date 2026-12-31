@@ -73,3 +73,7 @@ stop_points = 26
 max_premium = 600
 min_delta = 0.45
 slippage_points = 2
+
+[backup]
+# The private GitHub repository for prices, recordings and models. Nothing is sent if it is public.
+repository = "gauthamsambath/trading-pred-data"

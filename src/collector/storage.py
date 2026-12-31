@@ -113,10 +113,12 @@ class LiveStore:
 
 
 class SingleInstance:
-    """Stops two recorders from running at once."""
+    """Stops two recorders, or two of anything else, from running at once."""
 
-    def __init__(self, path: Path):
-        self._path = path
+    def __init__(
+        self, path: Path, busy: str = "The recorder is already running in another window."
+    ):
+        self._path, self._busy = path, busy
 
     def __enter__(self):
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -133,7 +135,7 @@ class SingleInstance:
                 fcntl.flock(self._file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             self._file.close()
-            raise CollectorError("The recorder is already running in another window.") from None
+            raise CollectorError(self._busy) from None
         return self
 
     def __exit__(self, *_):

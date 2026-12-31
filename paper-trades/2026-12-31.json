@@ -1,0 +1,1140 @@
+{
+ "opening": 22323.365293167997,
+ "cash": 20128.394608754512,
+ "holding": null,
+ "last_bid": 114.6,
+ "last_seen_ms": 1798707678755,
+ "orders": [
+  {
+   "id": 1,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798701360645,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": true,
+   "by": "auto mode, Simple trend"
+  },
+  {
+   "id": 2,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798701403046,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 3,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798701420230,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": true,
+   "by": "auto mode, Simple trend"
+  },
+  {
+   "id": 4,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798701428455,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 5,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798701480556,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": true,
+   "by": "auto mode, Simple trend"
+  },
+  {
+   "id": 6,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798701533976,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": true,
+   "by": "auto mode, the safety stop"
+  },
+  {
+   "id": 7,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798701720533,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": true,
+   "by": "auto mode, Steady rule"
+  },
+  {
+   "id": 8,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798701989559,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 9,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798702020270,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": true,
+   "by": "auto mode, Steady rule"
+  },
+  {
+   "id": 10,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798702066821,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 11,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798702080936,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": true,
+   "by": "auto mode, Steady rule and Midday rule"
+  },
+  {
+   "id": 12,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798702303327,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 13,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798702676178,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 14,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798702704259,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 15,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 5,
+   "limit": null,
+   "placed_ms": 1798702959886,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 16,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 5,
+   "limit": null,
+   "placed_ms": 1798703041840,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 17,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798703250600,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 18,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798703347492,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 19,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "limit": null,
+   "placed_ms": 1798704457681,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 20,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "limit": null,
+   "placed_ms": 1798704464505,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 21,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "limit": null,
+   "placed_ms": 1798704488501,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 22,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "limit": null,
+   "placed_ms": 1798704493335,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 23,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "limit": null,
+   "placed_ms": 1798704547697,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 24,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "limit": null,
+   "placed_ms": 1798704579205,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 25,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "limit": null,
+   "placed_ms": 1798706911496,
+   "state": "cancelled",
+   "note": "The price rose above your cash",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 26,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798706922567,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 27,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "limit": null,
+   "placed_ms": 1798707043587,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 28,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "limit": null,
+   "placed_ms": 1798707108022,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 29,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "limit": null,
+   "placed_ms": 1798707592450,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 30,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "limit": null,
+   "placed_ms": 1798707617901,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  },
+  {
+   "id": 31,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "limit": null,
+   "placed_ms": 1798707676904,
+   "state": "filled",
+   "note": "",
+   "resting": false,
+   "auto": false,
+   "by": ""
+  }
+ ],
+ "fills": [
+  {
+   "id": "paper-1",
+   "time_ms": 1798701363264,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 176.45,
+   "charges": 28.766140154499997,
+   "asked_ms": 1798701360645,
+   "best": 176.45,
+   "auto": true
+  },
+  {
+   "id": "paper-2",
+   "time_ms": 1798701405675,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 181.45,
+   "charges": 46.2500787045,
+   "asked_ms": 1798701403046,
+   "best": 181.45,
+   "auto": false
+  },
+  {
+   "id": "paper-3",
+   "time_ms": 1798701422800,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 180.55,
+   "charges": 28.886180815499994,
+   "asked_ms": 1798701420230,
+   "best": 180.55,
+   "auto": true
+  },
+  {
+   "id": "paper-4",
+   "time_ms": 1798701430457,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 185.15,
+   "charges": 46.711943081499996,
+   "asked_ms": 1798701428455,
+   "best": 185.15,
+   "auto": false
+  },
+  {
+   "id": "paper-5",
+   "time_ms": 1798701483102,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 177.85,
+   "charges": 28.8071296485,
+   "asked_ms": 1798701480556,
+   "best": 177.85,
+   "auto": true
+  },
+  {
+   "id": "paper-6",
+   "time_ms": 1798701536399,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 165.6,
+   "charges": 44.27155157600001,
+   "asked_ms": 1798701533976,
+   "best": 165.6,
+   "auto": true
+  },
+  {
+   "id": "paper-7",
+   "time_ms": 1798701723133,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 183.1,
+   "charges": 28.960840251000004,
+   "asked_ms": 1798701720533,
+   "best": 183.1,
+   "auto": true
+  },
+  {
+   "id": "paper-8",
+   "time_ms": 1798701992013,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 189.85,
+   "charges": 47.2986356685,
+   "asked_ms": 1798701989559,
+   "best": 189.85,
+   "auto": false
+  },
+  {
+   "id": "paper-9",
+   "time_ms": 1798702022784,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 183.45,
+   "charges": 28.971087624499997,
+   "asked_ms": 1798702020270,
+   "best": 183.45,
+   "auto": true
+  },
+  {
+   "id": "paper-10",
+   "time_ms": 1798702068979,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 189.7,
+   "charges": 47.27991143700001,
+   "asked_ms": 1798702066821,
+   "best": 189.7,
+   "auto": false
+  },
+  {
+   "id": "paper-11",
+   "time_ms": 1798702083381,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 172.55,
+   "charges": 28.651955135499993,
+   "asked_ms": 1798702080936,
+   "best": 172.55,
+   "auto": true
+  },
+  {
+   "id": "paper-12",
+   "time_ms": 1798702305455,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 179.05,
+   "charges": 45.950491000499994,
+   "asked_ms": 1798702303327,
+   "best": 179.05,
+   "auto": false
+  },
+  {
+   "id": "paper-13",
+   "time_ms": 1798702678362,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 60.6,
+   "charges": 25.374259526000007,
+   "asked_ms": 1798702676178,
+   "best": 60.6,
+   "auto": false
+  },
+  {
+   "id": "paper-14",
+   "time_ms": 1798702706343,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 61.7,
+   "charges": 31.301900557,
+   "asked_ms": 1798702704259,
+   "best": 61.7,
+   "auto": false
+  },
+  {
+   "id": "paper-15",
+   "time_ms": 1798702962098,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 5,
+   "price": 58.9,
+   "charges": 32.222432845,
+   "asked_ms": 1798702959886,
+   "best": 58.9,
+   "auto": false
+  },
+  {
+   "id": "paper-16",
+   "time_ms": 1798703044114,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25100.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 5,
+   "price": 60.6,
+   "charges": 61.422947629999996,
+   "asked_ms": 1798703041840,
+   "best": 60.6,
+   "auto": false
+  },
+  {
+   "id": "paper-17",
+   "time_ms": 1798703252903,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 187.85,
+   "charges": 29.099911748500002,
+   "asked_ms": 1798703250600,
+   "best": 187.85,
+   "auto": false
+  },
+  {
+   "id": "paper-18",
+   "time_ms": 1798703349647,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 184.75,
+   "charges": 46.6620117975,
+   "asked_ms": 1798703347492,
+   "best": 184.75,
+   "auto": false
+  },
+  {
+   "id": "paper-19",
+   "time_ms": 1798704459780,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "price": 132.45,
+   "charges": 31.355797828999993,
+   "asked_ms": 1798704457681,
+   "best": 132.45,
+   "auto": false
+  },
+  {
+   "id": "paper-20",
+   "time_ms": 1798704466967,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "price": 136.5,
+   "charges": 57.678101330000004,
+   "asked_ms": 1798704464505,
+   "best": 136.5,
+   "auto": false
+  },
+  {
+   "id": "paper-21",
+   "time_ms": 1798704490517,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "price": 140.0,
+   "charges": 31.797898799999995,
+   "asked_ms": 1798704488501,
+   "best": 140.0,
+   "auto": false
+  },
+  {
+   "id": "paper-22",
+   "time_ms": 1798704495715,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "price": 141.5,
+   "charges": 58.92638343,
+   "asked_ms": 1798704493335,
+   "best": 141.5,
+   "auto": false
+  },
+  {
+   "id": "paper-23",
+   "time_ms": 1798704550140,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "price": 116.9,
+   "charges": 30.445245498000002,
+   "asked_ms": 1798704547697,
+   "best": 116.9,
+   "auto": false
+  },
+  {
+   "id": "paper-24",
+   "time_ms": 1798704581405,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "price": 114.9,
+   "charges": 52.285522658000005,
+   "asked_ms": 1798704579205,
+   "best": 114.9,
+   "auto": false
+  },
+  {
+   "id": "paper-25",
+   "time_ms": 1798706924807,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 183.0,
+   "charges": 28.957912430000004,
+   "asked_ms": 1798706922567,
+   "best": 183.0,
+   "auto": false
+  },
+  {
+   "id": "paper-26",
+   "time_ms": 1798707045600,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25150.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 1,
+   "price": 187.5,
+   "charges": 47.005289375000004,
+   "asked_ms": 1798707043587,
+   "best": 187.5,
+   "auto": false
+  },
+  {
+   "id": "paper-27",
+   "time_ms": 1798707110500,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "price": 162.3,
+   "charges": 33.103706966000004,
+   "asked_ms": 1798707108022,
+   "best": 162.3,
+   "auto": false
+  },
+  {
+   "id": "paper-28",
+   "time_ms": 1798707594852,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "call",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "price": 143.35,
+   "charges": 59.38824780700001,
+   "asked_ms": 1798707592450,
+   "best": 143.35,
+   "auto": false
+  },
+  {
+   "id": "paper-29",
+   "time_ms": 1798707620177,
+   "action": "buy",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "price": 120.85,
+   "charges": 30.676543356999996,
+   "asked_ms": 1798707617901,
+   "best": 120.85,
+   "auto": false
+  },
+  {
+   "id": "paper-30",
+   "time_ms": 1798707679306,
+   "action": "sell",
+   "contract": {
+    "index": "NIFTY",
+    "side": "put",
+    "strike": 25200.0,
+    "expiry": "2027-01-05",
+    "lot_size": 65
+   },
+   "lots": 2,
+   "price": 114.6,
+   "charges": 52.21062573200001,
+   "asked_ms": 1798707676904,
+   "best": 114.6,
+   "auto": false
+  }
+ ]
+}
