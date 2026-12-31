@@ -18,7 +18,11 @@ from .shelf import Shelf
 
 
 async def show(
-    day: date | None, window: bool, models: Sequence[str] = (), play: bool = False
+    day: date | None,
+    window: bool,
+    models: Sequence[str] = (),
+    play: bool = False,
+    by_hand: bool = False,
 ) -> None:
     config = collector_config.load()
     folder = config.home / "data" / "replay"
@@ -28,7 +32,7 @@ async def show(
     past = await asyncio.to_thread(shelf.load, day) if day else await asyncio.to_thread(
         shelf.latest
     )  # fmt: skip
-    player = Player(config.home, folder / "trades", shelf, UpstoxApi(""), models)
+    player = Player(config.home, folder / "trades", shelf, UpstoxApi(""), models, by_hand)
     player.start(past)
     if play:
         player.act({"do": "play"})
@@ -54,6 +58,11 @@ def main(arguments: list[str] | None = None) -> int:
         choices=tuple(CHOICES),
         help="start with auto mode on and the first of these chosen. A button plays the next",
     )
+    parser.add_argument(
+        "--by-hand",
+        action="store_true",
+        help="only show signals: auto mode starts off, and you do the trading",
+    )
     parser.add_argument("--play", action="store_true", help="start playing at once")
     options = parser.parse_args(arguments)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
@@ -61,7 +70,15 @@ def main(arguments: list[str] | None = None) -> int:
         logging.getLogger(name).setLevel(logging.WARNING)
     try:
         with keep_awake(screen=True):
-            asyncio.run(show(options.day, not options.no_window, options.models, options.play))
+            asyncio.run(
+                show(
+                    options.day,
+                    not options.no_window,
+                    options.models,
+                    options.play,
+                    options.by_hand,
+                )
+            )
     except CollectorError as error:
         print(f"\nStopped: {error}", file=sys.stderr)
     except OSError as error:

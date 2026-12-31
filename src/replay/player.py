@@ -21,7 +21,7 @@ from display.board import Board
 from display.chart import Chart
 from display.desk import Desk
 from display.guide import Choice, Guide
-from display.models import MIXED, TREND, Models, on_this_computer
+from display.models import MIXED, STRICT, TREND, Models, on_this_computer
 from display.pair import pair_trials
 from display.patterns import Patterns
 from display.record import let_winners_run, paper_exits, trial_rules
@@ -44,28 +44,34 @@ FASTEST = 300
 STEP = 5  # the market is never moved by more than this many seconds at once
 BUSY_SECONDS = 0.35  # a slow computer plays a little slower, instead of freezing the screen
 RANDOM_TRIES = 8
+BY_HAND = 10  # the speed to start at when you do the trading
+AGAIN_SECONDS = 300  # a signal that comes back sooner than this does not pause the day again
 CHOICES = {
     "mixed": {"buy": MIXED, "sell": MIXED},
     "simple": {"buy": TREND, "sell": TREND},
     "trained": {"buy": "buy-a", "sell": "sell-a"},
+    "strict": {"buy": STRICT, "sell": "sell-a"},
     "rules": {"buy": "buy-a", "sell": "sell-rules-1"},
 }
 
 
 class Player:
     def __init__(self, home: Path, folder: Path, shelf: Shelf, api: UpstoxApi | None = None,
-                 models: Sequence[str] = ()):  # fmt: skip
+                 models: Sequence[str] = (), by_hand: bool = False):  # fmt: skip
         """`api` is for the days before the replayed one, on the price chart.
 
         `models` are names in CHOICES. Auto mode then starts switched on with the first of them
-        chosen, and a button plays the same day again with the next.
+        chosen, and a button plays the same day again with the next. With `by_hand` it stays off:
+        the screen only shows signals.
         """
-        self._api, self._models = api, models
+        self._api, self._models, self._signals_only = api, models, by_hand
+        self.pauses = False  # whether a new signal pauses the day
+        self._told: dict[tuple[str, str], float] = {}  # when each signal was last on
         self._next = list(models[1:])
         self.rounds: list[dict] = []  # how each finished round of this day ended
         self._home, self._folder, self.shelf = home, folder, shelf
         self.playing = self.loading = False
-        self.speed = SPEEDS[-1] if models else SPEEDS[0]
+        self.speed = BY_HAND if by_hand else SPEEDS[-1] if models else SPEEDS[0]
         self.problem = ""
         self._task: asyncio.Task | None = None
         self.desk: Desk | None = None
@@ -106,7 +112,11 @@ class Player:
         self.chart = Chart(desk, "Replay", self._api, live=False)
         self.past, self.boards, self.window, self.desk = past, boards, window, desk
         # The switches stay as they were when another day is opened, but not when the app is closed.
-        self.auto = Auto(desk, window, on=self.auto.on if self.auto else bool(self._models))
+        self.auto = Auto(
+            desk,
+            window,
+            on=self.auto.on if self.auto else bool(self._models) and not self._signals_only,
+        )
         choice = self.guide.choice if self.guide else Choice(on=True)
         self.guide = Guide(desk, window, choice=choice)
         shown = self.patterns.on if self.patterns else True
@@ -129,6 +139,7 @@ class Player:
         }
         self.notebook = Notebook(self._by_hand, about, desk, account, past.session.start)
         self._second, self._started = 0.0, False
+        self._told, self._signal = {}, ""
         self.playing, self.problem = False, ""
         self._show(None)
         self._decide()
@@ -140,7 +151,7 @@ class Player:
 
     def _choose(self, brains, boards) -> Models:
         """The models chosen on screen stay chosen when another day is opened."""
-        if {"trained", "rules"} & {*self._models} and not brains:
+        if {"trained", "rules", "strict"} & {*self._models} and not brains:
             raise CollectorError("The trained models (pair.json) are not on this computer.")
         models = Models(brains, boards=boards)
         before = self.desk.models.chosen if self.desk else {}
@@ -178,6 +189,22 @@ class Player:
             self.trials.update(self.now)
         self.notebook.update(self.now, self.over)
         self._played.retry()
+        self._tell()
+
+    def _tell(self) -> None:
+        """Pause at a new signal, so that there is time to trade by hand."""
+        acts = self.auto.on or self.window.account.waiting
+        for action, side in () if acts else self.desk.signals:
+            last = self._told.get((action, side))
+            if (
+                self.pauses
+                and self.playing
+                and (last is None or self._second - last > AGAIN_SECONDS)
+            ):
+                self.playing = False
+                self.notebook.pause(self.now)
+                self._signal = f"Paused at a signal: {action.upper()} the {side}."
+            self._told[action, side] = self._second
 
     def move(self, seconds: float) -> None:
         """Play on by this much market time."""
@@ -186,7 +213,8 @@ class Player:
             self._played.add(self.past.day)
         until = min(self._second + seconds, self._length)
         deadline = time.monotonic() + BUSY_SECONDS
-        while self._second < until and time.monotonic() < deadline:
+        was = self.playing
+        while self._second < until and time.monotonic() < deadline and self.playing == was:
             before = self.now
             # Highs and lows are on whole multiples of the step, so no speed can skip one.
             self._second = min((self._second // STEP + 1) * STEP, until)
@@ -197,7 +225,8 @@ class Player:
                 self._decide()
             elif self.trials and self.trials.holding:
                 self.trials.update(self.now)
-        self._decide()
+        if self.playing == was:
+            self._decide()
         if self.over and self.playing:
             self.playing = False
             self._finish()
@@ -221,7 +250,7 @@ class Player:
             raise CollectorError("That button no longer applies.")
         for kind, value in CHOICES[self._next.pop(0)].items():
             self.desk.choose_model(kind, value)
-        self.auto.switch(True)
+        self.auto.switch(not self._signals_only)
         self.start(self.past)
         self.playing = True
 
@@ -241,7 +270,11 @@ class Player:
             raise CollectorError("A day is still being opened.")
         elif kind == "play":
             self.notebook.resume()
-            self.playing, self.problem = not self.over, ""
+            self.playing, self.problem, self._signal = not self.over, "", ""
+        elif kind == "pauses":
+            if type(value) is not bool:
+                raise CollectorError("That can only be on or off.")
+            self.pauses = value
         elif kind == "restart":
             self.start(self.past)
         elif kind == "next":
@@ -300,6 +333,8 @@ class Player:
             text = "The day is over. Start it again, or open another one."
         elif self.window.account.waiting and not self.playing:
             text = "Paused. Your order fills when you press Play."
+        elif self._signal and not self.playing:
+            text = f"{self._signal} Trade it in the paper window or leave it, then press Play."
         else:
             text = self.past.about(index)
         return {
@@ -311,6 +346,7 @@ class Player:
             "playing": self.playing,
             "loading": self.loading,
             "over": self.over,
+            "pauses": self.pauses,
             "speed": self.speed,
             "speeds": SPEEDS,
             "fastest": FASTEST,
