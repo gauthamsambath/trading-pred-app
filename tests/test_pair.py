@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -168,3 +169,8 @@ def test_missing_far_strikes_follow_the_index(days):
     assert added.any()
     off = np.abs(filled["close"] - day.options["close"])[added]
     assert np.median(off) < 3 and (filled["high"][added] >= filled["low"][added]).all()
+
+
+def test_the_model_in_the_repository_can_be_used():
+    kept = Pair.load(Path(__file__).parents[1] / "models" / "NIFTY" / "pair.json")
+    assert kept.stamp and kept.exit
