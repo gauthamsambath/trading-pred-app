@@ -225,6 +225,19 @@ class RealSource:
                 return day
         return None
 
+    def stored(self, day: date) -> tuple[date, dict[str, np.ndarray]] | None:
+        """The expiry traded on a past day and its real option prices, without filling any gaps.
+        None when they are not stored, or too few of them."""
+        spot = self._bars.days(self.index.id).get(day)
+        if spot is None or _count(spot) < MIN_SPOT_MINUTES:
+            return None
+        expiry, paths = self._holding(day)
+        for path in paths:
+            rows = self._read_expiry(path, day).get(day)
+            if rows and self._from_rows(Item(day, "", "history"), expiry, spot, rows):
+                return expiry, rows
+        return None
+
     def _from_rows(self, item: Item, expiry: date, spot: np.ndarray, rows: dict) -> Day | None:
         strikes = strike_grid(rows["strike"].min(), rows["strike"].max(), self.index.step)
         options = empty_options(len(strikes))
@@ -236,7 +249,9 @@ class RealSource:
         day = Day(item.date, expiry, spot, vix, strikes, options, None, item.stamp, step=step)
         return fill_gaps(day) if _usable(day) else None
 
-    def _read_expiry(self, path: Path) -> dict[date, dict[str, np.ndarray]]:
+    def _read_expiry(
+        self, path: Path, only: date | None = None
+    ) -> dict[date, dict[str, np.ndarray]]:
         """Its prices by day, from both the time it was the nearest contract and the one after."""
         with connect() as db:
             rows = db.execute(
@@ -245,8 +260,9 @@ class RealSource:
                     FROM read_parquet(?)
                     WHERE strike % {self.index.step} = 0
                       AND {_BAR} BETWEEN 0 AND {MINUTES - 1}
+                      AND (?::DATE IS NULL OR time::DATE = ?::DATE)
                     ORDER BY time""",
-                [str(path)],
+                [str(path), only, only],
             ).fetchnumpy()
         rows["bar"] = _bar_of(rows.pop("seconds"))
         rows["side"] = np.asarray(rows["side"], int)

@@ -1,6 +1,7 @@
 import asyncio
 import gzip
 import json
+from dataclasses import replace
 from datetime import date, timedelta
 from urllib.parse import unquote
 
@@ -13,9 +14,10 @@ from collector import market
 from collector.config import CollectorError
 from collector.indexes import BANKNIFTY, INDEXES, NIFTY, VIX_KEY
 from collector.storage import LiveStore, write_parquet
+from engine.costs import round_trip
 from engine.journal import _join
 from mock_upstox.contracts import contracts_for, file_rows
-from replay import minutes, recorded
+from replay import lessons, minutes, recorded
 from replay.player import Player, _Part
 from replay.shelf import NoTrading, Shelf
 
@@ -379,6 +381,7 @@ def test_a_recorded_day_plays_its_real_ticks(tmp_path):
     record(tmp_path / "live", 340)
     past = shelf(tmp_path).load(DAY)
     assert isinstance(past, recorded.RecordedDay)
+    assert past.bids("NIFTY", 0, 25_300.0, [0, 60, 125]) == [None, 199.5, 201.5]
     made = player(tmp_path, past)
     run(made, 1201, 30)
     board = made.boards[0]
@@ -390,3 +393,133 @@ def test_a_recorded_day_plays_its_real_ticks(tmp_path):
 def test_a_broken_recording_is_not_used(tmp_path):
     record(tmp_path / "live", 100)
     assert recorded.load(tmp_path / "live", DAY) is None
+
+
+# Real prices stored on this computer
+
+
+def store_history(data, day=DAY, expiry=date(2026, 12, 29)) -> None:
+    """Dhan's and Upstox's files, as the downloads leave them, for one day and the one before."""
+
+    def times(on):
+        return [market.at(on, 9, 15) + timedelta(minutes=n) for n in range(375)]
+
+    before = date(2026, 12, 24)
+    for name, start in {**SPOTS, "INDIAVIX": 13.0}.items():
+        rows = [
+            {"time": moment, "open": o, "high": h, "low": low, "close": c}
+            for on in (before, day)
+            for moment, (_, o, h, low, c) in zip(times(on), walk(start, start / 9e3, 375), strict=1)
+        ]
+        file = data / "history" / "upstox_index" / name / "2026-12.parquet"
+        write_parquet(pa.Table.from_pylist(rows), file)
+    rows = [
+        {"time": moment, "expiry": expiry, "side": side, "strike": strike, "open": o, "high": h,
+         "low": low, "close": c, "volume": 65.0, "oi": 65.0, "iv": 0.0}
+        for side in ("CE", "PE")
+        for strike in np.arange(25_000.0, 25_601.0, 50)
+        for moment, (_, o, h, low, c) in zip(times(day), walk(200, 1, 375, seed=5), strict=True)
+    ]  # fmt: skip
+    write_parquet(
+        pa.Table.from_pylist(rows), data / "history/contracts/NIFTY" / f"{expiry}.parquet"
+    )
+
+
+def nothing(request):
+    raise AssertionError("no download is needed")
+
+
+def test_stored_prices_are_used_for_a_day_whose_contracts_are_gone(tmp_path):
+    later = market.at(date(2027, 1, 7), 20, 0)
+    days = tmp_path / "days"
+    old = Shelf(days, tmp_path / "live", lambda: later,
+                httpx.MockTransport(FakeHistory(later.date())), data=tmp_path)  # fmt: skip
+    assert old.load(DAY).kind("NIFTY") == "estimated"  # nothing is stored yet
+    store_history(tmp_path)
+    new = Shelf(days, tmp_path / "live", lambda: later, httpx.MockTransport(nothing), tmp_path)
+    past = new.load(DAY)  # the saved day with estimated prices is made again
+    assert (past.kind("NIFTY"), past.kind("BANKNIFTY")) == ("minute", "estimated")
+    second = 100 * 60 + 59
+    row = next(
+        r for r in past.rows(None, past.session.start + timedelta(seconds=second))
+        if r["key"] == "NIFTY|PE|25300"
+    )  # fmt: skip
+    assert row["price"] == pytest.approx(walk(200, 1, 375, seed=5)[100][4], abs=0.03)
+    assert past.bids("NIFTY", 1, 25_300.0, [second]) == [row["bid_price_1"]]
+
+
+# What your own sells were worth
+
+
+class Falling:
+    """A day on which one option has these bids, one every five seconds from 9:15."""
+
+    session = market.session_for(DAY)
+
+    def __init__(self, bids):
+        self._bids = bids
+
+    def bids(self, index, side, strike, seconds):
+        return [self._bids[min(s // 5, len(self._bids) - 1)] for s in seconds]
+
+
+def bought(entry=100.0, second=5) -> dict:
+    at = market.session_for(DAY).start.timestamp() + second
+    return {"index": "NIFTY", "side": "call", "strike": 25_300.0, "entry": entry,
+            "bought_ms": int(at * 1000)}  # fmt: skip
+
+
+def test_holding_ends_at_the_price_after_the_stop_or_at_the_close():
+    past = Falling([100, 100, 99, 94, 93, 120])
+    assert lessons.hold(past, bought(), 6) == (93, 20, True)
+    assert lessons.hold(past, bought(), 7.5) == (120, 374 * 60, False)
+    assert lessons.hold(Falling([100, None, 97, 130]), bought(), 6) == (130, 374 * 60, False)
+    with pytest.raises(ValueError):
+        lessons.hold(past, bought(second=375 * 60), 6)
+
+
+def test_a_sell_by_hand_is_compared_with_holding(tmp_path):
+    data = tmp_path / "data" / "replay"
+    books = Shelf(data / "days", tmp_path / "live", lambda: EVENING,
+                  httpx.MockTransport(FakeHistory()))  # fmt: skip
+    assert "No sells" in lessons.report(tmp_path, books)
+    made = Player(tmp_path, data / "trades", books)
+    made.start(books.load(DAY))
+    run(made, 1200, 30)
+    hand(made, {"type": "buy", "side": "call", "strike": 25_300.0, "lots": 1, "limit": None})
+    made.move(5)
+    run(made, 1260, 30)
+    hand(made, {"type": "sell_held"})
+    made.move(5)
+    made.notebook.close()
+    [sell] = lessons.sells(tmp_path, books)
+    assert sell.counts and sell.yours == made.desk.trades[0]["rupees"]
+    assert (sell.bought, sell.sold) == ("09:35:05", "09:36:05")
+    price, _, _ = lessons.hold(made.past, made.desk.trades[0], 12)
+    paid = made.desk.trades[0]["entry"]
+    assert sell.held == pytest.approx((price - paid) * 65 - round_trip(paid, price, 65))
+    text = lessons.report(tmp_path, books)
+    assert "Too early to say: 1 of about 110" in text and "not counted" not in text
+    # The same day once more is not new to you, so it does not count.
+    file = next((data / "by-hand" / str(DAY)).glob("*.json"))
+    again = json.loads(file.read_text(encoding="utf-8")) | {"earlier_rounds": 1}
+    file.write_text(json.dumps(again), encoding="utf-8")
+    assert "1 not counted" in lessons.report(tmp_path, books)
+    file.write_text("{", encoding="utf-8")
+    assert "No sells" in lessons.report(tmp_path, books)
+
+
+def sold(day: int, gain: float) -> lessons.Sell:
+    on = date(2026, 1, 1) + timedelta(days=day)
+    return lessons.Sell(on, "call", 1.0, "", "", gain, 0.0, "", False, None, True, True)
+
+
+def test_the_verdict_waits_for_enough_sells_and_counts_days():
+    assert "Too early" in lessons.verdict([sold(n, 100) for n in range(109)])
+    mixed = [sold(n, 300 if n % 2 else -100) for n in range(120)]
+    assert "Train on them" in lessons.verdict(mixed)
+    worse = [replace(sell, yours=-sell.yours) for sell in mixed]
+    assert "Holding beat" in lessons.verdict(worse)
+    assert "No clear" in lessons.verdict([sold(n, 100 if n % 2 else -100) for n in range(120)])
+    # A hundred sells on two days are still only two days.
+    assert "No clear" in lessons.verdict([sold(n % 2, 1 + 300 * (n % 2)) for n in range(120)])

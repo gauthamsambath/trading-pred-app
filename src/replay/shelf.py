@@ -1,4 +1,6 @@
-"""Find a past day: our own recording first, then a saved day, then a download from Upstox.
+"""Find a past day: our own recording, a saved day, the stored history, or Upstox.
+
+The stored history has the real option prices downloaded from Dhan, back to January 2022.
 
 Upstox gives one-minute prices to everyone, without a token. It still has them for option
 contracts that have not expired, so a recent day comes with real option prices. Each day is saved
@@ -16,12 +18,13 @@ from pathlib import Path
 from urllib.parse import quote
 
 import httpx
+import numpy as np
 
 from collector import market
 from collector.config import CollectorError
 from collector.indexes import INDEXES, VIX_KEY, Index
 from collector.upstox.api import API_URL, INSTRUMENTS_URL
-from engine.sources import MIN_SPOT_MINUTES
+from engine.sources import MIN_SPOT_MINUTES, VIX, IndexBars, RealSource
 
 from . import minutes, recorded
 from .minutes import Candles, MinuteDay, SavedIndex
@@ -39,6 +42,22 @@ class NoTrading(CollectorError):
     """The market was closed, or open for only part of that day."""
 
 
+def _candles(table: np.ndarray) -> Candles:
+    return [
+        (minute, *map(float, row)) for minute, row in enumerate(table) if np.isfinite(row).all()
+    ]
+
+
+def _options(rows: dict[str, np.ndarray]) -> dict[tuple[str, float], Candles]:
+    """The rows of a stored contract, by kind and strike."""
+    found: dict[tuple[str, float], Candles] = {}
+    names = ("side", "strike", "bar", "open", "high", "low", "close")
+    for side, strike, bar, *prices in zip(*(rows[n].tolist() for n in names), strict=True):
+        if np.isfinite(prices).all():
+            found.setdefault((minutes.KINDS[side], strike), []).append((bar, *prices))
+    return found
+
+
 class Shelf:
     def __init__(
         self,
@@ -46,9 +65,13 @@ class Shelf:
         live: Path,
         clock: Callable[[], datetime] = market.now,
         transport: httpx.BaseTransport | None = None,
+        data: Path | None = None,
     ):
+        """With the `data` folder, days with stored option prices need no download."""
         self._folder, self._live, self._clock = folder, live, clock
         self._transport = transport
+        self._bars = IndexBars(data / "history") if data else None
+        self._sources = {n: RealSource(data, i) for n, i in INDEXES.items()} if data else {}
         self._listed: tuple[date, list[dict]] | None = None
 
     def _file(self, day: date) -> Path:
@@ -72,9 +95,15 @@ class Shelf:
             )
         if found := recorded.load(self._live, day):
             return found
-        if not self._file(day).exists():
+        file = self._file(day)
+        if file.exists():
+            past = minutes.load(file)
+            # A day saved with estimated prices is made again once the real ones are stored.
+            if past.kind("NIFTY") == "minute" or not self._from_history(day):
+                return past
+        elif not self._from_history(day):
             self._download(day)
-        return minutes.load(self._file(day))
+        return minutes.load(file)
 
     def latest(self) -> MinuteDay | RecordedDay:
         """The most recent trading day, or the newest saved one while the market is open."""
@@ -90,6 +119,36 @@ class Shelf:
                     raise
                 return minutes.load(saved[-1])
         raise CollectorError("No trading day was found in the last ten days.")
+
+    # Stored prices
+
+    def _from_history(self, day: date) -> bool:
+        """Save the day with the real prices on this computer. False if Nifty 50 has none."""
+        if not (stored := {n: s.stored(day) for n, s in self._sources.items()}).get("NIFTY"):
+            return False
+        saved = {}
+        for name, index in INDEXES.items():
+            days = self._bars.days(name)
+            before = [d for d in days if d < day]
+            if day not in days or not before:
+                return False
+            expiry, rows = stored[name] or (
+                market.trading_expiry(index, day, market.expiries(index, sorted(days))),
+                None,
+            )
+            closes = days[max(before)][:, 3]
+            saved[name] = SavedIndex(
+                _candles(days[day]),
+                float(closes[np.isfinite(closes)][-1]),
+                expiry,
+                index.lot_size,
+                _options(rows) if rows else {},
+            )
+        vix = self._bars.days(VIX).get(day)
+        if vix is None or not (fear := _candles(vix)):
+            return False
+        minutes.save(self._file(day), day, fear, saved)
+        return True
 
     # Upstox
 

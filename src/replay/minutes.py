@@ -7,7 +7,7 @@ same day always gets the same path.
 """
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -185,6 +185,18 @@ class _Chain:
             values = np.fmin(np.fmax(values, self._low[minute]), self._high[minute])
         return np.maximum(np.round(values / TICK), 1) * TICK
 
+    def _half_gap(self, values: np.ndarray, spot: float) -> np.ndarray:
+        """Nobody stores old quotes for free, so the gap between buyers and sellers is assumed."""
+        away = np.abs(self.strikes - spot) / self.index.step
+        return 0.25 + 0.0015 * values * (1 + away / 10)
+
+    def bid(self, side: int, strike: float, second: int, vix: float) -> float | None:
+        """What a seller would get. The same number as in `rows`."""
+        values = self.prices(second, vix)
+        bids = np.floor((values - self._half_gap(values, self.path[second])) / TICK)
+        found = bids[side, int(np.searchsorted(self.strikes, strike))]
+        return round(float(found) * TICK, 2) if found > 0 else None
+
     def rows(self, second: int, vix: float) -> Iterator[dict]:
         spot = self.path[second]
         yield {
@@ -193,9 +205,7 @@ class _Chain:
             "previous_close": self.saved.previous_close,
         }
         values = self.prices(second, vix)
-        # Nobody stores old quotes for free, so the gap between buyers and sellers is assumed.
-        away = np.abs(self.strikes - spot) / self.index.step
-        half = 0.25 + 0.0015 * values * (1 + away / 10)
+        half = self._half_gap(values, spot)
         bids = np.floor((values - half) / TICK).ravel().astype(int).tolist()
         asks = np.ceil((values + half) / TICK).ravel().astype(int).tolist()
         gaps = np.maximum(np.round(half / TICK / 2), 1).ravel().astype(int).tolist()
@@ -244,6 +254,11 @@ class MinuteDay:
             "Real index and India VIX prices for each minute. Option prices are estimated from "
             "them by formula, because real ones for this day are not stored."
         )
+
+    def bids(self, index: str, side: int, strike: float, seconds: Sequence[int]) -> list:
+        """What a seller of this option would get at each of these seconds after 9:15."""
+        chain = self._chains[index]
+        return [chain.bid(side, strike, s, float(self._vix[s])) for s in seconds]
 
     def rows(self, _: datetime | None, now: datetime) -> list[dict]:
         """Prices at `now`, like rows from the live feed."""
