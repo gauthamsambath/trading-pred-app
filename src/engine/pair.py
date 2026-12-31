@@ -8,7 +8,7 @@ the backtest and the trial account in the app both use the functions here, so th
 import json
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import lightgbm as lgb
@@ -16,6 +16,7 @@ import numpy as np
 
 from collector.files import write_text
 from collector.indexes import Index
+from collector.market import now
 
 from .day import EXIT_BAR, Day, Past, empty_options
 from .features import NAMES
@@ -119,6 +120,16 @@ class Pair:
     stop: float
     slippage: float
     trained: str  # the last day it learned from
+    made: str = ""  # when it was trained, in India's time. Set when it is first saved
+
+    @property
+    def stamp(self) -> str:
+        """Such as 31 Dec 2026 3:42 pm. Empty for a pair from before this was kept."""
+        if not self.made:
+            return ""
+        made = datetime.fromisoformat(self.made)
+        half = "am" if made.hour < 12 else "pm"
+        return f"{made.day} {made:%b %Y} {made.hour % 12 or 12}:{made:%M} {half}"
 
     def promise(self, x: np.ndarray, closes: np.ndarray) -> np.ndarray:
         """Points each side should earn when bought after each minute: (side, minute)."""
@@ -146,6 +157,7 @@ class Pair:
         return len(worth) == 2 and bool((worth <= self.sells_at).all())
 
     def save(self, path: Path) -> None:
+        self.made = self.made or now().isoformat(timespec="minutes")
         plain = {k: v for k, v in vars(self).items() if k not in ("buy", "exit")}
         models = {"buy": self.buy.state(), "exit": self.exit and self.exit.state()}
         versions = {"version": VERSION, "features": FEATURES, "inputs": list(NAMES)}
@@ -157,6 +169,7 @@ class Pair:
         wanted = {"version": VERSION, "features": FEATURES, "inputs": list(NAMES)}
         if any(state.pop(name) != value for name, value in wanted.items()):
             raise ValueError("This pair was trained on different inputs.")
+        datetime.fromisoformat(state.get("made") or "2026-01-01")  # a damaged time is an error
         state["buy"] = Points.from_state(state["buy"])
         state["exit"] = state["exit"] and Points.from_state(state["exit"])
         return cls(**state)

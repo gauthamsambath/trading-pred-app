@@ -1,5 +1,6 @@
 """Choosing the model that buys and the one that sells, and mixing them."""
 
+import dataclasses
 import json
 
 import numpy as np
@@ -11,10 +12,11 @@ from test_replay import DAY, run, shelf
 
 from collector.config import CollectorError
 from display.models import MIXED, STRICT, TREND, Models
+from display.pair import load_brains
 from display.record import Exits
 from display.server import PAPER, SIGNALS
 from engine.features import NAMES
-from engine.pair import PATH_NAMES
+from engine.pair import PATH_NAMES, Pair
 from replay.player import Player, ReplayScreen
 
 EAGER = line(NAMES, is_call=3.0)  # always wants the call
@@ -23,8 +25,18 @@ STAYS = line((*NAMES, *PATH_NAMES), shift=0.5)
 LEAVES = line((*NAMES, *PATH_NAMES), shift=-3.0)  # wants to sell once it may speak
 
 
+MADE = "2026-12-31T15:42+05:30"
+WHEN = "31 Dec 2026 3:42 pm"
+
+
+def saved(folder, buy, leave, file="pair.json", made=MADE):
+    path = folder / "data" / "engine" / "NIFTY" / file
+    dataclasses.replace(pair(buy, leave), made=made).save(path)
+    return path
+
+
 def replay(folder, buy=EAGER, leave=STAYS, models=(), **more) -> Player:
-    pair(buy, leave).save(folder / "data" / "engine" / "NIFTY" / "pair.json")
+    saved(folder, buy, leave)
     made = Player(folder, folder / "trades", shelf(folder), models=models, **more)
     made.start(made.shelf.load(DAY))
     return made
@@ -57,16 +69,31 @@ def test_both_lists_start_on_the_simple_trend_and_offer_the_trained_models(tmp_p
         made.desk.choose_model("other", TREND)
 
 
-def test_a_second_pair_appears_as_b(tmp_path):
-    pair(NEVER, STAYS).save(tmp_path / "data" / "engine" / "NIFTY" / "pair-b.json")
+def test_trained_models_are_called_by_when_they_were_trained(tmp_path):
+    saved(tmp_path, NEVER, STAYS, "pair-b.json", made="2027-01-04T09:05+05:30")
     made = replay(tmp_path)
     names = [o["name"] for o in made.desk.models.options("sell")]
-    assert "model-after-buy-a" in names and "model-after-buy-b" in names
+    assert {f"model-after-buy {WHEN}", "model-after-buy 4 Jan 2027 9:05 am"} <= {*names}
+
+
+def test_a_pair_from_before_times_were_kept_shows_its_letter(tmp_path):
+    made = replay(tmp_path)
+    path = saved(tmp_path, NEVER, STAYS)
+    state = json.loads(path.read_text(encoding="utf-8"))
+    del state["made"]
+    path.write_text(json.dumps(state), encoding="utf-8")
+    brains = load_brains(tmp_path, made.desk.live["NIFTY"].board)
+    assert "model-recommend-a" in [o["name"] for o in Models(brains).options("buy")]
+
+
+def test_saving_a_new_pair_writes_down_the_time(tmp_path):
+    path = saved(tmp_path, NEVER, STAYS, made="")
+    assert Pair.load(path).stamp
 
 
 @pytest.mark.parametrize("mix", [MIXED, STRICT])
 def test_a_second_pair_is_not_asked_in_mixed(tmp_path, mix):
-    pair(NEVER, STAYS).save(tmp_path / "data" / "engine" / "NIFTY" / "pair-b.json")
+    saved(tmp_path, NEVER, STAYS, "pair-b.json", made="2027-01-04T09:05+05:30")
     models = replay(tmp_path).desk.models
     models.choose("buy", mix)
     models.choose("sell", MIXED)
@@ -85,7 +112,7 @@ def test_only_the_chosen_models_trade_the_account_on_screen(tmp_path):
     assert not made.window.account.orders  # the trained model wants to buy, but is not chosen
     made.desk.choose_model("buy", "buy-a")
     run(made, 33 * 60, 5)
-    assert orders(made)[0] == ("buy", "auto mode, model-recommend-a")
+    assert orders(made)[0] == ("buy", f"auto mode, model-recommend {WHEN}")
     state = made.desk.snapshot(made.now)
     assert state["sides"]["call"]["confidence"] is None and state["position"]["buyer"]
 
@@ -100,13 +127,13 @@ def test_the_trained_model_decides_the_sale_of_what_you_bought(tmp_path):
     run(made, made._second + 150, 5)
     state = made.desk.snapshot(made.now)
     assert state["sides"]["call"]["status"] == "SELL"
-    assert "model-after-buy-a says" in state["sides"]["call"]["why"]
+    assert f"model-after-buy {WHEN} says" in state["sides"]["call"]["why"]
     assert made.window.account.holding  # auto mode is off and the guide only suggests
     made.auto.switch(True)
     made.move(10)
-    assert orders(made)[-1] == ("sell", "auto mode, model-after-buy-a")
+    assert orders(made)[-1] == ("sell", f"auto mode, model-after-buy {WHEN}")
     trade = made.desk.trades[0]
-    assert (trade["buyer"], trade["seller"]) == ("you", "model-after-buy-a")
+    assert (trade["buyer"], trade["seller"]) == ("you", f"model-after-buy {WHEN}")
 
 
 def test_the_simple_choice_ignores_the_trained_sell_model_and_mixed_does_not(tmp_path):
@@ -116,7 +143,7 @@ def test_the_simple_choice_ignores_the_trained_sell_model_and_mixed_does_not(tmp
     run(made, 1200, 30)
     hand_buy(made)
     run(made, made._second + 150, 5)
-    assert made.window.account.holding or made.desk.trades[0]["seller"] != "model-after-buy-a"
+    assert made.window.account.holding or made.desk.trades[0]["seller"] != f"model-after-buy {WHEN}"
     made = replay(tmp_path / "mixed", NEVER, LEAVES)
     made.auto.switch(True)
     made.desk.choose_model("buy", "midday-1")
@@ -125,7 +152,7 @@ def test_the_simple_choice_ignores_the_trained_sell_model_and_mixed_does_not(tmp
     hand_buy(made)
     run(made, made._second + 150, 5)
     made.move(10)
-    assert made.desk.trades[0]["seller"] == "model-after-buy-a"
+    assert made.desk.trades[0]["seller"] == f"model-after-buy {WHEN}"
 
 
 def test_mixed_buys_when_the_average_reaches_the_line_and_beats_the_other_side(

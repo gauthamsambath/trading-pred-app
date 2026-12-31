@@ -3,11 +3,12 @@
 "Mixed" asks all of them, and one is enough. Every choice keeps the same safety net, which is in
 `desk`: the stop, the 10% day loss and the sale before the close.
 
-To add a trained pair, save it as `pair-b.json`, `pair-c.json` and so on beside `pair.json`. It
-then appears in both lists, but stays out of both kinds of Mixed: a retrained copy mostly says what
-`pair.json` says, so asking both would count one opinion twice. Any other model needs
-`id`, `name`, `text`, `index`, and `way` and `says` for buying, or `leaves` and `holding_says` for
-selling, like the classes below.
+A trained pair is called by the date and time it was trained, so a new one that takes the place of
+`pair.json` is easy to tell from the old one. To keep one beside it, save it as `pair-b.json`,
+`pair-c.json` and so on. It then appears in both lists, but stays out of both kinds of Mixed: a
+retrained copy mostly says what `pair.json` says, so asking both would count one opinion twice. Any
+other model needs `id`, `name`, `text`, `index`, and `way` and `says` for buying, or `leaves` and
+`holding_says` for selling, like the classes below.
 """
 
 import json
@@ -59,8 +60,11 @@ PAST = {
     MIXED: (92, 363),
     STRICT: (184, 880),
 }
-APART = " It is not asked in Mixed, because it is a retrained copy of model a."
-PAST_TRAINED = {date(2026, 12, 28): (60, 307)}  # by the last day a pair learned from
+APART = " It is not asked in Mixed, because it is a retrained copy of the main one."
+PAST_TRAINED = {  # by the last day a pair learned from
+    date(2026, 12, 28): (60, 307),
+    date(2026, 12, 31): (60, 307),
+}
 SAFETY = "The safety stop, the 10% day loss and the sale before the close always work."
 BY_HAND = (
     "You do the selling. At the safety stop and the 10% day loss the screen only says SELL. "
@@ -97,10 +101,15 @@ class RuleModel:
         return {1: "Buy the call.", -1: "Buy the put.", 0: "Nothing to buy now."}[way]
 
 
+def _called(letter: str, brain: Brain) -> str:
+    return f" {brain.pair.stamp}" if brain.pair.stamp else f"-{letter}"
+
+
 class TrainedBuy:
     def __init__(self, letter: str, brain: Brain):
         self.id, self._brain, self.index = f"buy-{letter}", brain, brain.board.index.id
-        self.name, self.mixes = f"model-recommend-{letter}", letter == "a"
+        self.name = f"model-recommend{_called(letter, brain)}"
+        self.mixes = letter == "a"
         self.trained = date.fromisoformat(str(brain.pair.trained))
         self.text = (
             f"Trained on real option prices up to {brain.pair.trained}. Buys only at its most "
@@ -117,7 +126,8 @@ class TrainedBuy:
 class TrainedSell:
     def __init__(self, letter: str, brain: Brain):
         self.id, self._brain, self.index = f"sell-{letter}", brain, brain.board.index.id
-        self.name, self.mixes = f"model-after-buy-{letter}", letter == "a"
+        self.name = f"model-after-buy{_called(letter, brain)}"
+        self.mixes = letter == "a"
         self.text = (
             f"Trained on real option prices up to {brain.pair.trained}. Sells when holding on "
             "looks worse than selling, which is rare: most trades run to the stop or to 3:29 pm. "

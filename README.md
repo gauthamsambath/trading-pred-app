@@ -177,7 +177,7 @@ Two lists at the top of both windows choose who decides. They count for the BUY 
 |---|---|
 | Simple trend | Its confidence is at or above the line for two minutes. This is how the app starts |
 | Steady, Midday, Midday trend rule | The [rules on trial](#rules-on-trial). Only their buying is used, with the stop of the screen, so results differ from their trial accounts |
-| model-recommend-a | The trained buy model. It buys about once a day |
+| model-recommend, with a date and time | The trained buy model. The date and time are when it was trained. It buys about once a day |
 | [Your own rules](#make-your-own-rules) | When all their conditions are true |
 | Mixed: average of all models | When the average of all the models reaches 35% and beats the other side. The line rises after losses. 35% was picked from seven tested, so it is not proven. Your own rules are not asked |
 | Strict Mixed: two must agree | When two of them want the same side within 5 minutes and none wants the other. Your own rules are not asked. Not proven to beat one model alone |
@@ -188,14 +188,14 @@ With either Mixed, the bars show the average of all the buy models except your o
 |---|---|
 | Simple trend | The target if there is one, and what the after-buy guide says when that is on |
 | Simple sell rules | Once a trade has been 20 points up, when a third of its best gain is lost. Otherwise it holds to the stop or 3:29 pm. This limits what a winner gives back. In past tests it was about 0.4 points a trade behind holding on, too close to call |
-| model-after-buy-a | When the trained sell model finds holding on worse than selling. **That is rare.** In past tests it sold early in 2 of 365 trades, and the rest ran to the stop or to 3:29 pm. It is not made to take profits |
+| model-after-buy, with a date and time | When the trained sell model finds holding on worse than selling. **That is rare.** In past tests it sold early in 2 of 365 trades, and the rest ran to the stop or to 3:29 pm. It is not made to take profits |
 | [Your own rules](#make-your-own-rules) | By their own stop, target and other exits. These replace the numbers under `[display.paper_exits]`, and the stop and target still sell at once |
 | Mixed: any one model | As soon as one of them says sell. Your own rules are not asked |
 
 - **Always on, whatever you choose:** the stop and the target (under `[display.paper_exits]`, or of your own rule), the 10% day loss, and the sale before the close. With a target of 18 points, the simple sell rules never get to act, because they start at 20.
 - **What each model says now** is under the lists, and the trades and orders say who bought and who sold.
 - **Only Nifty 50.** For Bank Nifty there is only the simple trend.
-- **More models:** save another trained pair as `pair-b.json` beside `pair.json` in `data\engine\NIFTY`, and `model-recommend-b` and `model-after-buy-b` join the lists. Mixed does not ask them, because a retrained copy would count one opinion twice. Another kind of model is added in `src\display\models.py`.
+- **A newly trained model:** save it as `pair.json` in `data\engine\NIFTY` in place of the old one, and move the old one out of that folder as a backup. The names in both lists then show when the new one was trained. A file from before times were kept shows a letter instead. To keep two at once, save the second as `pair-b.json`. Mixed does not ask that one, because a retrained copy would count one opinion twice. Another kind of model is added in `src\display\models.py`.
 - **None of them is proven** to make money.
 
 ### Make your own rules
