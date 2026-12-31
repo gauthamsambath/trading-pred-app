@@ -40,6 +40,7 @@ PAGES = {
     "/auto.js": (WEB / "auto.js", "text/javascript"),
     "/models.js": (WEB / "models.js", "text/javascript"),
     "/guide.js": (WEB / "guide.js", "text/javascript"),
+    "/exit.js": (WEB / "exit.js", "text/javascript"),
     "/patterns.js": (WEB / "patterns.js", "text/javascript"),
     "/signals.js": (WEB / "signals.js", "text/javascript"),
     "/live.js": (WEB / "live.js", "text/javascript"),
@@ -164,7 +165,7 @@ class Screen:
             state["big"] = self._big_chart_open()
         else:
             state = self._parts[path].snapshot(now)
-            if path == SIGNALS and PAPER in self._parts:
+            if PAPER in self._parts:
                 state["selling"] = self._parts[PAPER].selling
             if path == SIGNALS and self._guide:
                 state["guide"] = self._guide.snapshot()
@@ -173,6 +174,7 @@ class Screen:
             if self._auto:
                 state["auto"] = self._auto.snapshot(now)
             if PAPER in self._parts:
+                state["exit"] = self._desk.exit_sign(now)
                 state["models"] = self._desk.model_choices(now)
             if path == PAPER:
                 state["signal"] = self._desk.paper_signal()

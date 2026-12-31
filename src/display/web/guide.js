@@ -44,7 +44,7 @@ const Guide = (() => {
     reach(facts.usual, g.reach.usual, "Half of past cases got there");
     reach(facts.good, g.reach.good, "One in four got there");
     show(facts.best, price(g.best), `${rupees(g.best_rupees)} then${Math.round(g.given_back) ? `, ₹${Math.round(g.given_back).toLocaleString("en-IN")} given back since` : ""}`);
-    show(facts.stop, price(position.stop), g.protected ? "Moved up to what you paid" : g.protects_at === null ? "It stays there with this after-buy model" : `Moves up to what you paid once it reaches ${price(g.protects_at)}`);
+    show(facts.stop, price(position.stop), g.at_once ? "The app sells at once there" : g.protected ? "Moved up to what you paid" : g.protects_at === null ? "It stays there with this after-buy model" : `Moves up to what you paid once it reaches ${price(g.protects_at)}`);
     const all = JSON.stringify(g.signs);
     if (signs.dataset.text !== all) {
       signs.dataset.text = all;

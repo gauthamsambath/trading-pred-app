@@ -1,5 +1,5 @@
 "use strict";
-/* Today's BUY and SELL recommendations, and whether each was acted on. */
+/* Today's BUY, SELL and EXIT recommendations, and whether each was acted on. */
 const Signals = (() => {
   const box = document.getElementById("signals");
   const make = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
@@ -28,11 +28,11 @@ const Signals = (() => {
     shown = text;
     title.textContent = `Recommended today on ${name}: ${list.count}`;
     counts.textContent = list.count ? `Acted on ${list.acted}, not acted on ${list.missed}${list.showing ? `, on screen now ${list.showing}` : ""}` : "";
-    if (!list.count) { body.replaceChildren(make("p", { textContent: "None yet. Each BUY and SELL the screen shows is listed here." })); return; }
+    if (!list.count) { body.replaceChildren(make("p", { textContent: "None yet. Each BUY, SELL and EXIT the screen shows is listed here." })); return; }
     const head = make("tr", {}, ...["Shown", "Recommended", "Acted on"].map((t) => make("th", { textContent: t })));
     body.replaceChildren(make("table", {}, make("tbody", {}, head, ...list.rows.map((r) => make("tr", {},
       make("td", { textContent: !r.until ? `${r.from}–now` : r.until === r.from ? r.from : `${r.from}–${r.until}` }),
-      make("td", {}, make("b", { textContent: `${r.action === "buy" ? "Buy" : "Sell"} ${r.side}${strike(r.strike)}` }), r.price == null ? "" : ` at ${price(r.price)}`, make("small", { textContent: r.why })),
+      make("td", {}, make("b", { textContent: `${{ buy: "Buy", sell: "Sell", exit: "Exit" }[r.action]} ${r.side}${strike(r.strike)}` }), r.price == null ? "" : ` at ${price(r.price)}`, make("small", { textContent: r.why })),
       result(r))))));
   }
   return { draw };
