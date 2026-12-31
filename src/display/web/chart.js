@@ -23,11 +23,17 @@
     ["STOCH", "Stochastic", [14, 3, 3], false], ["ADX", "ADX and DI", [14], false], ["ATR", "ATR", [14], false],
     ["CCI", "CCI", [20], false], ["OBV", "On-balance volume", [30], false, "volume"],
   ];
+  const LINE = ["Click where the line starts", "Now click where it ends"];
+  // Name in the library, name here, icon, what to click.
   const TOOLS = [
-    ["segment", "Trend line", "M4 16 16 4M4 16h.01M16 4h.01"], ["rayLine", "Ray", "M4 16 18 2M4 16h.01M10 10h.01"],
-    ["horizontalStraightLine", "Horizontal line", "M2 10h16M10 10h.01"], ["verticalStraightLine", "Vertical line", "M10 2v16M10 10h.01"],
-    ["parallelStraightLine", "Channel", "M2 13 13 2M7 18 18 7"], ["fibonacciLine", "Fibonacci levels", "M2 3h16M2 8h16M2 12h16M2 17h16"],
-    ["box", "Rectangle", "M3 5h14v10H3z"], ["measure", "Measure points and percent", "M10 2v16M7 5l3-3 3 3M7 15l3 3 3-3M3 10h4M13 10h4"],
+    ["segment", "Trend line", "M4 16 16 4M4 16h.01M16 4h.01", LINE],
+    ["rayLine", "Ray", "M4 16 18 2M4 16h.01M10 10h.01", ["Click where the ray starts", "Now click a second point on it"]],
+    ["horizontalStraightLine", "Horizontal line", "M2 10h16M10 10h.01", ["Click at the price you want"]],
+    ["verticalStraightLine", "Vertical line", "M10 2v16M10 10h.01", ["Click at the time you want"]],
+    ["parallelStraightLine", "Channel", "M2 13 13 2M7 18 18 7", [...LINE, "Now click to set the width"]],
+    ["fibonacciLine", "Fibonacci", "M2 3h16M2 8h16M2 12h16M2 17h16", ["Click where the move starts", "Now click where the move ends"]],
+    ["box", "Rectangle", "M3 5h14v10H3z", ["Click one corner", "Now click the opposite corner"]],
+    ["measure", "Measure", "M10 2v16M7 5l3-3 3 3M7 15l3 3 3-3M3 10h4M13 10h4", ["Click where to measure from", "Now click where to measure to"]],
   ];
 
   const framed = window.parent !== window;
@@ -234,6 +240,10 @@
     const rows = [["O ", bar.open], ["H ", bar.high], ["L ", bar.low], ["C ", bar.close]].map(([title, v]) => ({ title, value: { text: number(v), color } }));
     rows.push({ title: "", value: { text: `${change < 0 ? "−" : "+"}${number(Math.abs(change))} (${change < 0 ? "−" : "+"}${number(Math.abs((100 * change) / before))}%)`, color } });
     if (state?.volume) rows.push({ title: "Vol ", value: number(bar.volume, 0) });
+    // Your trades in this candle, because their names do not always fit beside the marks.
+    const trades = new Map();
+    for (const mark of state?.marks || []) if (bucket(mark.ms) === bar.timestamp) trades.set(mark.text, { kind: mark.kind, count: (trades.get(mark.text)?.count || 0) + 1 });
+    for (const [text, { kind, count }] of trades) rows.push({ title: "", value: { text: count > 1 ? `${text} × ${count}` : text, color: colour(kind === "buy" ? "line" : "warn") } });
     return rows;
   }
   const words = Object.fromEntries(["weekday", "month"].map((part) => [part, new Intl.DateTimeFormat("en-GB", { [part]: "short", timeZone: "UTC" })]));
@@ -270,15 +280,23 @@
     },
   });
   klinecharts.registerOverlay({
-    name: "trade", totalStep: 2,
-    createPointFigures: ({ coordinates: [at], overlay }) => {
-      if (!at) return [];
-      const { kind, text } = overlay.extendData, way = kind === "buy" ? 1 : -1, color = kind === "buy" ? colour("line") : colour("warn");
-      const tip = at.y + 4 * way, end = tip + 10 * way;
-      return [
-        { type: "polygon", ignoreEvent: true, attrs: { coordinates: [{ x: at.x, y: tip }, { x: at.x - 6, y: end }, { x: at.x + 6, y: end }] }, styles: { style: "fill", color } },
-        { type: "text", ignoreEvent: true, attrs: { x: at.x, y: end + 2 * way, text, align: "center", baseline: way > 0 ? "top" : "bottom" }, styles: { color, backgroundColor: "transparent", borderSize: 0 } },
-      ];
+    name: "trades", totalStep: 2,
+    createPointFigures: ({ coordinates, overlay }) => {
+      const marks = overlay.extendData.map((mark, n) => {
+        const at = coordinates[n], way = mark.kind === "buy" ? 1 : -1;
+        return at && { ...mark, x: at.x, way, tip: at.y + 4 * way, end: at.y + 14 * way, color: colour(mark.kind === "buy" ? "line" : "warn") };
+      }).filter(Boolean);
+      const taken = marks.map(({ x, tip, end }) => [x - 6, x + 6, Math.min(tip, end), Math.max(tip, end)]);
+      const figures = marks.map(({ x, tip, end, color }) => ({ type: "polygon", ignoreEvent: true, attrs: { coordinates: [{ x, y: tip }, { x: x - 6, y: end }, { x: x + 6, y: end }] }, styles: { style: "fill", color } }));
+      // The newest trades get their names first. A name that would cover something is left out.
+      for (const { x, way, end, color, text } of marks.reverse()) {
+        const half = klinecharts.utils.calcTextWidth(text, 12) / 2 + 4, y = end + 2 * way;
+        const room = [x - half, x + half, way > 0 ? y : y - 16, way > 0 ? y + 16 : y];
+        if (taken.some(([left, right, top, bottom]) => room[0] < right && room[1] > left && room[2] < bottom && room[3] > top)) continue;
+        taken.push(room);
+        figures.push({ type: "text", ignoreEvent: true, attrs: { x, y, text, align: "center", baseline: way > 0 ? "top" : "bottom" }, styles: { color, backgroundColor: faint(colour("bg"), 80), borderSize: 0 } });
+      }
+      return figures;
     },
   });
   klinecharts.registerOverlay({
@@ -305,7 +323,20 @@
   function addDrawing(name, points) {
     const id = chart.createOverlay({
       name, groupId: "drawings", ...(points && { points }), mode: settings.magnet ? "weak_magnet" : "normal",
-      onDrawEnd: ({ overlay }) => { finished.add(overlay.id); drawing = null; pressTool(null); saveDrawings(); },
+      onDrawing: ({ overlay }) => guide(name, overlay.currentStep),
+      onDrawEnd: ({ overlay }) => {
+        drawing = null;
+        pressTool(null);
+        // A click on the price or time scale has only half of a point, which could not be kept.
+        const half = overlay.points.some(({ timestamp, value }) => (timestamp == null && name !== "horizontalStraightLine") || (value == null && name !== "verticalStraightLine"));
+        if (half) {
+          setTimeout(() => chart.removeOverlay({ id: overlay.id }));
+          note("Not drawn. Click on the chart itself, not on the scale beside it.");
+          return;
+        }
+        finished.add(overlay.id);
+        saveDrawings();
+      },
       onPressedMoveEnd: () => saveDrawings(),
       onSelected: ({ overlay }) => { selected = overlay.id; },
       onDeselected: () => { selected = null; },
@@ -327,6 +358,7 @@
     pressTool(null);
   }
   function pressTool(name) {
+    guide(name, 1);
     for (const button of $("tools").querySelectorAll("[data-tool]")) button.setAttribute("aria-pressed", button.dataset.tool === name);
   }
   function remove(ids) {
@@ -342,8 +374,18 @@
       loadDrawings();
     });
   }
+  /* Say what to click next, for as long as a drawing is not finished. */
+  let guiding = false;
+  function guide(name, step) {
+    const clicks = TOOLS.find(([tool]) => tool === name)?.[3];
+    if (!clicks && !guiding) return;
+    guiding = Boolean(clicks);
+    clearTimeout(noteTimer);
+    put($("note"), clicks ? `${clicks[Math.min(step, clicks.length) - 1]}. Esc cancels.` : "");
+  }
   let noteTimer;
   function note(text, action, run) {
+    guiding = false;
     $("note").replaceChildren(text, ...(action ? [" ", make("button", { type: "button", textContent: action, onclick: () => { $("note").replaceChildren(); run(); } })] : []));
     clearTimeout(noteTimer);
     noteTimer = setTimeout(() => $("note").replaceChildren(), 8000);
@@ -358,10 +400,8 @@
     chart.removeOverlay({ groupId: "trades" });
     const fixed = { groupId: "trades", lock: true };
     const first = shown[0].timestamp;
-    for (const mark of state.marks) {
-      const timestamp = bucket(mark.ms);
-      if (timestamp >= first) chart.createOverlay({ ...fixed, name: "trade", points: [{ timestamp, value: mark.price }], extendData: mark });
-    }
+    const marks = state.marks.filter((mark) => bucket(mark.ms) >= first);
+    if (marks.length) chart.createOverlay({ ...fixed, name: "trades", points: marks.map((mark) => ({ timestamp: bucket(mark.ms), value: mark.price })), extendData: marks });
     const names = { target: ["Target", "gain"], entry: ["You paid", "line"], stop: ["Stop", "loss"] };
     for (const [name, value] of Object.entries(state.levels || {})) {
       const [label, color] = names[name];
@@ -449,35 +489,58 @@
   $("out").onclick = () => chart.zoomAtCoordinate(1 / 1.3, undefined, 150);
   $("latest").onclick = () => chart.scrollToRealTime(200);
   $("picture").onclick = () => make("a", { download: `${state?.name || "chart"} ${settings.interval}.png`, href: chart.getConvertPictureUrl(true, "png", colour("bg")) }).click();
-  $("tab").onclick = () => window.open(`/chart#${symbol}`, "_blank");
+  // "noopener" gives the tab a process of its own, so if it crashes the signal screen stays up.
+  $("tab").onclick = () => window.open(`/chart#${symbol}`, "_blank", "noopener");
   const full = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
   $("full").onclick = full;
   function resize() {
-    document.body.classList.toggle("small", framed && !document.fullscreenElement);
+    const small = framed && !document.fullscreenElement;
+    document.body.classList.toggle("small", small);
+    document.body.classList.toggle("row", small || innerWidth < 760);
+    stepBack();
     put($("full"), document.fullscreenElement ? "Shrink" : "Expand");
   }
+  /* The small chart blurs while a big one is open. The app counts the open ones, so it also
+     notices a tab that was closed or crashed. */
+  let away = false, wanted = false, backTimer;
+  function stepBack() {
+    const hide = away && !wanted && document.body.classList.contains("small");
+    document.body.classList.toggle("away", hide);
+    $("away").hidden = !hide;
+    $("bar").inert = $("stage").inert = hide;
+  }
+  function watchBig(open) {
+    if (!framed) return;
+    if (open) { clearTimeout(backTimer); backTimer = null; away = true; }
+    // A big chart that reloads or changes its option is gone for a moment.
+    else if (away) backTimer ??= setTimeout(() => { backTimer = null; away = wanted = false; stepBack(); }, 1200);
+    stepBack();
+  }
+  $("here").onclick = () => { wanted = true; stepBack(); };
   document.addEventListener("fullscreenchange", resize);
+  window.addEventListener("resize", resize);
   resize();
   $("indicators").addEventListener("toggle", () => $("indicators").open && listIndicators());
   document.addEventListener("pointerdown", (event) => { if (!$("indicators").contains(event.target)) $("indicators").open = false; });
 
   const icon = (path) => { const holder = make("span"); holder.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${path}"/></svg>`; return holder.firstChild; };
-  const tool = (label, path, onclick, name) => { const b = make("button", { type: "button", title: label, onclick }, icon(path)); b.setAttribute("aria-label", label); if (name) { b.dataset.tool = name; b.setAttribute("aria-pressed", false); } return b; };
-  $("tools").append(...TOOLS.map(([name, label, path]) => tool(label, path, () => {
+  const tool = (label, path, onclick, name, help = label) => { const b = make("button", { type: "button", title: help, onclick }, icon(path), make("span", { textContent: label })); b.setAttribute("aria-label", help); if (name) { b.dataset.tool = name; b.setAttribute("aria-pressed", false); } return b; };
+  $("tools").append(make("b", { textContent: "Draw" }), ...TOOLS.map(([name, label, path]) => tool(label, path, () => {
     const again = drawing && chart.getOverlays({ id: drawing })[0]?.name === name;
     stopDrawing();
     if (again) return;
     drawing = addDrawing(name);
     pressTool(name);
   }, name)), make("hr"));
-  const magnet = tool("Snap drawings to candle prices", "M5 3v7a5 5 0 0 0 10 0V3h-3v7a2 2 0 0 1-4 0V3zM5 6h3M12 6h3", () => {
+  $("tools").querySelector("button").className = "first";
+  const magnet = tool("Snap to prices", "M5 3v7a5 5 0 0 0 10 0V3h-3v7a2 2 0 0 1-4 0V3zM5 6h3M12 6h3", () => {
     settings.magnet = !settings.magnet;
     keep();
     magnet.setAttribute("aria-pressed", settings.magnet);
     for (const { id } of chart.getOverlays({ groupId: "drawings" })) chart.overrideOverlay({ id, mode: settings.magnet ? "weak_magnet" : "normal" });
-  });
+  }, undefined, "Snap drawings to candle prices");
   magnet.setAttribute("aria-pressed", settings.magnet);
-  $("tools").append(magnet, tool("Remove the selected drawing, or all of them", "M4 5h12M8 5V3h4v2M6 5l1 12h6l1-12M9 8v6M11 8v6", () => { stopDrawing(); remove(selected ? [selected] : drawings().map((o) => o.id)); }));
+  $("tools").append(magnet, tool("Remove", "M4 5h12M8 5V3h4v2M6 5l1 12h6l1-12M9 8v6M11 8v6", () => { stopDrawing(); remove(selected ? [selected] : drawings().map((o) => o.id)); }, undefined, "Remove the selected drawing, or all of them"));
 
   document.addEventListener("keydown", (event) => {
     if (event.target.closest?.("input, select") || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -523,6 +586,7 @@
     const first = !state || state.symbol !== message.symbol, restarted = state && state.id !== message.id;
     const traded = state?.volume !== message.volume;
     state = message;
+    watchBig(message.big);
     const problem = message.problem || loadProblem;
     $("problem").hidden = !problem;
     put($("problem"), problem);
@@ -544,7 +608,7 @@
   }
 
   function connect() {
-    const mine = symbol, own = (socket = new WebSocket(`ws://${location.host}/chart/live?symbol=${encodeURIComponent(symbol)}`));
+    const mine = symbol, own = (socket = new WebSocket(`ws://${location.host}/chart/live?symbol=${encodeURIComponent(symbol)}${framed ? "" : "&big=1"}`));
     let lost = false;
     own.onmessage = (event) => { if (own === socket) render(JSON.parse(event.data)); };
     own.onclose = () => {

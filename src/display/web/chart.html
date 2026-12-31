@@ -26,13 +26,19 @@
 <main id="stage">
   <div id="tools" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical"></div>
   <div id="chart"></div>
+  <p id="note" role="status"></p>
 </main>
-<footer id="foot"><span id="source"></span><span id="clock"></span><span id="note" role="status"></span>
+<footer id="foot"><span id="source"></span><span id="clock"></span>
   <button type="button" id="out" title="Zoom out (or scroll the mouse wheel)" aria-label="Zoom out">−</button>
   <button type="button" id="in" title="Zoom in (or scroll the mouse wheel)" aria-label="Zoom in">+</button>
   <label class="unseen" for="scale">Price scale</label><select id="scale"></select>
 <button type="button" id="picture" title="Save a picture of the chart">Save picture</button>
 </footer>
+<section id="away" hidden>
+  <b>The chart is open in another tab</b>
+  <span>It comes back here when you close that tab.</span>
+  <button type="button" id="here">Show it here too</button>
+</section>
 <script src="klinecharts.js"></script>
 <script src="indicators.js"></script>
 <script src="chart.js"></script>
