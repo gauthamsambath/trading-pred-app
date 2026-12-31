@@ -769,6 +769,15 @@ class Desk:
                 return self.index, side, strike, lots
         return None
 
+    def paper_signal(self) -> dict | None:
+        """What the screen says to buy, for the paper window. None while it cannot say."""
+        if self.following != PAPER or self.position:
+            return None
+        found = self.paper_buy()
+        return {
+            "buy": dict(zip(("index", "side", "strike"), found, strict=False)) if found else None
+        }
+
     def paper_outlook(self, now: datetime) -> tuple[str, str]:
         """The index on screen, and why neither side can be bought, if so."""
         live = self.live[self.index]
