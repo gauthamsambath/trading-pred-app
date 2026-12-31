@@ -23,6 +23,7 @@ from display.desk import Desk
 from display.guide import Choice, Guide
 from display.models import MIXED, TREND, Models, on_this_computer
 from display.pair import pair_trials
+from display.patterns import Patterns
 from display.record import let_winners_run, trial_rules
 from display.server import Screen
 from display.trial import Trials
@@ -69,6 +70,7 @@ class Player:
         self.desk: Desk | None = None
         self.auto: Auto | None = None
         self.guide: Guide | None = None
+        self.patterns: Patterns | None = None
         self.trials: Trials | None = None
 
     # The day
@@ -94,6 +96,8 @@ class Player:
         self.auto = Auto(desk, window, on=self.auto.on if self.auto else bool(self._models))
         choice = self.guide.choice if self.guide else Choice(on=True)
         self.guide = Guide(desk, window, choice=choice)
+        shown = self.patterns.on if self.patterns else True
+        self.patterns = Patterns(desk, window, self._home / "data" / "history", on=shown)
         self.trials = None
         if trial_rules(self._home):
             self.trials = Trials(
@@ -142,6 +146,7 @@ class Player:
         self.desk.update(self.now, shown_only=self._second % 60 != 0)
         self.auto.update(self.now)
         self.guide.update(self.now)
+        self.patterns.update(self.now)
         if self.trials:
             self.trials.update(self.now)
 
@@ -323,6 +328,10 @@ class ReplayScreen(Screen):
     @property
     def _guide(self) -> Guide | None:
         return self._player.guide
+
+    @property
+    def _patterns(self) -> Patterns | None:
+        return self._player.patterns
 
     @property
     def _trials(self) -> Trials | None:
