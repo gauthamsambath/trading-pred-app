@@ -1,8 +1,8 @@
 """Plays a past day through the same signal screen and paper account as a live day.
 
 The screen and the account only ever see prices up to the replayed moment, and take the time from
-here instead of the computer's clock. Trades go to the replay folder, which the training engine
-never reads.
+here instead of the computer's clock. Trades go to the replay folder, apart from live ones. Those
+you make by hand are also kept in `by-hand`, for the training engine to learn from.
 """
 
 import asyncio
@@ -32,6 +32,7 @@ from paper.account import Account
 from paper.window import Window, depth_on
 
 from .minutes import MinuteDay
+from .notebook import Notebook, Played, versions
 from .recorded import RecordedDay
 from .shelf import FIRST_DAY, NoTrading, Shelf
 
@@ -63,7 +64,7 @@ class Player:
         chosen, and a button plays the same day again with the next. With `by_hand` it stays off:
         the screen only shows signals.
         """
-        self._api, self._models, self._by_hand = api, models, by_hand
+        self._api, self._models, self._signals_only = api, models, by_hand
         self.pauses = False  # whether a new signal pauses the day
         self._told: dict[tuple[str, str], float] = {}  # when each signal was last on
         self._next = list(models[1:])
@@ -78,15 +79,23 @@ class Player:
         self.guide: Guide | None = None
         self.patterns: Patterns | None = None
         self.trials: Trials | None = None
+        self._by_hand = folder.parent / "by-hand"
+        self._played = Played(self._by_hand / "played.json")
+        self._random = self._started = False
+        self._versions = versions(home)
+        self.notebook: Notebook | None = None
 
     # The day
 
     def start(self, past: MinuteDay | RecordedDay) -> None:
         """Begin at 9:15 with a fresh paper account."""
+        if self.notebook:
+            self.notebook.close()
         boards = []
         for name, index in INDEXES.items():
             settings = engine_settings.load(self._home, index)
             boards.append(Board(past.session, past.options[name], settings))
+        earlier = self._earlier_rounds(past.day)
         folder = self._folder / str(past.day) / f"{datetime.now():%Y%m%d-%H%M%S-%f}"
         account = Account(folder, past.day, settings.capital, lambda c: depth_on(boards, c))
         window = Window(boards, account, mock=False, replay=True)
@@ -95,15 +104,18 @@ class Player:
         models = self._choose(on_this_computer(self._home, boards), boards)
         exits = paper_exits(self._home)
         desk = Desk(
-            boards, False, journal, account, replay=True, ride=ride, exits=exits, models=models
-        )
+            boards, False, journal, account, replay=True, ride=ride, exits=exits, models=models,
+            record=lambda row: self.notebook.record(row, self.speed),
+        )  # fmt: skip
         if not self.desk or past.day != self.past.day:
             self.rounds = []
         self.chart = Chart(desk, "Replay", self._api, live=False)
         self.past, self.boards, self.window, self.desk = past, boards, window, desk
         # The switches stay as they were when another day is opened, but not when the app is closed.
         self.auto = Auto(
-            desk, window, on=self.auto.on if self.auto else bool(self._models) and not self._by_hand
+            desk,
+            window,
+            on=self.auto.on if self.auto else bool(self._models) and not self._signals_only,
         )
         choice = self.guide.choice if self.guide else Choice(on=True)
         self.guide = Guide(desk, window, choice=choice)
@@ -117,10 +129,25 @@ class Player:
                 lambda c: depth_on(boards, c),
                 more=pair_trials(self._home),
             )
-        self._second, self._told, self._signal = 0.0, {}, ""
+        about = {
+            "day": str(past.day),
+            "random": self._random,
+            "earlier_rounds": earlier,
+            "seen_live": self.shelf.seen_live(past.day),
+            "prices": {name: past.kind(name) for name in INDEXES},
+            "versions": self._versions,
+        }
+        self.notebook = Notebook(self._by_hand, about, desk, account, past.session.start)
+        self._second, self._started = 0.0, False
+        self._told, self._signal = {}, ""
         self.playing, self.problem = False, ""
         self._show(None)
         self._decide()
+
+    def _earlier_rounds(self, day: date) -> int:
+        """Rounds from before they were counted left a folder if anything was traded."""
+        traded = sum(1 for _ in (self._folder / str(day)).glob("*/"))
+        return max(self._played.count(day), traded)
 
     def _choose(self, brains, boards) -> Models:
         """The models chosen on screen stay chosen when another day is opened."""
@@ -160,6 +187,8 @@ class Player:
         self.patterns.update(self.now)
         if self.trials:
             self.trials.update(self.now)
+        self.notebook.update(self.now, self.over)
+        self._played.retry()
         self._tell()
 
     def _tell(self) -> None:
@@ -173,11 +202,15 @@ class Player:
                 and (last is None or self._second - last > AGAIN_SECONDS)
             ):
                 self.playing = False
+                self.notebook.pause(self.now)
                 self._signal = f"Paused at a signal: {action.upper()} the {side}."
             self._told[action, side] = self._second
 
     def move(self, seconds: float) -> None:
         """Play on by this much market time."""
+        if not self._started:
+            self._started = True
+            self._played.add(self.past.day)
         until = min(self._second + seconds, self._length)
         deadline = time.monotonic() + BUSY_SECONDS
         was = self.playing
@@ -217,7 +250,7 @@ class Player:
             raise CollectorError("That button no longer applies.")
         for kind, value in CHOICES[self._next.pop(0)].items():
             self.desk.choose_model(kind, value)
-        self.auto.switch(not self._by_hand)
+        self.auto.switch(not self._signals_only)
         self.start(self.past)
         self.playing = True
 
@@ -230,10 +263,13 @@ class Player:
                 raise CollectorError(f"Choose a speed from 1 to {FASTEST}.")
             self.speed = value
         elif kind == "pause":
-            self.playing = False
+            self._pause()
+        elif kind == "why":
+            self.notebook.explain(value)
         elif self.loading:
             raise CollectorError("A day is still being opened.")
         elif kind == "play":
+            self.notebook.resume()
             self.playing, self.problem, self._signal = not self.over, "", ""
         elif kind == "pauses":
             if type(value) is not bool:
@@ -244,7 +280,7 @@ class Player:
         elif kind == "next":
             self._play_next()
         elif kind == "random":
-            self._open(self._random_day)
+            self._open(self._random_day, by_chance=True)
         elif kind == "open":
             try:
                 day = date.fromisoformat(value)
@@ -253,6 +289,11 @@ class Player:
             self._open(lambda: self.shelf.load(day))
         else:
             raise CollectorError("That button no longer applies.")
+
+    def _pause(self) -> None:
+        if self.playing:
+            self.notebook.pause(self.now)
+        self.playing = False
 
     def _random_day(self) -> MinuteDay | RecordedDay:
         for _ in range(RANDOM_TRIES):
@@ -263,13 +304,16 @@ class Player:
                 continue
         raise CollectorError("No trading day was found. Try again.")
 
-    def _open(self, load) -> None:
-        self.playing, self.loading, self.problem = False, True, ""
-        self._task = asyncio.create_task(self._load(load))
+    def _open(self, load, by_chance: bool = False) -> None:
+        self._pause()
+        self.loading, self.problem = True, ""
+        self._task = asyncio.create_task(self._load(load, by_chance))
 
-    async def _load(self, load) -> None:
+    async def _load(self, load, by_chance: bool) -> None:
         try:
-            self.start(await asyncio.to_thread(load))
+            past = await asyncio.to_thread(load)
+            self._random = by_chance
+            self.start(past)
         except CollectorError as error:
             self.problem = str(error)
         except Exception:
@@ -307,6 +351,7 @@ class Player:
             "speeds": SPEEDS,
             "fastest": FASTEST,
             "rounds": self.rounds,
+            "why": self.notebook.snapshot(),
             "next": self._next[0] if self._next else None,
         }
 
@@ -330,7 +375,10 @@ class _Part:
         if action.get("type") == "replay":
             self._player.act(action)
         else:
-            getattr(self._player, self._name).act(action, now)
+            player = self._player
+            orders = len(player.window.account.orders)
+            getattr(player, self._name).act(action, now)
+            player.notebook.notice(orders, player.speed, player.playing, now)
 
 
 class _Chart:

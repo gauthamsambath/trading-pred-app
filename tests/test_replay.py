@@ -13,9 +13,10 @@ from collector import market
 from collector.config import CollectorError
 from collector.indexes import BANKNIFTY, INDEXES, NIFTY, VIX_KEY
 from collector.storage import LiveStore, write_parquet
+from engine.journal import _join
 from mock_upstox.contracts import contracts_for, file_rows
 from replay import minutes, recorded
-from replay.player import Player
+from replay.player import Player, _Part
 from replay.shelf import NoTrading, Shelf
 
 DAY = date(2026, 12, 28)
@@ -227,8 +228,120 @@ def test_a_paper_trade_in_a_replay(tmp_path):
     made.act({"do": "restart"})
     assert made.now == made.past.session.start
     assert made.desk.trades == [] and made.window.account.cash == 20_000
-    # The training engine reads this folder, so nothing may be written there.
+    # Live trades are kept here, so nothing may be written there.
     assert not (tmp_path / "live").exists() and not (tmp_path / "data").exists()
+
+
+def hand(made: Player, action: dict) -> None:
+    _Part(made, "window").act(action, made.now)
+
+
+def saved(folder) -> list[dict]:
+    files = sorted((folder / "by-hand" / str(DAY)).glob("*.json"))
+    return [json.loads(f.read_text(encoding="utf-8")) for f in files]
+
+
+def test_trades_by_hand_are_kept_with_the_reason_and_what_was_shown(tmp_path):
+    made = player(tmp_path)
+    run(made, 1200, 30)
+    assert made.snapshot("NIFTY")["why"] is None
+    made.desk.live["NIFTY"].shown["put"] = "BUY"
+    pressed = made.now
+    hand(made, {"type": "buy", "side": "call", "strike": 25_300.0, "lots": 1, "limit": None})
+    asked = made.snapshot("NIFTY")["why"]
+    assert (asked["action"], asked["strike"], asked["chosen"]) == ("buy", 25_300, None)
+    made.move(5)
+    made.act({"do": "why", "value": {"order": asked["order"], "reason": "slowed"}})
+    assert made.snapshot("NIFTY")["why"]["chosen"] == "slowed"
+    [round_] = saved(tmp_path)  # also while it is still held
+    assert round_["trades"] == [] and round_["orders"][0]["state"] == "filled"
+    run(made, 1260, 30)
+    hand(made, {"type": "sell_held"})
+    made.move(5)
+    [round_] = saved(tmp_path)
+    assert (round_["earlier_rounds"], round_["random"], round_["seen_live"]) == (0, False, False)
+    assert round_["prices"]["NIFTY"] == "minute"
+    [trade] = round_["trades"]
+    assert trade["rupees"] == made.desk.trades[0]["rupees"]
+    assert trade["buy"] == {"by_hand": True, "order": 1}
+    assert trade["sell"] == {"by_hand": True, "order": 2}
+    assert trade["balance_before"] == pytest.approx(made.window.account.opening)
+    assert trade["expiry"] and trade["lot_size"]
+    buy, sell = round_["orders"]
+    assert (buy["reason"], buy["speed"], buy["paused"], sell["reason"]) == ("slowed", 1, True, None)
+    assert buy["asked_ms"] == int(pressed.timestamp() * 1000)
+    assert buy["seen"]["signal"] == "against" and buy["seen"]["minute"] == 19
+    assert buy["seen"]["inputs"]["move_5m"] is not None
+    # A reason given after the sale is still added, and a second tap takes it back.
+    why = {"do": "why", "value": {"order": 2, "reason": "profit"}}
+    made.act(why)
+    assert saved(tmp_path)[0]["orders"][1]["reason"] == "profit"
+    made.act(why)
+    assert saved(tmp_path)[0]["orders"][1]["reason"] is None
+    with pytest.raises(CollectorError):
+        made.act({"do": "why", "value": {"order": 2, "reason": "broke"}})
+    # The reader of live trades can join these rows as they are.
+    [joined] = _join(DAY, "paper", round_["trades"])
+    assert (joined.strike, joined.bar) == (25_300, 20)
+
+
+def test_trades_of_auto_mode_are_not_yours(tmp_path):
+    made = player(tmp_path)
+    run(made, 600, 30)
+    option = ("NIFTY", "call", 25_300.0, 1, None)
+    made.window.trade("buy", *option, made.now, True)
+    made.move(5)
+    assert made.snapshot("NIFTY")["why"] is None
+    made.window.trade("sell", *option, made.now, True)
+    made.move(5)
+    assert len(made.desk.trades) == 1 and saved(tmp_path) == []
+    made.window.trade("buy", *option, made.now, True)
+    made.move(5)
+    hand(made, {"type": "sell_held"})
+    made.move(5)
+    [trade] = saved(tmp_path)[0]["trades"]
+    assert not trade["buy"]["by_hand"] and trade["sell"]["by_hand"]
+
+
+def test_signals_you_passed_up_and_how_far_you_played_are_kept(tmp_path):
+    made = player(tmp_path)
+    made.auto.switch(False)
+    made.desk.choose_model("buy", "mixed")
+    ways = made.desk._ways
+    made.desk._ways = lambda live, bar: {"sell-rules-1": 1} if 20 <= bar < 25 else ways(live, bar)
+    made.act({"do": "play"})
+    hand(made, {"type": "buy", "side": "call", "strike": 25_300.0, "lots": 1, "limit": 1.0})
+    hand(made, {"type": "cancel"})
+    assert made.snapshot("NIFTY")["why"] is None  # nothing was bought
+    run(made, 3600, 60)
+    made.act({"do": "pause"})
+    made.act({"do": "pause"})  # both windows have the button
+    made.act({"do": "play"})
+    run(made, 7200, 60)
+    made.act({"do": "restart"})
+    [round_] = saved(tmp_path)
+    assert (round_["until_ms"] - round_["from_ms"], round_["finished"]) == (7_200_000, False)
+    [pause] = round_["pauses"]
+    assert pause["time_ms"] - round_["from_ms"] == 3_600_000 and pause["seconds"] is not None
+    assert round_["orders"][0]["state"] == "cancelled" and round_["trades"] == []
+    buys = [s for s in round_["signals"] if s["action"] == "buy"]
+    assert buys and all(s["done"] is None and s["models"] for s in buys)
+    assert {"from_ms", "until_ms", "strike", "price", "on_screen", "speed"} <= set(buys[0])
+    assert round_["versions"]["features"]
+
+
+def test_a_day_you_know_already_is_marked(tmp_path):
+    journal = tmp_path / "live" / "journal" / f"{DAY}-paper.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_text("{}", encoding="utf-8")
+    made = player(tmp_path)
+    assert made.notebook.about["seen_live"]
+    made.act({"do": "restart"})
+    assert made.notebook.about["earlier_rounds"] == 0  # opened, but never played
+    made.move(5)
+    made.act({"do": "restart"})
+    assert made.notebook.about["earlier_rounds"] == 1
+    assert player(tmp_path).notebook.about["earlier_rounds"] == 1  # also after closing the app
 
 
 # Our own recordings

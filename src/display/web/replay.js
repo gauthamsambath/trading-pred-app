@@ -37,7 +37,22 @@ const Replay = (() => {
   const money = (v) => `${Math.round(v) < 0 ? "−" : "+"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
   const NAMES = { mixed: "Mixed", simple: "Simple trend", trained: "Trained models", strict: "Strict Mixed", rules: "trained buying and simple sell rules" };
   const title = make("b"), text = make("span");
-  box.append(form, random, play, speeds, own, again, next, pausesRow, make("p", {}, title, " ", text), rounds);
+  /* Always there and always the same height, so that nothing moves under the pointer after an order. */
+  const why = make("div", { className: "why-row", role: "group" }), asks = make("span"), taps = make("div");
+  why.setAttribute("aria-label", "Why you made the last order");
+  why.append(asks, taps);
+  box.append(form, random, play, speeds, own, again, next, pausesRow, make("p", {}, title, " ", text), why, rounds);
+
+  function drawWhy() {
+    const w = state.why;
+    put(asks, w ? `Why did you ${w.action} ${w.side} ${w.strike.toLocaleString("en-IN")}? Optional.` : "After you buy or sell, you can tap why here. The replay goes on.");
+    const key = w ? `${w.order} ${state.day}` : "";
+    if (taps.dataset.key !== key) {
+      taps.dataset.key = key;
+      taps.replaceChildren(...(w ? w.reasons.map((r) => button(r.text, () => act("why", { order: w.order, reason: r.id }))) : []));
+    }
+    w?.reasons.forEach((r, n) => taps.children[n].setAttribute("aria-pressed", r.id === w.chosen));
+  }
 
   function drawRounds() {
     next.hidden = !state.next;
@@ -57,6 +72,7 @@ const Replay = (() => {
     if (state?.day !== latest.day) day.value = latest.day;
     [state, send] = [latest, sender];
     drawRounds();
+    drawWhy();
     [day.min, day.max] = [state.first, state.last];
     if (!speeds.children.length) speeds.append(...state.speeds.map((n) => button(`${n}×`, () => act("speed", n))));
     state.speeds.forEach((n, place) => speeds.children[place].setAttribute("aria-pressed", n === state.speed));

@@ -230,6 +230,9 @@ class MinuteDay:
     def options(self) -> dict[str, list[Instrument]]:
         return {name: chain.instruments for name, chain in self._chains.items()}
 
+    def kind(self, index: str) -> str:
+        return "minute" if self._chains[index].real else "estimated"
+
     def about(self, index: str) -> str:
         """Which prices are real, for the person practising."""
         if self._chains[index].real:
