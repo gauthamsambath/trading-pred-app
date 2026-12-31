@@ -33,7 +33,7 @@ from .models import Models, on_this_computer
 from .pair import pair_trials, saved_pairs
 from .patterns import Patterns
 from .recommended import Recommended
-from .record import Recorder, let_winners_run, trial_rules, untested_signals
+from .record import Recorder, let_winners_run, paper_exits, trial_rules, untested_signals
 from .server import PORT, Screen
 from .trial import Trials
 
@@ -108,6 +108,7 @@ async def show(config: Config, window: bool) -> str | None:
         record,
         zerodha,
         ride=let_winners_run(config.home),
+        exits=paper_exits(config.home),
         models=Models(brains, folder / "models.json", boards),
         recommended=Recommended.read(signals),
     )

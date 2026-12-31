@@ -9,7 +9,10 @@ from test_display import SPOT
 from test_replay import player
 
 from collector.config import CollectorError
+from display.desk import PAPER, ZERODHA
 from display.guide import Choice, Guide, candle_signs, reach, trend_words, turned
+from display.record import Exits, paper_exits
+from display.server import PAPER as PAPER_WINDOW
 from display.server import SIGNALS, Screen
 from engine.journal import read_trades
 from paper.account import Account
@@ -101,7 +104,7 @@ def test_a_turned_trend_only_sells_when_you_ask_for_it(tmp_path):
     assert call(m.desk.snapshot(m.now))[1]["trend"]["way"] == 1
     m.walk(34, -9, m.spot)
     status, guide = call(m.desk.snapshot(m.now))
-    assert (status, guide["action"], guide["trend"]["way"]) == ("HOLD", "could", -1)
+    assert (status, guide["action"], guide["trend"]["way"]) == ("EXIT", "could", -1)
     assert m.account.holding
     m.guide.switch("early", True)
     assert call(m.desk.snapshot(m.now))[0] == "SELL"
@@ -240,3 +243,124 @@ def test_candle_patterns_mirror_for_puts():
     assert steady == [{"way": -1, "text": "Each candle made lower highs"}]
     assert "lower highs" in candle_signs(minutes((100, 90), (90, 80), (80, 70)), -1)[0]["text"]
     assert candle_signs(falling[:12], 1) == []
+
+
+class AtOnce(Guided):
+    """Paper trades have a stop and target of their own, where they are sold at once."""
+
+    def __init__(self, folder, target: float | None = 18, **choice):
+        super().__init__(folder, **choice)
+        self.desk._exits = {"BANKNIFTY": Exits(6, target)}
+
+
+@pytest.mark.parametrize("choice", [{}, {"on": False}, {"full": True}, {"auto": True}])
+@pytest.mark.parametrize(("points", "why"), [(-8, "stop"), (22, "target")])
+def test_a_touched_level_sells_at_once_in_every_mode(tmp_path, choice, points, why):
+    m = AtOnce(tmp_path, **choice)
+    position = m.hold()["position"]
+    assert position["stop"] == position["entry"] - 6
+    assert position["target"] == position["entry"] + 18
+    m.step(points)
+    m.step(points)
+    assert m.account.holding is None
+    (trade,) = m.desk.trades
+    assert trade["why"] == why and trade["buyer"] == "you"
+    assert trade["seller"] == {"stop": "the safety stop", "target": "the target"}[why]
+
+
+def test_a_price_that_came_back_does_not_call_the_sale_off(tmp_path):
+    m = AtOnce(tmp_path)
+    m.hold()
+    m.step(-8)  # touched, and the order goes out
+    m.step(3)
+    assert m.account.holding is None and m.desk.trades[0]["why"] == "stop"
+
+
+def test_between_the_levels_nothing_is_sold_and_there_may_be_no_target(tmp_path):
+    m = AtOnce(tmp_path, target=None)
+    assert m.hold()["position"]["target"] is None
+    m.step(17)
+    m.step(40)
+    assert m.account.holding and not m.desk.paper_must_sell
+
+
+def test_a_reason_that_is_only_shown_does_not_hide_the_stop(tmp_path):
+    m = AtOnce(tmp_path)
+    m.hold()
+    m.desk.position.sell = "loss"
+    m.step(1)
+    assert m.account.holding
+    m.step(-8)
+    m.step(-8)
+    assert m.account.holding is None and m.desk.trades[0]["why"] == "stop"
+
+
+def test_zerodha_keeps_the_engines_levels_and_is_never_sold(tmp_path):
+    m = AtOnce(tmp_path)
+    m.act(type="follow", value="zerodha")
+    m.walk(20, 0, SPOT)
+    m.act(type="buy", side="call", strike=63_300.0, price=825.0, lots=1)
+    held = m.desk.position
+    assert m.desk.levels(held, ZERODHA) == (825 - STOP, 825 + TARGET)
+    assert m.desk.levels(held, PAPER) == (825 - 6, 825 + 18)
+    m.tick(m.time + 0.1, SPOT - 200)
+    m.tick(m.time + 0.1, SPOT - 200)
+    assert m.desk.position and not m.account.orders and m.desk.exit_sign(m.now) is None
+
+
+def test_going_sideways_shows_exit_with_how_long_and_what_it_cost(tmp_path):
+    m = Guided(tmp_path)
+    m.hold()
+    m.step(4)
+    peak = m.time
+    for spot in range(6):
+        m.tick(peak + spot, m.start + 4 - spot % 2)
+    sign = m.desk.exit_sign(m.now)
+    assert sign["action"] == "hold" and "No better price for 5 minutes" in sign["text"]
+    for later in (7, 8, 9, 10.2):
+        state = m.tick(peak + later, m.start + 4)
+    sign = m.desk.exit_sign(m.now)
+    assert (sign["action"], sign["title"]) == ("exit", "Exit: going sideways for 10 minutes")
+    assert "has lost ₹" in sign["text"] and sign["note"]
+    assert state["sides"]["call"]["status"] == "EXIT"
+    assert "Going sideways for 10 minutes" in state["sides"]["call"]["why"]
+    assert m.account.holding and not m.desk.paper_seller  # it is only a suggestion
+    assert m.desk.snapshot(m.now)["recommended"]["rows"][0]["action"] == "exit"
+    assert m.step(9)["sides"]["call"]["status"] == "HOLD"  # a better price ends it
+
+
+def test_the_exit_sign_shows_whichever_model_sells_and_in_both_windows(tmp_path):
+    m = Guided(tmp_path, full=True, early=True)
+    m.desk.models.uses_trend = lambda kind: kind == "buy"  # another model is chosen for selling
+    m.hold()
+    m.walk(26, 8, m.spot)
+    m.walk(34, -9, m.spot)
+    assert m.desk.exit_sign(m.now)["title"] == "Exit: the trend has turned"
+    assert m.account.holding and not m.desk.paper_seller
+    screen = Screen(m.desk, m.paper, clock=lambda: m.now, guide=m.guide)
+    for window in (SIGNALS, PAPER_WINDOW):
+        assert json.loads(screen._state(window))["exit"]["action"] == "exit"
+    m.guide.switch("on", False)
+    assert m.desk.exit_sign(m.now)["action"] == "hold"
+
+
+def test_the_levels_come_from_the_settings(tmp_path):
+    assert paper_exits(tmp_path) == {}
+    file = tmp_path / "config.toml"
+    file.write_text(
+        "[display.paper_exits]\nNIFTY = { stop_points = 6, target_points = 18 }\n"
+        "BANKNIFTY = { stop_points = 13 }\n"
+    )
+    assert paper_exits(tmp_path) == {"NIFTY": Exits(6, 18), "BANKNIFTY": Exits(13)}
+    for wrong in ("NIFTY = 6", "NIFTY = { stop_points = 0 }", "GOLD = { stop_points = 6 }",
+                  "NIFTY = { target_points = 18 }"):  # fmt: skip
+        file.write_text(f"[display.paper_exits]\n{wrong}\n")
+        with pytest.raises(CollectorError, match="paper_exits"):
+            paper_exits(tmp_path)
+
+
+def test_a_replayed_day_uses_them_too(tmp_path):
+    (tmp_path / "config.toml").write_text(
+        "[display.paper_exits]\nNIFTY = { stop_points = 6, target_points = 18 }\n"
+    )
+    assert player(tmp_path).desk._exits == {"NIFTY": Exits(6, 18)}

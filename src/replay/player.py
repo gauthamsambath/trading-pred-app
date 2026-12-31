@@ -24,7 +24,7 @@ from display.guide import Choice, Guide
 from display.models import MIXED, TREND, Models, on_this_computer
 from display.pair import pair_trials
 from display.patterns import Patterns
-from display.record import let_winners_run, trial_rules
+from display.record import let_winners_run, paper_exits, trial_rules
 from display.server import Screen
 from display.trial import Trials
 from engine import settings as engine_settings
@@ -87,7 +87,10 @@ class Player:
         journal = folder / "journal" / f"{past.day}.json"
         ride = let_winners_run(self._home)
         models = self._choose(on_this_computer(self._home, boards), boards)
-        desk = Desk(boards, False, journal, account, replay=True, ride=ride, models=models)
+        exits = paper_exits(self._home)
+        desk = Desk(
+            boards, False, journal, account, replay=True, ride=ride, exits=exits, models=models
+        )
         if not self.desk or past.day != self.past.day:
             self.rounds = []
         self.chart = Chart(desk, "Replay", self._api, live=False)

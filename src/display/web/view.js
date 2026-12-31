@@ -85,7 +85,7 @@ const View = (() => {
     box.title = state.position ? "Sell the option you hold before changing the index." : "";
     put($("chartName"), i.name);
     const title = `${state.replay ? "Replay: " : ""}${i.name} signals`;
-    if (document.title !== title) { document.title = title; close(); }
+    if (box.dataset.title !== title) { box.dataset.title = document.title = title; close(); }
   }
   $("index").onchange = () => { close(); send({ type: "index", value: $("index").value }); $("index").blur(); };
 
@@ -146,7 +146,7 @@ const View = (() => {
     $(side).dataset.status = s.status;
     put(p.name, `${side === "call" ? "Call" : "Put"} ${number(held ? held.strike : s.strike)}`);
     put(p.premium, `₹${price(held ? held.bid : s.price)}`);
-    put(p.word, { OFF: "Off", WAIT: "Wait", BUY: "Buy", HOLD: "Hold", SELL: "Sell" }[s.status]);
+    put(p.word, { OFF: "Off", WAIT: "Wait", BUY: "Buy", HOLD: "Hold", SELL: "Sell", EXIT: "Exit" }[s.status]);
     put(p.why, s.why);
     p.pnl.hidden = !held;
     if (held) p.pnl.replaceChildren(rupees(held.rupees), make("small", { textContent: `  after charges, ${held.lots} ${held.lots > 1 ? "lots" : "lot"}` }));
