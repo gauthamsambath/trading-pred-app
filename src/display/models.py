@@ -29,12 +29,14 @@ from .trial import LAST_BAR, RULES, Rule
 log = logging.getLogger("display")
 
 TREND, MIXED, STRICT = "trend", "mixed", "strict"
+AVERAGE_LINE = 0.35  # what the average has to reach in Mixed. Chosen by Gautham from seven tested
 AGREE_MINUTES = 5  # in strict Mixed, how far apart two models may say buy
 TREND_NAME = "Simple trend"
 BUY_TEXT = {
     TREND: "Buys when its confidence is at or above the line for two full minutes. Not proven.",
-    MIXED: "Asks every buy model. One is enough to buy. If one wants the call and another the put, "
-    "it waits.",
+    MIXED: "Asks every buy model and takes the average: the simple trend’s own percentage, and "
+    "100% for yes or 0% for no from the others. Buys when it reaches "
+    f"{AVERAGE_LINE * 100:.0f}% and beats the other side. Not proven.",
     STRICT: f"Buys when two or more buy models want the same side within {AGREE_MINUTES} minutes "
     "and none wants the other. In past tests this was not proven to beat one model alone.",
 }
@@ -50,7 +52,7 @@ PAST = {
     "steady-1": (222, 1227),
     "midday-1": (47, 179),
     "midday-trend-1": (52, 204),
-    MIXED: (225, 1411),
+    MIXED: (92, 363),
     STRICT: (184, 880),
 }
 PAST_TRAINED = {date(2026, 12, 28): (60, 307)}  # by the last day a pair learned from
@@ -214,7 +216,8 @@ class Models:
         texts = BUY_TEXT if kind == "buy" else SELL_TEXT
         rows = [(TREND, TREND_NAME, texts[TREND])]
         rows += [(m.id, m.name, m.text) for m in self._all(kind)]
-        rows += [(MIXED, "Mixed: any one model", texts[MIXED])]
+        mixed = "Mixed: average of all models" if kind == "buy" else "Mixed: any one model"
+        rows += [(MIXED, mixed, texts[MIXED])]
         if kind == "buy":
             rows += [(STRICT, "Strict Mixed: two must agree", texts[STRICT])]
         return [{"id": i, "name": n, "text": t} for i, n, t in rows]
@@ -229,12 +232,13 @@ class Models:
 
     def names(self, ids: list[str]) -> str:
         known = {TREND: TREND_NAME} | {m.id: m.name for m in (*self._buyers, *self._sellers)}
-        return " and ".join(known[i] for i in ids)
+        *most, last = [known[i] for i in ids] or [""]
+        return f"{', '.join(most)} and {last}" if most else last
 
     def name(self, kind: str) -> str:
         """As it reads in the middle of a sentence."""
         if self.chosen[kind] == MIXED:
-            return "any one model"
+            return "the average of all models" if kind == "buy" else "any one model"
         if self.chosen[kind] == STRICT:
             return "two models together"
         return next(o["name"] for o in self.options(kind) if o["id"] == self.chosen[kind])

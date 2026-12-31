@@ -174,7 +174,7 @@ const View = (() => {
     const buy = state.models?.buy, box = $("each");
     box.hidden = !asked || !buy?.each;
     if (box.hidden) return;
-    const text = JSON.stringify([buy.each, buy.past, state.day.needed]);
+    const text = JSON.stringify([buy.each, buy.past, state.day.follows, state.day.line]);
     if (box.dataset.text === text) return;
     box.dataset.text = text;
     const past = (p) => (p ? `${Math.round((100 * p[0]) / p[1])}% of ${number(p[1])}` : "Not tested");
@@ -182,7 +182,7 @@ const View = (() => {
     const rows = buy.each.map((m) => make("tr", { className: m.shares.call === 1 || m.shares.put === 1 ? "on" : "" },
       make("td", { textContent: m.name }), ...SIDES.map((side) => make("td", { textContent: `${Math.round(m.shares[side] * 100)}%` })), make("td", { textContent: m.text }), make("td", { textContent: past(m.past) })));
     $("eachRows").replaceChildren(head, ...rows);
-    put($("eachHow"), `The bars are the average of these ${asked}. Only Simple trend works in percentages. For the others, yes is 100% and no is 0%. Buy does not follow the average: it takes ${state.day.needed === 1 ? "one model" : "two models"} saying buy, and none for the other side.`);
+    put($("eachHow"), `The bars are the average of these ${asked}. Only Simple trend works in percentages. For the others, yes is 100% and no is 0%. They change when a minute ends. ${state.day.follows ? `Buy shows when the average reaches ${Math.round((state.day.line ?? 1) * 100)}% and is higher than the other side’s.` : "Buy does not follow the average: it takes two models saying buy, and none for the other side."}`);
     const all = buy.past ? ` All together, with this choice: ${past(buy.past)}.` : "";
     put($("eachPast"), `Past buys are test results on Nifty 50 from March 2023 to December 2026, after charges, held to a 12-point stop or 3:29 pm, not the app’s own stop and target. They are not the chance for this trade.${all} Most buys lost, and the few that won were larger.`);
   }
@@ -204,9 +204,9 @@ const View = (() => {
       $("whose").hidden = !asked;
       put($("whose"), `Average of ${asked} models`);
       const line = state.day.line;
-      // With several models, the bars are their average and a buy does not follow it, so no line.
+      // In strict Mixed the bars are an average that a buy does not follow, so there is no line.
       // Only the simple trend has a confidence. Without it the line would mean nothing.
-      $("line").hidden = line != null && (asked || SIDES.every((side) => state.sides[side].confidence == null) && SIDES.some((side) => state.sides[side].status !== "OFF"));
+      $("line").hidden = line != null && !state.day.follows && (asked || SIDES.every((side) => state.sides[side].confidence == null) && SIDES.some((side) => state.sides[side].status !== "OFF"));
       $("gauge").classList.toggle("shut", line == null);
       $("line").style.bottom = `${(line ?? 1) * 100}%`;
       put($("line").firstElementChild, line == null ? "No trades" : `Needs ${Math.round(line * 100)}%`);

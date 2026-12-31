@@ -22,7 +22,7 @@ from collector.market import from_ms
 from engine.costs import round_trip
 from engine.day import OPEN_MINUTE
 from engine.pricing import CALL, PUT
-from engine.risk import CAUTION_AT, STOP_AT, DayRisk, Permission
+from engine.risk import CAUTION_AT, NORMAL, STOP_AT, DayRisk, Permission
 from paper.account import charges
 from paper.fills import BUY, Fill, TradeSource
 from paper.fills import SELL as SOLD
@@ -34,6 +34,7 @@ from .board import Board
 from .guide import AGAINST, AHEAD, STALLED, Choice, candle_signs, reach, trend_words, turned
 from .models import (
     AGREE_MINUTES,
+    AVERAGE_LINE,
     BY_HAND,
     BY_HAND_EXITS,
     MIXED,
@@ -69,6 +70,13 @@ RULES = [
     ("Level or in profit", "55%"),
     ("Down 0 to 5%", "55 to 65%"),
     ("Down 5 to 10%", "65 to 75%"),
+    ("Down 10% or more", "Stop for the day"),
+]
+AVERAGE_RULES = [  # for the average of all the models: as far apart as the ones above
+    ("Three wins in a row, and in profit", "32%"),
+    ("Level or in profit", "35%"),
+    ("Down 0 to 5%", "35 to 45%"),
+    ("Down 5 to 10%", "45 to 55%"),
     ("Down 10% or more", "Stop for the day"),
 ]
 SELL = {
@@ -121,6 +129,7 @@ class Live:
     # For strict Mixed: the last finished bar in which each model wanted this side.
     votes: dict[str, dict[str, int]] = field(default_factory=lambda: {side: {} for side in SIDES})
     ways: dict[str, int] = field(default_factory=dict)  # what each model wanted at that minute
+    scores: dict[str, float | None] = field(default_factory=dict)  # the simple trend's, then
     judged: int = -1  # last finished bar that was used for a signal
     readings: dict | None = None
     shown: dict[str, str] = field(default_factory=lambda: dict.fromkeys(SIDES, "OFF"))
@@ -233,6 +242,26 @@ class Desk:
         others = len(self._buyers(live))
         return 1 + others if others and self._uses_trend("buy") else 0
 
+    def _averages(self, live: Live) -> bool:
+        """Whether a buy follows the average of all the models."""
+        return self.models.chosen["buy"] == MIXED and self._asked(live) > 0
+
+    def _line(self, live: Live) -> float | None:
+        """What the bars on screen have to reach. None when nothing may be bought today."""
+        allowed = self.permission(live)
+        if not allowed or not self._averages(live):
+            return allowed.line if allowed else None
+        # It rises after losses and drops on a winning streak, as much as the usual line does.
+        rise = self.risk(live).permission(0)
+        return AVERAGE_LINE + rise.line - NORMAL if rise else None
+
+    def _average(self, live: Live, side: str) -> float | None:
+        """The plain average of all the models at the end of the last minute."""
+        if live.scores.get(side) is None:
+            return None
+        shares = self._shares(live, side)
+        return sum(shares.values()) / len(shares)
+
     def _sellers(self, name: str, held: Position) -> list:
         return self.models.active("sell", held.index) if name == PAPER else []
 
@@ -281,13 +310,13 @@ class Desk:
             chosen, options = self.models.chosen[kind], self.models.options(kind)
             result[kind] = {"chosen": chosen, "options": options, "says": says}
         if self._asked(live) and buying:
-            result["buy"] |= self._each(live, buying[-self._asked(live) :], now)
+            result["buy"] |= self._each(live, buying[-self._asked(live) :])
         return result
 
-    def _each(self, live: Live, says: list[dict], now: datetime) -> dict:
+    def _each(self, live: Live, says: list[dict]) -> dict:
         """What every model asked says, for the part under the bars that opens."""
         ids = [TREND, *(m.id for m in self._buyers(live))]
-        shares = {side: self._shares(live, side, now) for side in SIDES}
+        shares = {side: self._shares(live, side) for side in SIDES}
         return {
             "past": self.models.past(self.models.chosen["buy"]),
             "each": [
@@ -300,11 +329,11 @@ class Desk:
             ],
         }
 
-    def _shares(self, live: Live, side: str, now: datetime) -> dict[str, float]:
-        """Each model's percentage for this side, as a share. The simple trend has its own. The
-        others only say yes or no, so they are 1 or 0."""
+    def _shares(self, live: Live, side: str) -> dict[str, float]:
+        """Each model's percentage for this side at the end of the last minute, as a share. The
+        simple trend has its own. The others only say yes or no, so they are 1 or 0."""
         ways, sign = live.ways, 1 if side == "call" else -1
-        trend = self._confidence(live, side, live.board.bar(now)) or 0.0
+        trend = live.scores.get(side) or 0.0
         return {TREND: trend} | {m.id: float(ways.get(m.id) == sign) for m in self._buyers(live)}
 
     def _votes_say(self, live: Live) -> str:
@@ -312,12 +341,15 @@ class Desk:
         return f"In the last {AGREE_MINUTES} minutes, {call} for the call and {put} for the put."
 
     def _trend_says(self, live: Live, now: datetime) -> str:
-        allowed, bar = self.permission(live), live.board.bar(now)
+        allowed = self.permission(live)
+        bar = live.judged if self._asked(live) else live.board.bar(now)
         call, put = (self._confidence(live, side, bar) for side in SIDES)
         if allowed is None:
             return "The day’s loss limit is reached."
         if call is None or put is None:
             return "Waiting for enough prices."
+        if self._averages(live):
+            return f"Call {call * 100:.0f}%, put {put * 100:.0f}% when the last minute ended."
         needs = f"Buys after two minutes at {allowed.line * 100:.0f}% or more."
         return f"Call {call * 100:.0f}%, put {put * 100:.0f}%. {needs}"
 
@@ -441,12 +473,18 @@ class Desk:
         live.readings = live.board.readings() if live.board.spot else None
         allowed, new = self.permission(live), bar - 1 > live.judged
         closed = {side: bool(self._closed(live, side, now)) for side in SIDES}
+        if new:
+            live.scores = {side: self._confidence(live, side, bar - 1) for side in SIDES}
         if self._strict:
             self._judge_strict(live, bar, allowed, new, closed)
             return new
         if new:
             live.ways = self._ways(live, bar - 1) if not all(closed.values()) else {}
         ways = live.ways
+        if self._averages(live):
+            self._judge_average(live, allowed, closed)
+            live.judged = bar - 1
+            return new
         for side in SIDES:
             if closed[side]:
                 live.said[side] = []
@@ -462,6 +500,30 @@ class Desk:
         live.buy = {side: bool(said) and agreed for side, said in live.said.items()}
         live.judged = bar - 1
         return new
+
+    def _judge_average(
+        self, live: Live, allowed: Permission | None, closed: dict[str, bool]
+    ) -> None:
+        """As in its test: BUY when the average reaches the line and beats the other side."""
+        for side, sign in (("call", 1), ("put", -1)):
+            if closed[side]:  # a yes from before does not come back when this opens again
+                live.ways = {name: way for name, way in live.ways.items() if way != sign}
+        line = self._line(live)
+        average = {side: self._average(live, side) or 0.0 for side in SIDES}
+        for side, other in (("call", "put"), ("put", "call")):
+            live.buy[side] = bool(
+                allowed
+                and line is not None
+                and not closed[side]
+                and average[side] >= line - 1e-9
+                and average[side] > average[other]
+            )
+            shares = self._shares(live, side) if live.buy[side] else {}
+            live.said[side] = [
+                name
+                for name, share in shares.items()
+                if share >= (allowed.line if name == TREND else 1)
+            ]
 
     def _judge_strict(
         self, live: Live, bar: int, allowed: Permission | None, new: bool, closed: dict[str, bool]
@@ -1072,7 +1134,7 @@ class Desk:
         board = live.board
         if board.spot is None:
             return
-        line = allowed.line if (allowed := self.permission(live)) else None
+        line = self._line(live)
         sides = {side: self._side(live, side, line, now) for side in SIDES}
         shown = {side: sides[side]["status"] for side in SIDES}
         changed = [side for side in SIDES if shown[side] != live.shown[side]]
@@ -1112,6 +1174,7 @@ class Desk:
                 "shown": shown[side],
                 "before": live.shown[side],
                 "confidence": self._score(live, side, at),
+                "average": self._average(live, side) if self._asked(live) else None,
                 "price": quote.price if quote else None,
                 "bids": quote.bids if quote else [],
                 "asks": quote.asks if quote else [],
@@ -1165,7 +1228,7 @@ class Desk:
     def snapshot(self, now: datetime) -> dict:
         live = self.live[self.index]
         board, allowed, risk = live.board, self.permission(live), self.risk(live)
-        line = allowed.line if allowed else None
+        line = self._line(live)
         book = self._book
         change = share = None
         if board.spot and board.previous_close:
@@ -1204,7 +1267,7 @@ class Desk:
                 "result": risk.result,
                 "line": line,
                 "asked": self._asked(live),
-                "needed": 2 if self._strict else 1,
+                "follows": self._averages(live),  # whether a buy follows the average
                 **self._rule(live, risk, allowed),
             },
             "sides": {side: self._side(live, side, line, now) for side in SIDES},
@@ -1272,14 +1335,17 @@ class Desk:
             if not self._uses_trend("buy"):
                 text = f"{self.models.name('buy')} decides when to buy, {lots}."
             elif asked := self._asked(live):
-                needed = "Two" if self._strict else "Any one"
                 text = (
-                    f"{needed} of {asked} models must say buy, {lots}. "
+                    f"Two of {asked} models must say buy, {lots}. "
                     f"{TREND_NAME} says it at {allowed.line * 100:.0f}% confidence."
                 )
+                if self._averages(live):
+                    line = self._line(live) or 1
+                    text = f"The average of {asked} models must reach {line * 100:.0f}%, {lots}."
         else:
             title, text = "Stopped for today", "The day’s loss limit is reached. No more trades."
-        rules = [{"when": w, "needs": n, "on": i == place} for i, (w, n) in enumerate(RULES)]
+        table = AVERAGE_RULES if self._averages(live) else RULES
+        rules = [{"when": w, "needs": n, "on": i == place} for i, (w, n) in enumerate(table)]
         return {"title": title, "text": text, "rules": rules}
 
     def _reasons(self, live: Live, side: str, now: datetime, kind: str = "buy") -> list[dict]:
@@ -1298,6 +1364,7 @@ class Desk:
         quote = board.quote(number, strike) if strike else None
         confidence = self._confidence(live, side, board.bar(now))
         asked, early = self._asked(live), ""
+        combined = self._average(live, side) if asked else None
         if not self.mock and board.bar(now) < ZERODHA_FIRST:
             early = " In tests on past days, buying before 9:30 am lost money."
         held = self.position
@@ -1318,14 +1385,11 @@ class Desk:
             status, why = "WAIT", "One model wants the call and another the put, so it waits."
         elif live.buy[side] and asked:
             many, names = len(live.said[side]), self.models.names(live.said[side])
-            enough = "two are" if self._strict else "one is"
-            status = "BUY"
-            why = (
-                f"{names} {'say' if many > 1 else 'says'} buy this {side}. "
-                f"That is {many} of {asked} models, and {enough} enough."
-            )
-            if live.said[side] == [TREND]:
-                why += early
+            status, why = "BUY", f"{names} {'say' if many > 1 else 'says'} buy this {side}."
+            if self._strict:
+                why += f" That is {many} of {asked} models, and two are enough."
+            else:
+                why += f" The average is {combined * 100:.0f}%, and it needs {line * 100:.0f}%."
         elif live.buy[side] and live.said[side] != [TREND]:
             status, why = "BUY", f"{self.models.names(live.said[side])} says buy this {side}."
         elif live.buy[side]:
@@ -1340,18 +1404,19 @@ class Desk:
                 why = f"Only {self.models.names(recent)} wants this {side}. It takes two."
         elif not self._uses_trend("buy"):
             status, why = "WAIT", f"{self.models.name('buy')} does not say buy now."
+        elif asked and combined is None:
+            status, why = "WAIT", "Waiting for enough prices."
+        elif asked and combined >= line:
+            status, why = "WAIT", "The other side’s average is as high, or higher."
         elif asked:
-            status, why = "WAIT", f"None of the {asked} models says buy this {side} now."
+            why = f"The average of the {asked} models is {combined * 100:.0f}%. "
+            status, why = "WAIT", why + f"It needs {line * 100:.0f}%."
         elif confidence is None:
             status, why = "WAIT", "Waiting for enough prices."
         elif confidence >= line:
             status, why = "WAIT", "Above the line. BUY shows if it holds for two full minutes."
         else:
             status, why = "WAIT", f"Confidence is below the {line * 100:.0f}% it needs."
-        combined = None
-        if asked and confidence is not None:  # the plain average of all the models
-            shares = self._shares(live, side, now)
-            combined = sum(shares.values()) / len(shares)
         near = (
             [] if strike is None else [strike + n * board.settings.index.step for n in range(-3, 4)]
         )
