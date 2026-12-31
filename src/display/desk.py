@@ -33,6 +33,7 @@ from . import practice
 from .board import Board
 from .guide import AHEAD, STALLED, Choice, candle_signs, reach, trend_words, turned
 from .models import MIXED, SAFETY, TREND, TREND_NAME, Models
+from .recommended import Recommended
 from .trial import SELL_BAR, SPARE
 
 SIDES = {"call": CALL, "put": PUT}
@@ -125,25 +126,32 @@ class Desk:
         replay: bool = False,
         ride: bool = False,
         models: Models | None = None,
+        recommended: Recommended | None = None,
     ):
         """The first board is on screen at the start. `untested` lets the trend rule
         give signals for paper trades on live prices. `replay` is for a past day, where only
         paper trades make sense. `ride` holds paper trades without a profit target, until the
         stop or the end of the day. `models` are the ones that can be chosen for paper trades.
+        `recommended` holds what was shown earlier today, before the app was opened again.
         """
         self.live = {board.index.id: Live(board) for board in boards}
         self._chosen = boards[0].index.id
         self.mock, self._replay = mock, replay
-        self._file, self._paper, self._untested, self._record = file, paper, untested, record
+        self._file, self._paper, self._untested, self._keep = file, paper, untested, record
         self._zerodha, self._ride = zerodha, ride
         self.models = models or Models(boards=boards)
         self.hands_free = False  # whether auto mode acts on what the screen says
         self._buyer = ""  # who asked for the paper order that is on its way
         self.guide = Choice()  # for paper trades only, because its rules are not proven
+        self._recommended = recommended or Recommended()
         self._saver = Saver()
         self.books = {name: self._load(self._path(name)) for name in (PAPER, ZERODHA)}
         self._finish_earlier()
         self.following = PAPER if paper and not self.books[ZERODHA].position else ZERODHA
+
+    def _record(self, row: dict) -> None:
+        self._recommended.add(row)
+        self._keep(row)
 
     @property
     def _book(self) -> Book:
@@ -619,14 +627,15 @@ class Desk:
         book, contract = self.books[name], fill.contract
         side, live = contract.side, self.live[contract.index]
         bar = live.board.bar(from_ms(fill.time_ms))
-        buyer, seller = "", None
+        buyer, seller, by = "", None, "auto" if fill.auto else "you"
         if fill.action == BUY:
             buyer, self._buyer = (self._buyer if fill.auto else "you"), ""
         elif not fill.auto:
             closing = live.board.left(from_ms(fill.time_ms)) <= SOLD_MINUTES
             seller = SAFETY_SALES["time"] if closing else "you"
+            by = "close" if closing and name == PAPER else "you"
         signal = {"signal": live.shown[side], "confidence": self._score(live, side, bar)}
-        self._record({"type": "fill", "app": name, **asdict(fill), **signal})
+        self._record({"type": "fill", "app": name, "by": by, **asdict(fill), **signal})
         wanted = (contract.index, side, contract.strike)
         positions = [held for held in (book.position, *book.others) if held]
         place = next(
@@ -833,7 +842,8 @@ class Desk:
         if board.spot is None:
             return
         line = allowed.line if (allowed := self.permission(live)) else None
-        shown = {side: self._side(live, side, line, now)["status"] for side in SIDES}
+        sides = {side: self._side(live, side, line, now) for side in SIDES}
+        shown = {side: sides[side]["status"] for side in SIDES}
         changed = [side for side in SIDES if shown[side] != live.shown[side]]
         if not changed and not finished:
             return
@@ -861,6 +871,10 @@ class Desk:
         for side, number in SIDES.items():
             strike = board.strike(number)
             quote = board.quote(number, strike) if strike else None
+            says = {"why": sides[side]["why"]} if shown[side] in ("BUY", "SELL") else {}
+            if shown[side] == "SELL":  # about the option you hold, which may be another strike
+                bid = board.quote(number, self.position.strike)
+                says["held"] = [self.position.strike, bid.sell_at if bid else None]
             row[side] = {
                 "strike": strike,
                 "shown": shown[side],
@@ -869,6 +883,7 @@ class Desk:
                 "price": quote.price if quote else None,
                 "bids": quote.bids if quote else [],
                 "asks": quote.asks if quote else [],
+                **says,
             }
         live.shown = shown
         self._record(row)
@@ -960,6 +975,7 @@ class Desk:
             },
             "sides": {side: self._side(live, side, line, now) for side in SIDES},
             "position": self._held(self.position, now) if self.position else None,
+            "recommended": self._recommended.listed(self.index, self.following),
             "trades": [
                 {
                     **t,

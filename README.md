@@ -164,6 +164,10 @@ When the market is closed, `scripts\open-app.bat` opens a page with your past tr
 - **Signals on live prices are untested.** No model has passed its tests yet. While you follow Paper, a simple trend rule gives signals so there is something to practise with, and the top of the screen says they are untested. While you follow Zerodha, both sides stay off. To switch the untested signals off, set `untested_signals_in_paper = false` in `config.toml`.
 - **The trend rule** is in `display.practice`. In practice, too, signals can start 5 minutes after the practice market opens.
 
+### What was recommended today
+
+Open **Recommended today** on the signal screen to see every BUY and SELL it showed for the index on screen, and whether you acted on each one. The counts show without opening it. A trade counts when it is on the same side and was asked for while the signal was on screen, or up to two minutes after. Another strike counts too. The list is kept when you close the app, and the page for past trades shows it for earlier days.
+
 ### Choose the models
 
 Two lists at the top of both windows choose who decides. They count for the BUY and SELL on the screen, for auto mode and for the after-buy guide, on live prices and in a replay. They are for paper trades only.
