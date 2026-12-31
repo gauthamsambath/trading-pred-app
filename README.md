@@ -215,6 +215,23 @@ Two later tests corrected for real options losing value faster than these estima
 
 The guide works in a replay too, with switches of its own. The rules are in `src\display\guide.py`.
 
+### Trend and chart pattern
+
+Right under the chart, the signal screen always says in words where the index has been going, and names the chart pattern in it right now. It says what the books expect next, draws the book's version, and marks the same shape on the real five-minute candles. It is there before and after a buy, whether anything is recommended or not. The switch on the section turns it on or off, and the app remembers your choice. It starts switched on.
+
+- **Before a buy it only informs.** It says whether the pattern points up or down. It never says BUY.
+- **Trend now** is what the price has done over the last 5 and 15 minutes and against today's average. It is not a forecast.
+
+- **While a paper trade is open, a pattern against it suggests selling.** Press **Follow it** to sell on paper, or **Ignore it** to keep it quiet until the pattern changes.
+- **A pattern that helps your trade suggests holding.** There is nothing to press.
+- **Forming** means the price is still inside the pattern. The screen says which price would complete it.
+- **It never sells by itself.** Auto mode, the after-buy guide and Mixed do not use it.
+- **What it knows:** double and triple tops and bottoms, head and shoulders, triangles, rectangles, wedges, channels, flags, levels that broke or held, and breaks of yesterday's range and of the first half hour. It uses only finished candles, and a complete pattern counts for 30 minutes unless the price closes back over the broken line.
+
+**The patterns are not proven.** Each one is shown with its own record on 1,229 past days, 2022 to 2026. Nearly all had moved the way the books say about half of the time after 30 minutes. On Nifty 50 the large head and shoulders did better, 83% of 24 cases, but on Bank Nifty it was 50% of 18, so it may be luck. In an earlier test on real option prices, selling whenever a pattern went against the trade did not beat holding.
+
+The detector is `src\engine\patterns.py`. To measure the records again on newer days, run `uv run python -m engine.patterns`.
+
 Trades are kept in the `journal` folder beside the live recordings, one file per day for each of Paper and Zerodha.
 
 ## The price chart
@@ -303,6 +320,7 @@ Every minute, signal and trade goes into `data\live\signals`, one file per day w
 | `fill` | Each paper order that filled: price, charges, when you pressed the button, what the screen showed, and whether auto mode or the after-buy guide placed it |
 | `trade` | Each finished trade, paper or Zerodha: prices, result after charges, the best price it could have been sold at, and why the screen said to sell |
 | `held` | Each minute of an open paper trade: the price, the best price so far, the stop, the trend, and what the after-buy guide said |
+| `pattern` | Each chart pattern shown, before a buy and during a paper trade: its name, whether it pointed up or down or suggested selling or holding, the prices then, and whether you followed or ignored it |
 
 ## Replay a past day
 

@@ -24,6 +24,7 @@ from .auto import Auto
 from .chart import Chart
 from .desk import Desk
 from .guide import Guide
+from .patterns import Patterns
 from .trial import Trials
 
 log = logging.getLogger("display")
@@ -39,6 +40,7 @@ PAGES = {
     "/auto.js": (WEB / "auto.js", "text/javascript"),
     "/models.js": (WEB / "models.js", "text/javascript"),
     "/guide.js": (WEB / "guide.js", "text/javascript"),
+    "/patterns.js": (WEB / "patterns.js", "text/javascript"),
     "/signals.js": (WEB / "signals.js", "text/javascript"),
     "/live.js": (WEB / "live.js", "text/javascript"),
     "/chart": (WEB / "chart.html", "text/html"),
@@ -92,9 +94,11 @@ class Screen:
         auto: Auto | None = None,
         guide: Guide | None = None,
         trials: Trials | None = None,
+        patterns: Patterns | None = None,
     ):
         self._chart, self._own_auto = chart, auto
         self._own_guide, self._own_trials, self._own_desk = guide, trials, desk
+        self._own_patterns = patterns
         self._zerodha, self._clock = zerodha, clock
         self._parts = {SIGNALS: desk} | ({PAPER: paper} if paper else {})
         self._port = port
@@ -137,6 +141,10 @@ class Screen:
         return self._own_guide
 
     @property
+    def _patterns(self) -> Patterns | None:
+        return self._own_patterns
+
+    @property
     def _trials(self) -> Trials | None:
         return self._own_trials
 
@@ -154,6 +162,8 @@ class Screen:
                 state["selling"] = self._parts[PAPER].selling
             if path == SIGNALS and self._guide:
                 state["guide"] = self._guide.snapshot()
+            if path == SIGNALS and self._patterns:
+                state["patterns"] = self._patterns.snapshot(now)
             if self._auto:
                 state["auto"] = self._auto.snapshot(now)
             if PAPER in self._parts:
@@ -171,6 +181,8 @@ class Screen:
             self._desk.choose_model(action.get("kind"), action.get("value"))
         elif action.get("type") == "guide" and self._guide:
             self._guide.switch(action.get("name"), action.get("value"))
+        elif action.get("type") == "pattern" and self._patterns:
+            self._patterns.act(action, self._clock())
         elif action.get("type") == "sell_paper" and PAPER in self._parts:
             self._parts[PAPER].act({"type": "sell_held"}, self._clock())
         else:
@@ -215,6 +227,8 @@ class Screen:
             self._auto.update(self._clock())
         if self._guide:
             self._guide.update(self._clock())
+        if self._patterns:
+            self._patterns.update(self._clock())
         if self._trials:
             self._trials.update(self._clock())
 
