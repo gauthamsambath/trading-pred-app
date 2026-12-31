@@ -11,6 +11,7 @@ then appears in both lists. Any other model needs `id`, `name`, `text`, `index`,
 import json
 import logging
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -41,6 +42,18 @@ SELL_TEXT = {
     TREND: "Fixed rules: the target if there is one, and the after-buy guide when that is on.",
     MIXED: "Asks every after-buy model. One is enough to sell.",
 }
+# How many past buys ended in profit after charges, and how many there were, with each model alone:
+# Nifty 50 on real option prices, 3 March 2023 to 28 December 2026, each held to a 12-point stop or
+# 3:29 pm. The rules were found on these same days. The trained model never saw the day it traded.
+PAST = {
+    TREND: (192, 1099),
+    "steady-1": (222, 1227),
+    "midday-1": (47, 179),
+    "midday-trend-1": (52, 204),
+    MIXED: (225, 1411),
+    STRICT: (184, 880),
+}
+PAST_TRAINED = {date(2026, 12, 28): (60, 307)}  # by the last day a pair learned from
 SAFETY = "The safety stop, the 10% day loss and the sale before the close always work."
 BY_HAND = (
     "You do the selling. At the safety stop and the 10% day loss the screen only says SELL. "
@@ -77,6 +90,7 @@ class TrainedBuy:
     def __init__(self, letter: str, brain: Brain):
         self.id, self._brain, self.index = f"buy-{letter}", brain, brain.board.index.id
         self.name = f"model-recommend-{letter}"
+        self.trained = date.fromisoformat(str(brain.pair.trained))
         self.text = (
             f"Trained on real option prices up to {brain.pair.trained}. Buys only at its most "
             "hopeful moments, about once a day. Not proven."
@@ -186,6 +200,11 @@ class Models:
         self.chosen[kind] = value
         if self._file and save:
             self._saver.save(self._file, self.chosen)
+
+    def past(self, id: str) -> tuple[int, int] | None:
+        """Past buys that ended in profit, and all of them. None if this was not tested."""
+        model = next((m for m in self._buyers if m.id == id), None)
+        return PAST_TRAINED.get(model.trained) if hasattr(model, "trained") else PAST.get(id)
 
     def options(self, kind: str) -> list[dict]:
         texts = BUY_TEXT if kind == "buy" else SELL_TEXT

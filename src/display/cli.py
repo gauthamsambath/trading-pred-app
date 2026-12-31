@@ -31,6 +31,8 @@ from .feed import Feed, earlier_today
 from .guide import Choice, Guide
 from .models import Models, on_this_computer
 from .pair import pair_trials, saved_pairs
+from .patterns import Patterns
+from .recommended import Recommended
 from .record import Recorder, let_winners_run, trial_rules, untested_signals
 from .server import PORT, Screen
 from .trial import Trials
@@ -95,26 +97,40 @@ async def show(config: Config, window: bool) -> str | None:
     if trial_rules(config.home) or saved_pairs(config.home, "NIFTY"):
         await asyncio.to_thread(yesterday, config, today)
     brains = await asyncio.to_thread(on_this_computer, config.home, boards)
+    signals = config.live_dir / "signals" / f"{today}.jsonl"
+    record = Recorder(signals)
     desk = Desk(
         boards,
         config.mock,
         file,
         account,
         untested_signals(config.home),
-        Recorder(config.live_dir / "signals" / f"{today}.jsonl"),
+        record,
         zerodha,
         ride=let_winners_run(config.home),
         models=Models(brains, folder / "models.json", boards),
+        recommended=Recommended.read(signals),
     )
     chart = Chart(desk, "Simulated prices" if config.mock else "Live Upstox prices", api)
     auto = Auto(desk, paper, folder / "auto.json")
     guide = Guide(desk, paper, folder / "guide.json", Choice(on=True))
+    # In practice the prices are invented, so yesterday's real ones would not fit.
+    patterns = Patterns(
+        desk, paper, None if config.mock else config.history_dir, record, folder / "patterns.json"
+    )
     trials = None
     if trial_rules(config.home):
         folder, more = config.live_dir / "trials", pair_trials(config.home)
         trials = Trials(boards, folder, lambda c: depth_on(boards, c), config.mock, more)
     screen = Screen(
-        desk, paper, zerodha=zerodha, chart=chart, auto=auto, guide=guide, trials=trials
+        desk,
+        paper,
+        zerodha=zerodha,
+        chart=chart,
+        auto=auto,
+        guide=guide,
+        trials=trials,
+        patterns=patterns,
     )
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universes, boards).run())

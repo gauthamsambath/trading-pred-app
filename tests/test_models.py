@@ -127,11 +127,28 @@ def test_mixed_buys_when_one_model_wants_to_but_not_when_two_disagree(tmp_path, 
     ways["midday-1"] = -1
     run(made, 21 * 60, 30)
     assert live.buy == {"call": False, "put": True} and live.said["put"] == ["midday-1"]
-    assert "Midday rule says" in made.desk.snapshot(made.now)["sides"]["put"]["why"]
+    state = made.desk.snapshot(made.now)
+    # The bars are the average: the trend's 10%, 100 for the one that says yes, 0 for the others.
+    assert state["sides"]["put"]["why"] == (
+        "Midday rule says buy this put. That is 1 of 5 models, and one is enough."
+    )
+    assert state["day"]["asked"] == 5 and "Any one of 5 models" in state["day"]["text"]
+    assert state["sides"]["call"]["confidence"] == pytest.approx(0.1 / 5)
+    assert state["sides"]["put"]["confidence"] == pytest.approx(1.1 / 5)
+    each = made.desk.model_choices(made.now)["buy"]["each"]
+    assert [m["name"] for m in each if m["shares"]["put"] == 1] == ["Midday rule"]
+    assert len(each) == 5 and each[0]["shares"] == {"call": 0.1, "put": 0.1}
+    assert each[0]["past"] and not each[4]["past"]  # this trained model was never tested
     ways["buy-a"] = 1
     run(made, 22 * 60, 30)
     assert not any(live.buy.values())
-    assert "another the put" in made.desk.snapshot(made.now)["sides"]["put"]["why"]
+    state = made.desk.snapshot(made.now)
+    assert "another the put" in state["sides"]["put"]["why"]
+    assert state["sides"]["call"]["confidence"] == state["sides"]["put"]["confidence"]
+    made.desk.choose_model("buy", TREND)
+    state = made.desk.snapshot(made.now)
+    assert state["day"]["asked"] == 0 and state["sides"]["put"]["confidence"] == 0.1
+    assert "each" not in made.desk.model_choices(made.now)["buy"]
 
 
 def test_the_simple_sell_rules_protect_a_gain_of_20_points(tmp_path):

@@ -27,6 +27,7 @@
   <div class="rule"><b id="ruleTitle"></b><span id="ruleText"></span></div>
   <form id="capitalForm"><label for="capital">Capital today, ₹</label><span><input id="capital" inputmode="numeric" autocomplete="off"><button>Set</button></span></form>
 </section>
+<details id="signals" hidden></details>
 
 <main>
   <article class="side" id="call"></article>
@@ -35,7 +36,7 @@
       <div class="col" id="callCol"><i></i></div>
       <div class="col" id="putCol"><i></i></div>
       <div id="line"><span></span></div>
-      <div class="feet"><span>Call <b id="callShare"></b></span><span>Put <b id="putShare"></b></span></div>
+      <div class="feet"><span>Call <b id="callShare"></b></span><span>Put <b id="putShare"></b></span><p id="whose" hidden></p></div>
     </div>
     <div id="ladder" hidden>
       <div class="rail"><i class="good"></i><i class="bad"></i></div>
@@ -47,18 +48,27 @@
   </section>
   <article class="side" id="put"></article>
 </main>
+<details id="each" hidden>
+  <summary>See each model’s own view</summary>
+  <p id="eachHow"></p>
+  <table><tbody id="eachRows"></tbody></table>
+  <p id="eachPast"></p>
+</details>
 
 <section id="lower">
-  <figure>
-    <figcaption><span id="chartName"></span> chart</figcaption>
-    <iframe id="chartFrame" title="Price chart" allow="fullscreen"></iframe>
-  </figure>
+  <div id="chartSide">
+    <figure>
+      <figcaption><span id="chartName"></span> chart</figcaption>
+      <iframe id="chartFrame" title="Price chart" allow="fullscreen"></iframe>
+    </figure>
+    <section id="patterns" aria-label="Trend and chart pattern" hidden></section>
+  </div>
   <div>
     <h2>Trades today</h2>
     <div id="trades"></div>
     <details><summary>How much confidence a trade needs</summary>
       <table><tbody id="rules"></tbody></table>
-      <p>Percentages are of today’s capital. The line never drops below break-even plus 2 points.</p>
+      <p>Percentages are of today’s capital. The line never drops below break-even plus 2 points. The confidence is Simple trend’s. Other models decide in their own way.</p>
     </details>
   </div>
 </section>
@@ -67,6 +77,8 @@
 <script src="models.js"></script>
 <script src="auto.js"></script>
 <script src="guide.js"></script>
+<script src="patterns.js"></script>
+<script src="signals.js"></script>
 <script src="live.js"></script>
 </body>
 </html>

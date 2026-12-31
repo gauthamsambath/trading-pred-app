@@ -26,6 +26,11 @@
 #buy { min-height: 52px; font-size: 18px; background: var(--buy); color: #fff; border-color: var(--buy); }
 #buy:disabled { background: var(--rule); border-color: var(--rule); color: var(--soft); cursor: default; }
 input:disabled { opacity: .5; }
+#hint { padding: 10px 14px; border: 1px solid var(--rule); border-radius: 6px; background: var(--bg); }
+#order #hint p { color: inherit; }
+#hint button { margin-top: 8px; width: 100%; }
+#hint.against { background: var(--sell); border-color: var(--sell); color: #fff; font-weight: 600; }
+#hint.against button { background: #fff; color: #15171a; border-color: #fff; }
 #orders small { color: var(--soft); display: block; }
 #trials > p { margin: 0 0 8px; color: var(--soft); }
 .trial { display: flex; justify-content: space-between; gap: 20px; padding: 10px 0; border-top: 1px solid var(--rule); }

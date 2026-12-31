@@ -75,6 +75,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 250px minmax(0, 1fr)
 .side .premium { font: 600 22px/1.2 var(--signs); }
 .side .word { font: 700 clamp(52px, 7vw, 92px)/.95 var(--signs); letter-spacing: -.01em; margin: 2px 0 0; }
 .side .why { margin: 0; font-size: 18px; line-height: 1.35; min-height: 2.7em; }
+.side .sees { margin: 0; font-size: 14px; opacity: .8; }
 .side ul { list-style: none; margin: 0; padding: 0; }
 .side li { display: flex; gap: 10px; padding: 6px 0; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
 .side li b { flex: none; width: 1.1em; text-align: center; }
@@ -100,7 +101,13 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 250px minmax(0, 1fr)
 .ticket .buttons { grid-column: 1 / -1; display: flex; gap: 10px; }
 .ticket .buttons button:first-child { flex: 1; background: var(--ink); color: var(--bg); border-color: var(--ink); }
 
+#each { margin: 0 0 20px; }
+#each td, #each th { text-align: left; }
+#each tr.on td { font-weight: 600; }
+
 #middle { display: flex; }
+#whose { grid-column: 1 / -1; margin: 0; font-size: 14px; }
+#gauge:has(#whose:not([hidden])) { margin-bottom: 86px; }
 #gauge, #ladder { position: relative; flex: 1; min-height: 380px; margin-bottom: 60px; }
 #ladder { margin-bottom: 12px; }
 #gauge { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; padding: 0 22px; }
@@ -111,7 +118,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 250px minmax(0, 1fr)
 #line { position: absolute; left: 0; right: 0; height: 0; border-top: 3px solid var(--ink); transition: bottom .4s; }
 #line span { position: absolute; left: 50%; transform: translate(-50%, -50%); top: -1px; background: var(--ink); color: var(--bg); border-radius: 6px; padding: 2px 9px; font-weight: 600; white-space: nowrap; font-size: 15px; }
 #gauge.shut #line { opacity: .35; }
-.feet { position: absolute; top: 100%; left: 22px; right: 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 26px; text-align: center; padding-top: 5px; color: var(--soft); }
+.feet { position: absolute; top: 100%; left: 22px; right: 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 26px; text-align: center; padding-top: 5px; color: var(--soft); }
 .rail { position: absolute; inset: 0 0 0 50%; margin-left: -22px; width: 44px; display: flex; flex-direction: column; gap: 2px; }
 .rail .good { background: light-dark(#bfe0ca, #265237); border-radius: 8px 8px 0 0; }
 .rail .bad { background: light-dark(#eeb1ad, #6e2f2d); border-radius: 0 0 8px 8px; }
@@ -134,6 +141,13 @@ td:last-child, th:last-child { text-align: right; padding-right: 0; }
 tr.on td { font-weight: 700; }
 #trades p, details p { color: var(--soft); margin: 8px 0; font-size: 15px; }
 summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
+
+#signals { margin: 0 0 14px; padding: 0 14px; border: 1px solid var(--rule); border-radius: 8px; }
+#signals summary span { color: var(--soft); font-weight: 400; margin-left: 8px; }
+#signals > div { max-height: 420px; overflow-y: auto; }
+#signals b { font-weight: 600; }
+#signals small { display: block; color: var(--soft); font-size: 14px; }
+#signals p { color: var(--soft); margin: 0 0 12px; }
 
 @media (max-width: 1000px) {
   #day { grid-template-columns: auto minmax(0, 1fr); }
@@ -211,3 +225,48 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #guide .signs ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 24px; }
 #guide .signs li { display: flex; gap: 8px; }
 #guide .signs li span { color: var(--ink); font-size: 15px; }
+
+#patterns { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 8px; }
+#patterns p { margin: 6px 0 0; }
+#patterns .body { display: grid; gap: 14px; margin-top: 4px; }
+#patterns .bar { display: flex; align-items: center; gap: 14px; }
+#patterns .bar p { margin: 0; }
+#patterns .bar b { display: block; }
+#patterns .bar span { color: var(--soft); }
+#patterns .trend { margin-top: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); margin-bottom: 10px; }
+#patterns .trend span { color: var(--soft); }
+#patterns .trend b { font: 600 20px/1.25 var(--signs); margin: 0 6px; }
+#patterns .title { font: 600 24px/1.2 var(--signs); }
+#patterns .words span, #patterns .others, #patterns figcaption { color: var(--soft); }
+#patterns .past { font-size: 15px; }
+#patterns .others { font-size: 15px; }
+#patterns .choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: var(--panel); }
+#patterns .choice small { flex: 1 1 100%; color: var(--soft); font-size: 14px; }
+#patterns .choice b { flex: 1 1 100%; }
+#patterns[data-suggests="sell"] .choice { box-shadow: inset 4px 0 0 var(--sell); }
+#patterns[data-suggests="hold"] .choice { box-shadow: inset 4px 0 0 var(--hold); }
+#patterns .follow { background: var(--sell); border-color: var(--sell); color: #fff; }
+#patterns button:disabled { opacity: .6; cursor: default; }
+#patterns .pictures { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.6fr); gap: 16px; align-items: start; }
+#patterns figcaption { font-weight: 500; font-size: 14px; }
+#patterns svg { display: block; width: 100%; height: auto; }
+#patterns svg path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+#patterns .edge { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 6 5; }
+#patterns .price { stroke: var(--ink); stroke-width: 3; }
+#patterns .next { stroke-width: 3; stroke-dasharray: 2 6; }
+#patterns .up { stroke: var(--gain); }
+#patterns .down { stroke: var(--loss); }
+#patterns svg .tip.up, #patterns .body.up { fill: var(--gain); }
+#patterns svg .tip.down, #patterns .body.down { fill: var(--loss); }
+#patterns svg .tip { stroke: none; }
+#patterns rect { stroke: none; opacity: .6; }
+#patterns .wick { opacity: .6; }
+#patterns .grid { stroke: var(--rule); }
+#patterns .bought { stroke: var(--hold); stroke-width: 2; }
+#patterns .aim { stroke-width: 2; stroke-dasharray: 2 5; }
+#patterns .shape { stroke: var(--ink); stroke-width: 2.5; }
+#patterns .turn { fill: var(--bg); stroke: var(--ink); stroke-width: 2.5; }
+#patterns .broke { fill: var(--bg); stroke-width: 3; }
+#patterns text { fill: var(--soft); font: 500 14px var(--words); }
+#patterns .strong { fill: var(--ink); font-weight: 600; }
+@media (max-width: 640px) { #patterns .pictures { grid-template-columns: minmax(0, 1fr); } }
