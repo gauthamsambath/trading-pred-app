@@ -259,3 +259,22 @@ def test_letting_winners_run_is_a_switch_in_the_settings(tmp_path):
     (tmp_path / "config.toml").write_text('[display]\nlet_winners_run_in_paper = "yes"\n')
     with pytest.raises(CollectorError, match="true or false"):
         let_winners_run(tmp_path)
+
+
+def test_the_paper_window_knows_what_the_screen_says_to_buy(tmp_path):
+    m = Hands(tmp_path, on=False)
+    m.walk(10, 0, SPOT)
+    screen = Screen(m.desk, m.paper, clock=lambda: m.now, auto=m.auto)
+
+    def signal():
+        return json.loads(screen._state(PAPER))["signal"]
+
+    assert signal() == {"buy": None}
+    call = m.walk(24, 15, SPOT)["sides"]["call"]
+    assert call["status"] == "BUY"
+    assert signal()["buy"] == {"index": "BANKNIFTY", "side": "call", "strike": call["strike"]}
+    m.order("buy", side="put", strike=63_600.0)  # you may still buy something else
+    assert m.account.holding.contract.side == "put" and signal() is None
+    m.order("sell", side="put", strike=63_600.0)
+    m.desk.follow_app("zerodha")
+    assert signal() is None

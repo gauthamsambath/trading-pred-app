@@ -158,6 +158,8 @@ class Screen:
                 state["auto"] = self._auto.snapshot(now)
             if PAPER in self._parts:
                 state["models"] = self._desk.model_choices(now)
+            if path == PAPER:
+                state["signal"] = self._desk.paper_signal()
             if self._trials and path == PAPER:
                 state["trials"] = self._trials.snapshot(now)
         return json.dumps(state, allow_nan=False)
