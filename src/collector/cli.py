@@ -17,6 +17,7 @@ import websockets
 
 from . import config as settings
 from . import market
+from .backup import Backup, install_models
 from .config import CollectorError, Config
 from .dayreport import check_day
 from .dhan.api import DhanApi
@@ -217,6 +218,33 @@ def dhan_histories(config: Config, online: bool) -> list[History]:
     return [History(api, config.history_dir, i, config.history, today) for i in INDEXES.values()]
 
 
+def save_to_github(config: Config) -> None:
+    result = Backup(config).save(market.now())
+    print(f"\nSaved. {len(result.moved)} files were new or changed.")
+    show_differences(result.differ)
+
+
+def get_from_github(config: Config) -> None:
+    for name in install_models(config.home):
+        print(f"Added the trained model {name}")
+    result = Backup(config).get()
+    print(f"\nFetched {len(result.moved)} files.")
+    show_differences(result.differ)
+    if any(path.startswith("history/options/") for path in result.moved):
+        print("Grouping the option prices by contract. This takes a few minutes.")
+        for history in dhan_histories(config, online=False):
+            print(history.build())
+
+
+def show_differences(paths: list[str]) -> None:
+    if paths:
+        print(
+            f"\n{len(paths)} files were changed both here and on another laptop. Nothing was done "
+            "with them, and both versions are still there:"
+        )
+        print("\n".join(paths[:20]))
+
+
 def set_up_logging(config: Config) -> None:
     folder = config.home / "data" / "logs"
     folder.mkdir(parents=True, exist_ok=True)
@@ -247,6 +275,8 @@ def parse(arguments: list[str] | None) -> argparse.Namespace:
     commands.add_parser("test-dhan", help="small test download that shows what Dhan offers")
     commands.add_parser("download-history", help="download the option history, or resume it")
     commands.add_parser("build-history", help="regroup the downloaded history by contract")
+    commands.add_parser("save-to-github", help="save prices, recordings and models on GitHub")
+    commands.add_parser("get-from-github", help="fetch them, for example on a new laptop")
     return parser.parse_args(arguments)
 
 
@@ -277,6 +307,12 @@ def run(options: argparse.Namespace, config: Config) -> int:
     elif options.command == "build-history":
         for history in dhan_histories(config, online=False):
             print(history.build())
+    elif options.command == "save-to-github":
+        with keep_awake():
+            save_to_github(config)
+    elif options.command == "get-from-github":
+        with keep_awake():
+            get_from_github(config)
     return 0
 
 

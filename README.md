@@ -15,6 +15,23 @@ To see how the parts fit together, open `docs\architecture.html` in a browser.
 
 `secrets.toml` stays on your computer because git ignores it. Never paste its contents into a chat or a web page.
 
+## Use the app on another laptop
+
+The code is public. Prices, recordings and paper accounts are in a private repository, because the brokers don't allow their prices to be published. Its name is under `[backup]` in `config.toml`.
+
+**On the laptop you use now**, double-click `scripts\save-to-github.bat` after 3:55 pm. It sends only what is new or changed. It never sends `secrets.toml`, and sends nothing if the repository is public. The first time takes a while, and GitHub may ask you to sign in.
+
+**On the new laptop:**
+
+1. Install [Git](https://git-scm.com/download/win) with its standard choices.
+2. Open Command Prompt and run `git clone https://github.com/gauthamsambath/trading-pred-app C:\gautham\Projects\Trading-Pred-App`.
+3. Double-click `scripts\setup.bat` in that folder, and put your keys in `secrets.toml` as described above. Keys are never saved on GitHub.
+4. Double-click `scripts\get-from-github.bat`. Sign in to GitHub when it asks. It fetches about 2 GB, then groups the option prices by contract.
+
+To go back and forth, save on one laptop when you finish and fetch on the other before you start. Nothing is ever deleted. If a file was changed on both, both versions stay where they are and the window lists them. Record live prices on one laptop only.
+
+A full day of live recording is about 240 MB, and GitHub advises to stay under 5 GB. The window warns you in time.
+
 ## Record live prices
 
 Double-click `scripts\record-today.bat` before 9:15 am and leave the window open. It stops by itself after the close and reports any gaps. Keep the laptop plugged in with the lid open.
