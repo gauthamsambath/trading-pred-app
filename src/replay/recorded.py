@@ -1,9 +1,11 @@
 """A day that our own recorder saved, played back tick by tick with the real quotes."""
 
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
+import numpy as np
 import pyarrow.parquet as pq
 
 from collector import market
@@ -11,6 +13,8 @@ from collector.indexes import INDEXES, VIX_KEY
 from collector.storage import DEPTH, LiveStore
 from collector.upstox.instruments import Instrument
 from engine.sources import MIN_SPOT_MINUTES
+
+from .minutes import KINDS
 
 COLUMNS = ["key", "price", "previous_close"] + [
     f"{side}_{what}_{level}"
@@ -71,6 +75,18 @@ class RecordedDay:
 
     def about(self, _: str) -> str:
         return "Real prices and quotes, as your recorder saved them that day."
+
+    def bids(self, index: str, side: int, strike: float, seconds: Sequence[int]) -> list:
+        """What a seller of this option would get at each of these seconds after 9:15."""
+        kind = KINDS[side]
+        key = next(o.key for o in self.options[index] if (o.kind, o.strike) == (kind, strike))
+        found = self._db.execute(
+            "SELECT ms, bid_price_1 FROM ticks WHERE key = ? ORDER BY ms", [key]
+        ).fetchnumpy()
+        prices = np.ma.filled(found["bid_price_1"].astype(float), np.nan)
+        start = self._ms(self.session.start)
+        places = np.searchsorted(found["ms"], [start + 1000 * s for s in seconds], "right") - 1
+        return [float(prices[p]) if p >= 0 and prices[p] > 0 else None for p in places]
 
     def rows(self, before: datetime | None, now: datetime) -> list[dict]:
         """Everything that arrived after `before`, up to `now`, like rows from the live feed."""

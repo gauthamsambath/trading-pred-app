@@ -407,8 +407,8 @@ The line under the buttons says which prices are real:
 | Prices | When |
 |---|---|
 | Real ticks and quotes | Days your own recorder saved in full |
-| Real index and option prices for each minute | Recent days, while Upstox still lists the contracts traded that day |
-| Real index and India VIX, estimated options | Older days, back to January 2022 |
+| Real index and option prices for each minute | Nifty 50 back to January 2022, from the prices downloaded from Dhan (Bank Nifty too, where stored), and recent days, while Upstox still lists the contracts traded that day |
+| Real index and India VIX, estimated options | Days without either. A day saved this way is made again once its real prices are stored |
 
 - **Inside a minute:** one-minute prices give the open, high, low and close. The path between them, and the gap between buyers and sellers, are filled in, so do not read anything into moves of a few seconds.
 - **Expired contracts:** Upstox removes a contract from its list after it expires. A day opened before that keeps its real option prices for good. Nifty 50 contracts expire weekly, so open a day within the week if you want to keep it.
@@ -417,6 +417,7 @@ The line under the buttons says which prices are real:
 - **New days** are not fetched between 9:00 am and 3:45 pm on weekdays, so that live prices are never disturbed. Days you have opened before still work.
 - **Why you traded:** after you buy or sell by hand, a row at the top offers a few reasons, such as **The move slowed down** or **App's signal**. Tapping one is optional, and neither the order nor the replay waits for it. Tap it again to take it back.
 - **Training:** trades you make by hand are kept in `data\replay\by-hand`, one file for each round, with the reason and what the app was showing when you pressed. Each file also lists the signals you did not act on, when you paused and how far you played, and says whether the day was picked at random, how often you had played it before, whether you had the app open that day while the market was live, and whether its option prices are real, because knowing how a day ends makes a trade look better than it is. The training engine does not read these files yet. Trades that auto mode bought and sold are left out.
+- **Were your sells good?** `scripts\my-sells.bat` compares every sell you made by hand with holding the same option to the safety stop, or to 3:29 pm, on the same prices and after charges. Only first rounds of days you did not watch live, with real option prices, count. It takes about 110 of them before a difference can show, and it says so until then. A sell model should be trained on them only if they beat holding.
 
 ## For developers
 
