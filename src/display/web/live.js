@@ -18,6 +18,7 @@
       Models.draw(message.following === "paper" && message.models, send);
       Auto.draw(message.auto, send);
       Guide.draw(message, send);
+      Exit.draw(message.exit, message.selling, () => send({ type: "sell_paper" }));
       Patterns.draw(message, send);
     };
     socket.onclose = () => {
