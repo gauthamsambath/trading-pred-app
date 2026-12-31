@@ -2,8 +2,11 @@
 
 It only ever sells. It may move the stop closer to the price, never further away. In suggestion
 mode it only speaks; in full control it also places the sale, in the paper account. Auto mode
-places the sale too, whatever the guide's mode is. The rules here are the "simple trend" choice for
-selling. When a trained model is chosen instead, that decides and the guide shows what it says.
+places the sale too, whatever the guide's mode is. Where config.toml gives a paper trade its own
+stop and target, touching one sells it at once, in every mode and with the guide off.
+
+The rules here are the "simple trend" choice for selling. When a trained model is chosen instead,
+that decides and the guide shows what it says. The suggestions to exit are shown either way.
 
 What past Nifty 50 days say, on 2022 to 2024 and then 2025 to 2026, one lot, after charges, with
 estimated option prices and the screen's own BUY signals:
@@ -49,7 +52,9 @@ REACH = [
     (STRONG, 0.18, 0.34),
     (float("inf"), 0.25, 0.48),
 ]
-STALLED = 10  # minutes without a better price
+# Minutes without a better price before it suggests to leave. Of seven signs tried on 936 real days,
+# this one cost the least. None of them earned anything: see the README.
+STALLED = 10
 CANDLE = 5  # minutes in the candles that patterns are looked for in
 
 
@@ -159,11 +164,16 @@ class Guide:
         """Call this straight after the signal screen has been updated."""
         self._saver.retry()
         self._problem = ""
-        if not (self.choice.on and self.choice.full and self._window.account.holding):
+        if not self._window.account.holding:
             return
-        if seller := self._desk.paper_seller:
+        by = ""
+        if touched := self._desk.paper_must_sell:
+            by = f"the app, at the {touched}"
+        elif self.choice.on and self.choice.full and (seller := self._desk.paper_seller):
+            by = f"the after-buy guide, {seller}"
+        if by:
             try:
-                self._window.sell_held(now, auto=True, by=f"the after-buy guide, {seller}")
+                self._window.sell_held(now, auto=True, by=by)
             except CollectorError as error:
                 self._problem = str(error)
 
@@ -174,10 +184,15 @@ class Guide:
         choice = self.choice
         if self._desk.hands_free:
             return "Auto mode is on, so it sells by itself, on paper only."
-        if not choice.on:
-            return "Off. After a buy, the screen only watches the first stop and the close."
         if self._problem:
             return f"The sale was not placed. {self._problem}"
+        levels = " The stop and the target still sell at once."
+        levels = levels if self._desk.paper_sells_at_once() else ""
+        if not choice.on:
+            if levels:
+                return f"Off, so there are no exit suggestions.{levels}"
+            return "Off. After a buy, the screen only watches the first stop and the close."
         if not choice.full:
-            return "It tells you when to sell. You press the button. Not proven to beat holding."
+            says = "It tells you when to exit, and you press the button."
+            return f"{says}{levels} Not proven to beat holding."
         return "It sells by itself, on paper only. Not proven to beat holding."
