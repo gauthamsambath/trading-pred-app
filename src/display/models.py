@@ -59,6 +59,10 @@ BY_HAND = (
     "You do the selling. At the safety stop and the 10% day loss the screen only says SELL. "
     "Whatever you still hold is sold just before the close."
 )
+BY_HAND_EXITS = (
+    "The stop and the target sell at once by themselves. For the rest you do the selling: at the "
+    "10% day loss the screen only says SELL. Whatever you still hold is sold just before the close."
+)
 
 
 class RuleModel:

@@ -86,7 +86,7 @@ const View = (() => {
     box.title = state.position ? "Sell the option you hold before changing the index." : "";
     put($("chartName"), i.name);
     const title = `${state.replay ? "Replay: " : ""}${i.name} signals`;
-    if (document.title !== title) { document.title = title; close(); }
+    if (box.dataset.title !== title) { box.dataset.title = document.title = title; close(); }
   }
   $("index").onchange = () => { close(); send({ type: "index", value: $("index").value }); $("index").blur(); };
 
@@ -147,7 +147,7 @@ const View = (() => {
     $(side).dataset.status = s.status;
     put(p.name, `${side === "call" ? "Call" : "Put"} ${number(held ? held.strike : s.strike)}`);
     put(p.premium, `₹${price(held ? held.bid : s.price)}`);
-    put(p.word, { OFF: "Off", WAIT: "Wait", BUY: "Buy", HOLD: "Hold", SELL: "Sell" }[s.status]);
+    put(p.word, { OFF: "Off", WAIT: "Wait", BUY: "Buy", HOLD: "Hold", SELL: "Sell", EXIT: "Exit" }[s.status]);
     put(p.why, s.why);
     p.pnl.hidden = !held;
     if (held) p.pnl.replaceChildren(rupees(held.rupees), make("small", { textContent: `  after charges, ${held.lots} ${held.lots > 1 ? "lots" : "lot"}` }));
@@ -184,7 +184,7 @@ const View = (() => {
     $("eachRows").replaceChildren(head, ...rows);
     put($("eachHow"), `The bars are the average of these ${asked}. Only Simple trend works in percentages. For the others, yes is 100% and no is 0%. Buy does not follow the average: it takes ${state.day.needed === 1 ? "one model" : "two models"} saying buy, and none for the other side.`);
     const all = buy.past ? ` All together, with this choice: ${past(buy.past)}.` : "";
-    put($("eachPast"), `Past buys are test results on Nifty 50 from March 2023 to December 2026, after charges, held to a 12-point stop or 3:29 pm. They are not the chance for this trade.${all} Most buys lost, and the few that won were larger.`);
+    put($("eachPast"), `Past buys are test results on Nifty 50 from March 2023 to December 2026, after charges, held to a 12-point stop or 3:29 pm, not the app’s own stop and target. They are not the chance for this trade.${all} Most buys lost, and the few that won were larger.`);
   }
 
   function drawMiddle() {

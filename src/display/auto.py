@@ -84,6 +84,8 @@ class Auto:
         account = self._window.account
         if not self.on:
             if account.holding:
+                if self._desk.paper_sells_at_once():
+                    return "Off. The stop and the target sell at once. Any earlier sale is yours."
                 return "Off. You sell what you hold yourself."
             return "Off. You make each paper trade yourself."
         if self._problem:

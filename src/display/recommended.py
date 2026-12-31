@@ -1,4 +1,4 @@
-"""Every BUY and SELL the screen showed today, and whether a trade followed it.
+"""Every BUY, SELL and EXIT the screen showed today, and whether a trade followed it.
 
 It is worked out from the rows that `record` keeps, so it also covers what was shown before the
 app was closed and opened again.
@@ -20,7 +20,7 @@ GAP_MS = 90_000  # a row comes every minute, so a longer gap means the app was c
 
 @dataclass
 class Recommendation:
-    action: str  # buy or sell
+    action: str  # buy, sell or exit; an exit is only a suggestion
     app: str  # whose trades the screen followed
     index: str
     side: str
@@ -74,9 +74,9 @@ class Recommended:
             for old in here:
                 if (old.action.upper(), old.app) != (shown, app):
                     old.until_ms = ended
-            if shown in ("BUY", "SELL") and not any(r.until_ms is None for r in here):
+            if shown in ("BUY", "SELL", "EXIT") and not any(r.until_ms is None for r in here):
                 strike, price = row[side]["strike"], row[side]["price"]
-                if shown == "SELL":
+                if shown != "BUY":
                     unknown = [self._bought.get((app, index, side)), None]
                     strike, price = row[side].get("held", unknown)
                 self.all.append(
@@ -98,7 +98,7 @@ class Recommended:
         if row["action"] == "buy":
             self._bought[wanted[1:]] = contract["strike"]
         for r in reversed(self.all):
-            if (r.action, r.app, r.index, r.side) != wanted:
+            if ("buy" if r.action == "buy" else "sell", r.app, r.index, r.side) != wanted:
                 continue
             in_time = r.until_ms is None or asked <= r.until_ms + LATE_MS
             if r.done is None and r.from_ms <= asked and in_time:

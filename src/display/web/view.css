@@ -9,6 +9,7 @@
   --buy: #0b7f38;
   --hold: #1f5cc4;
   --sell: #c62a28;
+  --exit: #a84300;
   --warn: light-dark(#8a5300, #f0b13c);
   --gain: light-dark(#0b7f38, #4cc577);
   --loss: light-dark(#c62a28, #ff7f78);
@@ -84,7 +85,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 250px minmax(0, 1fr)
 .side[data-status="BUY"] { background: var(--buy); color: #fff; }
 .side[data-status="HOLD"] { background: var(--hold); color: #fff; }
 .side[data-status="SELL"] { background: var(--sell); color: #fff; }
-.side[data-status="BUY"] .act > button, .side[data-status="SELL"] .act > button { background: #fff; color: #15171a; border-color: #fff; }
+.side[data-status="EXIT"] { background: var(--exit); color: #fff; }
+.side[data-status="EXIT"] .act > button, .side[data-status="BUY"] .act > button, .side[data-status="SELL"] .act > button { background: #fff; color: #15171a; border-color: #fff; }
 .side[data-status="HOLD"] .act > button { background: transparent; border-color: #fff; }
 .side[data-status="OFF"] { color: var(--soft); }
 .side[data-status="OFF"] .word, .side[data-status="WAIT"] .word { color: var(--soft); }
@@ -161,7 +163,7 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
   #day, main, #lower { grid-template-columns: minmax(0, 1fr); }
   #middle { position: static; }
   .side .why { min-height: 0; }
-  .side[data-status="BUY"], .side[data-status="HOLD"], .side[data-status="SELL"] { order: -1; }
+  .side[data-status="BUY"], .side[data-status="HOLD"], .side[data-status="EXIT"], .side[data-status="SELL"] { order: -1; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
@@ -197,6 +199,20 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #autoSwitch[aria-checked="true"], .switch[aria-checked="true"] { background: var(--buy); border-color: var(--buy); }
 #autoSwitch[aria-checked="true"] i, .switch[aria-checked="true"] i { transform: translateX(32px); background: #fff; }
 
+/* The band that stays on top while a paper trade is open, in both windows. */
+#exit { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; margin: 12px 0 0; padding: 12px 18px; border-radius: 8px; background: var(--hold); color: #fff; box-shadow: 0 4px 16px #0004; }
+#exit[data-action="exit"] { background: var(--exit); }
+#exit[data-action="sell"] { background: var(--sell); }
+#exit p { margin: 0; flex: 1 1 340px; }
+#exit p b { display: block; font: 700 24px/1.2 var(--signs); }
+#exit[data-action="exit"] p b, #exit[data-action="sell"] p b { font-size: clamp(28px, 3.4vw, 42px); }
+#exit p span { display: block; font-size: 17px; }
+#exit small { display: block; font-size: 14px; }
+#exit .numbers { text-align: right; }
+#exit .numbers b { display: block; font: 600 26px/1.15 var(--signs); }
+#exit button { background: #fff; color: #15171a; border-color: #fff; min-height: 52px; font-size: 18px; }
+#exit button:disabled { opacity: .6; cursor: default; }
+
 #guide { margin: 12px 0 0; padding: 10px 14px; border: 1px solid var(--rule); border-radius: 8px; }
 #guide.on { border-color: var(--hold); box-shadow: inset 0 0 0 1px var(--hold); }
 #guide .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
@@ -214,7 +230,8 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #guide .held { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); display: grid; gap: 14px; }
 #guide .advice { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 8px 12px; border-radius: 6px; background: var(--panel); }
 #guide .title { font: 600 24px/1.2 var(--signs); }
-#guide .held[data-action="could"] .title { color: var(--warn); }
+#guide .held[data-action="could"] .advice { background: var(--exit); }
+#guide .held[data-action="could"] .advice * { color: #fff; }
 #guide .held[data-action="sell"] .advice { background: var(--sell); }
 #guide .held[data-action="sell"] .advice * { color: #fff; }
 #guide .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 20px; align-items: start; }

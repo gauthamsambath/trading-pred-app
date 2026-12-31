@@ -11,6 +11,7 @@ from test_replay import DAY, run, shelf
 
 from collector.config import CollectorError
 from display.models import MIXED, STRICT, TREND, Models
+from display.record import Exits
 from display.server import PAPER, SIGNALS
 from engine.features import NAMES
 from engine.pair import PATH_NAMES
@@ -351,3 +352,10 @@ def test_by_hand_only_shows_signals_and_can_pause_at_a_new_one(tmp_path, monkeyp
     made.act({"do": "play"})
     made.move(20)
     assert made.window.account.holding and len(made.window.account.orders) == 1
+
+
+def test_by_hand_says_so_when_the_stop_and_target_sell_by_themselves(tmp_path, monkeypatch):
+    made, _, _ = strict(tmp_path, monkeypatch, models=["strict"], by_hand=True)
+    assert "only says SELL" in made.desk.model_choices(made.now)["safety"]
+    monkeypatch.setitem(made.desk._exits, "NIFTY", Exits(6, 18))
+    assert "sell at once by themselves" in made.desk.model_choices(made.now)["safety"]
