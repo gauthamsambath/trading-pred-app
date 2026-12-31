@@ -37,7 +37,7 @@
       <div class="col" id="callCol"><i></i></div>
       <div class="col" id="putCol"><i></i></div>
       <div id="line"><span></span></div>
-      <div class="feet"><span>Call <b id="callShare"></b></span><span>Put <b id="putShare"></b></span></div>
+      <div class="feet"><span>Call <b id="callShare"></b></span><span>Put <b id="putShare"></b></span><p id="whose" hidden></p></div>
     </div>
     <div id="ladder" hidden>
       <div class="rail"><i class="good"></i><i class="bad"></i></div>
@@ -49,6 +49,12 @@
   </section>
   <article class="side" id="put"></article>
 </main>
+<details id="each" hidden>
+  <summary>See each model’s own view</summary>
+  <p id="eachHow"></p>
+  <table><tbody id="eachRows"></tbody></table>
+  <p id="eachPast"></p>
+</details>
 
 <section id="lower">
   <div id="chartSide">
@@ -63,7 +69,7 @@
     <div id="trades"></div>
     <details><summary>How much confidence a trade needs</summary>
       <table><tbody id="rules"></tbody></table>
-      <p>Percentages are of today’s capital. The line never drops below break-even plus 2 points.</p>
+      <p>Percentages are of today’s capital. With Mixed, this is the average of all the models. Otherwise it is Simple trend’s confidence, and its line never drops below break-even plus 2 points.</p>
     </details>
   </div>
 </section>

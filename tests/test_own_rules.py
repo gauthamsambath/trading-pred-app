@@ -13,7 +13,7 @@ from test_replay import run, walk
 
 from collector.config import CollectorError
 from collector.indexes import NIFTY
-from display.models import MIXED, TREND
+from display.models import MIXED, STRICT, TREND
 from display.own import EXAMPLES, RulesPage
 from display.record import Exits
 from engine import rule_test
@@ -290,8 +290,9 @@ def test_mixed_leaves_your_rules_out_and_a_removed_rule_is_no_longer_chosen(tmp_
     saved = shelf.save(rule())
     made = replay(tmp_path, NEVER)
     models = made.desk.models
-    models.choose("buy", MIXED)
-    assert saved.id not in [m.id for m in models.active("buy", "NIFTY")]
+    for mixed in (MIXED, STRICT):
+        models.choose("buy", mixed)
+        assert saved.id not in [m.id for m in models.active("buy", "NIFTY")]
     models.choose("buy", saved.id)
     shelf.remove(saved.id)
     models.look_again(at_once=True)
