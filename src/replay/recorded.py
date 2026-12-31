@@ -66,6 +66,9 @@ class RecordedDay:
     def _ms(moment: datetime) -> int:
         return int(moment.timestamp() * 1000)
 
+    def kind(self, _: str) -> str:
+        return "recorded"
+
     def about(self, _: str) -> str:
         return "Real prices and quotes, as your recorder saved them that day."
 
