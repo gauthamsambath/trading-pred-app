@@ -135,6 +135,13 @@ tr.on td { font-weight: 700; }
 #trades p, details p { color: var(--soft); margin: 8px 0; font-size: 15px; }
 summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 
+#signals { margin: 0 0 14px; padding: 0 14px; border: 1px solid var(--rule); border-radius: 8px; }
+#signals summary span { color: var(--soft); font-weight: 400; margin-left: 8px; }
+#signals > div { max-height: 420px; overflow-y: auto; }
+#signals b { font-weight: 600; }
+#signals small { display: block; color: var(--soft); font-size: 14px; }
+#signals p { color: var(--soft); margin: 0 0 12px; }
+
 @media (max-width: 1000px) {
   #day { grid-template-columns: auto minmax(0, 1fr); }
   main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

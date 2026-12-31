@@ -31,6 +31,7 @@ from .feed import Feed, earlier_today
 from .guide import Choice, Guide
 from .models import Models, on_this_computer
 from .pair import pair_trials, saved_pairs
+from .recommended import Recommended
 from .record import Recorder, let_winners_run, trial_rules, untested_signals
 from .server import PORT, Screen
 from .trial import Trials
@@ -95,16 +96,18 @@ async def show(config: Config, window: bool) -> str | None:
     if trial_rules(config.home) or saved_pairs(config.home, "NIFTY"):
         await asyncio.to_thread(yesterday, config, today)
     brains = await asyncio.to_thread(on_this_computer, config.home, boards)
+    signals = config.live_dir / "signals" / f"{today}.jsonl"
     desk = Desk(
         boards,
         config.mock,
         file,
         account,
         untested_signals(config.home),
-        Recorder(config.live_dir / "signals" / f"{today}.jsonl"),
+        Recorder(signals),
         zerodha,
         ride=let_winners_run(config.home),
         models=Models(brains, folder / "models.json", boards),
+        recommended=Recommended.read(signals),
     )
     chart = Chart(desk, "Simulated prices" if config.mock else "Live Upstox prices", api)
     auto = Auto(desk, paper, folder / "auto.json")

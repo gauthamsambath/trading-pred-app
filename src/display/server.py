@@ -39,6 +39,7 @@ PAGES = {
     "/auto.js": (WEB / "auto.js", "text/javascript"),
     "/models.js": (WEB / "models.js", "text/javascript"),
     "/guide.js": (WEB / "guide.js", "text/javascript"),
+    "/signals.js": (WEB / "signals.js", "text/javascript"),
     "/live.js": (WEB / "live.js", "text/javascript"),
     "/chart": (WEB / "chart.html", "text/html"),
     "/chart.css": (WEB / "chart.css", "text/css"),

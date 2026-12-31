@@ -13,6 +13,7 @@
       if (message.problem) { say(message.problem); problemUntil = Date.now() + 5000; return; }
       if (Date.now() < problemUntil) message.notice ||= notice.textContent;
       View.render(message);
+      Signals.draw(message.recommended, message.index.name);
       Replay.draw(message.replay, send);
       Models.draw(message.following === "paper" && message.models, send);
       Auto.draw(message.auto, send);
