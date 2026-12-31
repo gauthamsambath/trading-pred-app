@@ -25,6 +25,7 @@ from .chart import Chart
 from .desk import Desk
 from .guide import Guide
 from .own import RULES_LIVE, RulesPage
+from .patterns import Patterns
 from .trial import Trials
 
 log = logging.getLogger("display")
@@ -43,6 +44,9 @@ PAGES = {
     "/rules": (WEB / "rules.html", "text/html"),
     "/rules.css": (WEB / "rules.css", "text/css"),
     "/rules.js": (WEB / "rules.js", "text/javascript"),
+    "/exit.js": (WEB / "exit.js", "text/javascript"),
+    "/patterns.js": (WEB / "patterns.js", "text/javascript"),
+    "/signals.js": (WEB / "signals.js", "text/javascript"),
     "/live.js": (WEB / "live.js", "text/javascript"),
     "/chart": (WEB / "chart.html", "text/html"),
     "/chart.css": (WEB / "chart.css", "text/css"),
@@ -96,11 +100,13 @@ class Screen:
         guide: Guide | None = None,
         trials: Trials | None = None,
         home: Path | None = None,
+        patterns: Patterns | None = None,
     ):
         """With a `home`, the page for making your own rules is there too."""
         self._rules = RulesPage(home, self._use_rule) if home else None
         self._chart, self._own_auto = chart, auto
         self._own_guide, self._own_trials, self._own_desk = guide, trials, desk
+        self._own_patterns = patterns
         self._zerodha, self._clock = zerodha, clock
         self._parts = {SIGNALS: desk} | ({PAPER: paper} if paper else {})
         self._port = port
@@ -143,6 +149,10 @@ class Screen:
         return self._own_guide
 
     @property
+    def _patterns(self) -> Patterns | None:
+        return self._own_patterns
+
+    @property
     def _trials(self) -> Trials | None:
         return self._own_trials
 
@@ -156,14 +166,19 @@ class Screen:
             state = self._chart.snapshot(now, dict(parse_qsl(parts.query)).get("symbol", ""))
         else:
             state = self._parts[path].snapshot(now)
-            if path == SIGNALS and PAPER in self._parts:
+            if PAPER in self._parts:
                 state["selling"] = self._parts[PAPER].selling
             if path == SIGNALS and self._guide:
                 state["guide"] = self._guide.snapshot()
+            if path == SIGNALS and self._patterns:
+                state["patterns"] = self._patterns.snapshot(now)
             if self._auto:
                 state["auto"] = self._auto.snapshot(now)
             if PAPER in self._parts:
+                state["exit"] = self._desk.exit_sign(now)
                 state["models"] = self._desk.model_choices(now)
+            if path == PAPER:
+                state["signal"] = self._desk.paper_signal()
             if self._trials and path == PAPER:
                 state["trials"] = self._trials.snapshot(now)
         return json.dumps(state, allow_nan=False)
@@ -175,6 +190,8 @@ class Screen:
             self._desk.choose_model(action.get("kind"), action.get("value"))
         elif action.get("type") == "guide" and self._guide:
             self._guide.switch(action.get("name"), action.get("value"))
+        elif action.get("type") == "pattern" and self._patterns:
+            self._patterns.act(action, self._clock())
         elif action.get("type") == "sell_paper" and PAPER in self._parts:
             self._parts[PAPER].act({"type": "sell_held"}, self._clock())
         else:
@@ -228,6 +245,8 @@ class Screen:
             self._auto.update(self._clock())
         if self._guide:
             self._guide.update(self._clock())
+        if self._patterns:
+            self._patterns.update(self._clock())
         if self._trials:
             self._trials.update(self._clock())
 

@@ -89,7 +89,7 @@ class IndexBars:
         if name not in self._bars:
             found: dict[date, np.ndarray] = {}
             for path in self.files(name):
-                for day, bars in _index_days(path).items():
+                for day, bars in index_days(path).items():
                     if day not in found or _count(bars) > _count(found[day]):
                         found[day] = bars
             self._bars[name] = found
@@ -106,7 +106,7 @@ def recent_index_days(history: Path, name: str, today: date) -> dict[date, np.nd
     bars, found = IndexBars(history), {}
     for path in bars.files(name):
         if path.stem in months:
-            for day, table in _index_days(path).items():
+            for day, table in index_days(path).items():
                 if day not in found or _count(table) > _count(found[day]):
                     found[day] = table
     return found
@@ -122,7 +122,7 @@ def _count(bars: np.ndarray) -> int:
     return int(np.isfinite(bars[:, 3]).sum())
 
 
-def _index_days(path: Path) -> dict[date, np.ndarray]:
+def index_days(path: Path) -> dict[date, np.ndarray]:
     with connect() as db:
         rows = db.execute(
             f"""SELECT time::DATE AS day, epoch(time)::BIGINT AS seconds, open, high, low, close

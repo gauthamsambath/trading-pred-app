@@ -9,6 +9,7 @@
   --buy: #0b7f38;
   --hold: #1f5cc4;
   --sell: #c62a28;
+  --exit: #a84300;
   --warn: light-dark(#8a5300, #f0b13c);
   --gain: light-dark(#0b7f38, #4cc577);
   --loss: light-dark(#c62a28, #ff7f78);
@@ -83,7 +84,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 250px minmax(0, 1fr)
 .side[data-status="BUY"] { background: var(--buy); color: #fff; }
 .side[data-status="HOLD"] { background: var(--hold); color: #fff; }
 .side[data-status="SELL"] { background: var(--sell); color: #fff; }
-.side[data-status="BUY"] .act > button, .side[data-status="SELL"] .act > button { background: #fff; color: #15171a; border-color: #fff; }
+.side[data-status="EXIT"] { background: var(--exit); color: #fff; }
+.side[data-status="EXIT"] .act > button, .side[data-status="BUY"] .act > button, .side[data-status="SELL"] .act > button { background: #fff; color: #15171a; border-color: #fff; }
 .side[data-status="HOLD"] .act > button { background: transparent; border-color: #fff; }
 .side[data-status="OFF"] { color: var(--soft); }
 .side[data-status="OFF"] .word, .side[data-status="WAIT"] .word { color: var(--soft); }
@@ -135,6 +137,13 @@ tr.on td { font-weight: 700; }
 #trades p, details p { color: var(--soft); margin: 8px 0; font-size: 15px; }
 summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 
+#signals { margin: 0 0 14px; padding: 0 14px; border: 1px solid var(--rule); border-radius: 8px; }
+#signals summary span { color: var(--soft); font-weight: 400; margin-left: 8px; }
+#signals > div { max-height: 420px; overflow-y: auto; }
+#signals b { font-weight: 600; }
+#signals small { display: block; color: var(--soft); font-size: 14px; }
+#signals p { color: var(--soft); margin: 0 0 12px; }
+
 @media (max-width: 1000px) {
   #day { grid-template-columns: auto minmax(0, 1fr); }
   main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -147,7 +156,7 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
   #day, main, #lower { grid-template-columns: minmax(0, 1fr); }
   #middle { position: static; }
   .side .why { min-height: 0; }
-  .side[data-status="BUY"], .side[data-status="HOLD"], .side[data-status="SELL"] { order: -1; }
+  .side[data-status="BUY"], .side[data-status="HOLD"], .side[data-status="EXIT"], .side[data-status="SELL"] { order: -1; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
@@ -183,6 +192,20 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #autoSwitch[aria-checked="true"], .switch[aria-checked="true"] { background: var(--buy); border-color: var(--buy); }
 #autoSwitch[aria-checked="true"] i, .switch[aria-checked="true"] i { transform: translateX(32px); background: #fff; }
 
+/* The band that stays on top while a paper trade is open, in both windows. */
+#exit { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; margin: 12px 0 0; padding: 12px 18px; border-radius: 8px; background: var(--hold); color: #fff; box-shadow: 0 4px 16px #0004; }
+#exit[data-action="exit"] { background: var(--exit); }
+#exit[data-action="sell"] { background: var(--sell); }
+#exit p { margin: 0; flex: 1 1 340px; }
+#exit p b { display: block; font: 700 24px/1.2 var(--signs); }
+#exit[data-action="exit"] p b, #exit[data-action="sell"] p b { font-size: clamp(28px, 3.4vw, 42px); }
+#exit p span { display: block; font-size: 17px; }
+#exit small { display: block; font-size: 14px; }
+#exit .numbers { text-align: right; }
+#exit .numbers b { display: block; font: 600 26px/1.15 var(--signs); }
+#exit button { background: #fff; color: #15171a; border-color: #fff; min-height: 52px; font-size: 18px; }
+#exit button:disabled { opacity: .6; cursor: default; }
+
 #guide { margin: 12px 0 0; padding: 10px 14px; border: 1px solid var(--rule); border-radius: 8px; }
 #guide.on { border-color: var(--hold); box-shadow: inset 0 0 0 1px var(--hold); }
 #guide .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
@@ -200,7 +223,8 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #guide .held { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); display: grid; gap: 14px; }
 #guide .advice { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 8px 12px; border-radius: 6px; background: var(--panel); }
 #guide .title { font: 600 24px/1.2 var(--signs); }
-#guide .held[data-action="could"] .title { color: var(--warn); }
+#guide .held[data-action="could"] .advice { background: var(--exit); }
+#guide .held[data-action="could"] .advice * { color: #fff; }
 #guide .held[data-action="sell"] .advice { background: var(--sell); }
 #guide .held[data-action="sell"] .advice * { color: #fff; }
 #guide .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 20px; align-items: start; }
@@ -211,3 +235,48 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #guide .signs ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 24px; }
 #guide .signs li { display: flex; gap: 8px; }
 #guide .signs li span { color: var(--ink); font-size: 15px; }
+
+#patterns { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 8px; }
+#patterns p { margin: 6px 0 0; }
+#patterns .body { display: grid; gap: 14px; margin-top: 4px; }
+#patterns .bar { display: flex; align-items: center; gap: 14px; }
+#patterns .bar p { margin: 0; }
+#patterns .bar b { display: block; }
+#patterns .bar span { color: var(--soft); }
+#patterns .trend { margin-top: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); margin-bottom: 10px; }
+#patterns .trend span { color: var(--soft); }
+#patterns .trend b { font: 600 20px/1.25 var(--signs); margin: 0 6px; }
+#patterns .title { font: 600 24px/1.2 var(--signs); }
+#patterns .words span, #patterns .others, #patterns figcaption { color: var(--soft); }
+#patterns .past { font-size: 15px; }
+#patterns .others { font-size: 15px; }
+#patterns .choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: var(--panel); }
+#patterns .choice small { flex: 1 1 100%; color: var(--soft); font-size: 14px; }
+#patterns .choice b { flex: 1 1 100%; }
+#patterns[data-suggests="sell"] .choice { box-shadow: inset 4px 0 0 var(--sell); }
+#patterns[data-suggests="hold"] .choice { box-shadow: inset 4px 0 0 var(--hold); }
+#patterns .follow { background: var(--sell); border-color: var(--sell); color: #fff; }
+#patterns button:disabled { opacity: .6; cursor: default; }
+#patterns .pictures { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.6fr); gap: 16px; align-items: start; }
+#patterns figcaption { font-weight: 500; font-size: 14px; }
+#patterns svg { display: block; width: 100%; height: auto; }
+#patterns svg path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+#patterns .edge { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 6 5; }
+#patterns .price { stroke: var(--ink); stroke-width: 3; }
+#patterns .next { stroke-width: 3; stroke-dasharray: 2 6; }
+#patterns .up { stroke: var(--gain); }
+#patterns .down { stroke: var(--loss); }
+#patterns svg .tip.up, #patterns .body.up { fill: var(--gain); }
+#patterns svg .tip.down, #patterns .body.down { fill: var(--loss); }
+#patterns svg .tip { stroke: none; }
+#patterns rect { stroke: none; opacity: .6; }
+#patterns .wick { opacity: .6; }
+#patterns .grid { stroke: var(--rule); }
+#patterns .bought { stroke: var(--hold); stroke-width: 2; }
+#patterns .aim { stroke-width: 2; stroke-dasharray: 2 5; }
+#patterns .shape { stroke: var(--ink); stroke-width: 2.5; }
+#patterns .turn { fill: var(--bg); stroke: var(--ink); stroke-width: 2.5; }
+#patterns .broke { fill: var(--bg); stroke-width: 3; }
+#patterns text { fill: var(--soft); font: 500 14px var(--words); }
+#patterns .strong { fill: var(--ink); font-weight: 600; }
+@media (max-width: 640px) { #patterns .pictures { grid-template-columns: minmax(0, 1fr); } }

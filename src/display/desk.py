@@ -31,8 +31,10 @@ from zerodha.reader import Reader
 
 from . import practice
 from .board import Board
-from .guide import AHEAD, STALLED, Choice, candle_signs, reach, trend_words, turned
+from .guide import AGAINST, AHEAD, STALLED, Choice, candle_signs, reach, trend_words, turned
 from .models import MIXED, SAFETY, TREND, TREND_NAME, Models
+from .recommended import Recommended
+from .record import Exits
 from .trial import SELL_BAR, SPARE
 
 SIDES = {"call": CALL, "put": PUT}
@@ -43,12 +45,15 @@ ZERODHA_FIRST = 9 * 60 + 30 - OPEN_MINUTE
 ZERODHA_LAST = 14 * 60 + 30 - OPEN_MINUTE
 ZERODHA_EXIT = 15 * 60 + 10 - OPEN_MINUTE
 FIRST_BAR = 5  # the trend rule needs five minutes of prices before it can say anything
+QUIET = 5  # minutes without a better price before the band says so
+EXIT_NOTE = "A suggestion only. In past tests, following it earned less than holding on."
 TURNED_SHARE = 0.1  # sell early when holding is expected to lose this share of the stop
 SAFETY_SALES = {
     "stop": "the safety stop",
     "time": "the end of the day",
     "loss": "the day’s loss limit",
 }
+AT_ONCE = ("stop", "target")  # sold without asking, where `exits` says so
 RULES = [
     ("Three wins in a row, and in profit", "52%"),
     ("Level or in profit", "55%"),
@@ -81,7 +86,7 @@ class Position:
     fees: float | None = None  # charges paid so far, when the trading app reports them
     best: float | None = None  # highest price it could have been sold at since it was bought
     best_ms: int | None = None
-    advice: str | None = None  # why the after-buy guide would sell
+    advice: str | None = None  # why the after-buy guide would sell, or suggests to
     buyer: str = ""  # who bought it, when that was not you
 
 
@@ -124,26 +129,35 @@ class Desk:
         zerodha: Reader | None = None,
         replay: bool = False,
         ride: bool = False,
+        exits: dict[str, Exits] | None = None,
         models: Models | None = None,
+        recommended: Recommended | None = None,
     ):
         """The first board is on screen at the start. `untested` lets the trend rule
         give signals for paper trades on live prices. `replay` is for a past day, where only
         paper trades make sense. `ride` holds paper trades without a profit target, until the
-        stop or the end of the day. `models` are the ones that can be chosen for paper trades.
+        stop or the end of the day. `exits` gives an index its own stop and target for paper trades,
+        and those are sold at once when touched. `models` are the ones that can be chosen for paper
+        trades. `recommended` holds what was shown earlier today, before the app was opened again.
         """
         self.live = {board.index.id: Live(board) for board in boards}
         self._chosen = boards[0].index.id
         self.mock, self._replay = mock, replay
-        self._file, self._paper, self._untested, self._record = file, paper, untested, record
-        self._zerodha, self._ride = zerodha, ride
+        self._file, self._paper, self._untested, self._keep = file, paper, untested, record
+        self._zerodha, self._ride, self._exits = zerodha, ride, exits or {}
         self.models = models or Models(boards=boards)
         self.hands_free = False  # whether auto mode acts on what the screen says
         self._buyer = ""  # who asked for the paper order that is on its way
         self.guide = Choice()  # for paper trades only, because its rules are not proven
+        self._recommended = recommended or Recommended()
         self._saver = Saver()
         self.books = {name: self._load(self._path(name)) for name in (PAPER, ZERODHA)}
         self._finish_earlier()
         self.following = PAPER if paper and not self.books[ZERODHA].position else ZERODHA
+
+    def _record(self, row: dict) -> None:
+        self._recommended.add(row)
+        self._keep(row)
 
     @property
     def _book(self) -> Book:
@@ -202,7 +216,7 @@ class Desk:
         self.models.choose(kind, value)
         if kind == "buy":
             self._clear_signals()
-        elif (held := self.books[PAPER].position) and held.sell not in SAFETY_SALES:
+        elif (held := self.books[PAPER].position) and not self._certain(held):
             held.sell = held.bad_since_ms = None  # the earlier model's reason no longer counts
 
     def model_choices(self, now: datetime) -> dict:
@@ -406,6 +420,15 @@ class Desk:
         if quote and (held.best is None or quote.sell_at > held.best):
             held.best, held.best_ms = quote.sell_at, int(now.timestamp() * 1000)
         self._advise(name, held, now)
+        if name == PAPER and held.index in self._exits and quote and held.sell not in AT_ONCE:
+            stop, target = self._first_levels(held, name)
+            if touched := (
+                "stop" if quote.sell_at <= stop
+                else "target" if target is not None and quote.sell_at >= target
+                else None
+            ):  # fmt: skip
+                held.sell = touched  # it counts for more than any reason that is only shown
+                self._save(name)
         if held.sell:
             return
         reason = None
@@ -419,8 +442,8 @@ class Desk:
             bid, (stop, target) = quote.sell_at, self._first_levels(held, name)
             if bid <= stop:
                 reason = "stop"
-            elif target is None:
-                pass  # let it run
+            elif target is None or held.index in self._exits and name == PAPER:
+                pass  # let it run, or until it touches one of the two
             elif bid >= target:
                 reason = "target"
             elif not self._uses_trend("sell", name):
@@ -460,11 +483,14 @@ class Desk:
         return (held.entry if self._protected(name, held) else stop), target
 
     def _first_levels(self, held: Position, name: str) -> tuple[float, float | None]:
-        s = self.live[held.index].board.settings
         # One of your own rules, chosen for selling, brings the stop and target it was tested with.
         own = [m for m in self._sellers(name, held) if hasattr(m, "levels")]
         if own:
             return own[0].levels(held)
+        if name == PAPER and (fixed := self._exits.get(held.index)):
+            target = None if fixed.target is None else held.entry + fixed.target
+            return max(held.entry - fixed.stop, 0.05), target
+        s = self.live[held.index].board.settings
         runs = self._rides(name) or not self._uses_trend("sell", name)
         target = None if runs else held.entry + s.target_points
         return max(held.entry - s.stop_points, 0.05), target
@@ -489,12 +515,13 @@ class Desk:
         return trend if trend is None or held.side == "call" else -trend
 
     def _advise(self, name: str, held: Position, now: datetime) -> None:
-        """Whether the guide would sell. Falling back to the price paid stays a reason until it
-        is sold. A trend against you stops being one when the trend changes."""
+        """Whether the guide would sell, or suggests to. Falling back to the price paid stays a
+        reason until it is sold. The others end when the trend changes or a better price comes. They
+        are watched whichever model decides, because the models rarely sell early."""
         before = held.advice
-        if not self._guides(name) or not self._uses_trend("sell", name):
+        if not self._guides(name):
             held.advice = None
-        elif before != "protect":
+        elif before != "protect" or not self._uses_trend("sell", name):
             board = self.live[held.index].board
             quote = board.quote(SIDES[held.side], held.strike)
             bars = [n for n in (board.bar(now) - 2, board.bar(now) - 1) if n >= held.bar]
@@ -504,6 +531,8 @@ class Desk:
                 pass
             elif turned([self._trend(held, n) for n in bars]):
                 held.advice = "trend"
+            elif self._waited(held, now) >= STALLED:
+                held.advice = "slow"
             else:
                 held.advice = None
         if held.advice != before:
@@ -515,8 +544,10 @@ class Desk:
             return held.sell
         if self._leaving(name, held):
             return "model"
-        early = held.advice == "trend" and not self.guide.early
-        return held.advice if self._guides(name) and not early else None
+        if not self._guides(name) or not self._uses_trend("sell", name):
+            return None
+        only_said = held.advice == "slow" or (held.advice == "trend" and not self.guide.early)
+        return None if only_said else held.advice
 
     def _sell_text(self, name: str, held: Position, reason: str) -> str:
         if reason != "model":
@@ -526,24 +557,94 @@ class Desk:
     def _seller(self, name: str, held: Position) -> str:
         """Who says SELL, in words, or an empty string when nobody does."""
         reason = self._why_sell(name, held)
+        if reason == "target" and self._certain(held):
+            return "the target"
         if reason is None or reason in SAFETY_SALES:
             return SAFETY_SALES.get(reason, "")
         return self.models.names(self._leaving(name, held)) if reason == "model" else TREND_NAME
 
+    def _certain(self, held: Position) -> bool:
+        """Whether the reason to sell stands whatever model is chosen."""
+        return held.sell in SAFETY_SALES or (held.sell in AT_ONCE and held.index in self._exits)
+
+    @staticmethod
+    def _waited(held: Position, now: datetime) -> int:
+        """Whole minutes without a better price."""
+        now_ms = int(now.timestamp() * 1000)
+        return (now_ms - (held.best_ms or now_ms)) // 60_000
+
+    def _exit_text(self, held: Position, now: datetime) -> tuple[str, str]:
+        """The suggestion to leave: what happened, for how long, and what it has cost."""
+        board = self.live[held.index].board
+        quote, bar = board.quote(SIDES[held.side], held.strike), board.bar(now)
+        bid = quote.sell_at if quote else held.entry
+        lost = max((held.best or bid) - bid, 0)
+        rupees = f"₹{lost * held.lots * board.lot_size:,.0f}"
+        cost = f"The option has lost {rupees} ({lost:.1f} points) since its best price."
+        if lost < 0.05:
+            cost = "The option is still at its best price."
+        minutes = self._waited(held, now)
+        if held.advice == "slow":
+            way = f"for {minutes} minutes"
+            flat = lost <= (held.entry - self._first_levels(held, PAPER)[0]) / 2
+            title = f"Exit: going sideways {way}" if flat else "Exit: the move has faded"
+            return title, f"No better price {way}. {cost}"
+        since = 0
+        while bar - 1 - since >= held.bar and (t := self._trend(held, bar - 1 - since)) is not None:
+            if t > -AGAINST:
+                break
+            since += 1
+        return "Exit: the trend has turned", f"It has been against you for {since} minutes. {cost}"
+
+    def exit_sign(self, now: datetime) -> dict | None:
+        """The band on top of both windows while a paper trade is open."""
+        held = self.books[PAPER].position
+        if not held or self.following != PAPER:
+            return None
+        board = self.live[held.index].board
+        quote = board.quote(SIDES[held.side], held.strike)
+        bid = quote.sell_at if quote else held.entry
+        stop, target = self.levels(held, PAPER)
+        waited = self._waited(held, now)
+        if why := self._why_sell(PAPER, held):
+            action, title, text = "sell", "Sell now", self._sell_text(PAPER, held, why)
+            if why in AT_ONCE and held.index in self._exits:
+                title = "Selling: the stop was hit" if why == "stop" else "Selling: target reached"
+                text = "The app is selling it at the market price."
+        elif self._guides(PAPER) and held.advice:
+            action, (title, text) = "exit", self._exit_text(held, now)
+        elif not self.guide.on:
+            action, title = "hold", "Holding"
+            text = "Exit suggestions are off. Switch on the after-buy guide to get them."
+        else:
+            action, title, text = "hold", "Hold", "Nothing says exit yet."
+            if waited >= QUIET:
+                text = f"No better price for {waited} minutes. Exit shows at {STALLED}."
+        return {
+            "action": action,
+            "title": title,
+            "text": text,
+            "note": EXIT_NOTE if action == "exit" else "",
+            "name": f"{held.side.title()} {held.strike:,.0f}",
+            "bid": bid,
+            "stop": stop,
+            "target": target,
+            "at_once": held.index in self._exits,
+            "rupees": self._rupees(held, bid),
+        }
+
     def _outlook(self, held: Position, now: datetime) -> dict:
         """What the after-buy guide shows about the option on screen."""
         live = self.live[held.index]
-        board, bar, now_ms = live.board, live.board.bar(now), int(now.timestamp() * 1000)
+        board, bar = live.board, live.board.bar(now)
         quote = board.quote(SIDES[held.side], held.strike)
         bid = quote.sell_at if quote else held.entry
         best, trend = max(held.best or bid, bid), self._trend(held, bar)
         protected, why = self._protected(PAPER, held), self._why_sell(PAPER, held)
         if why:
             title, text = "Sell now", self._sell_text(PAPER, held, why)
-        elif held.advice == "trend":
-            ahead = bid > held.entry
-            title = "You could take the profit" if ahead else "You could cut the loss"
-            text = "The trend has been against you for two full minutes."
+        elif held.advice:
+            title, text = self._exit_text(held, now)
         else:
             title, text = "Hold", "Nothing says sell yet."
         fixed = self._uses_trend("sell", PAPER)
@@ -556,7 +657,7 @@ class Desk:
             rise = reach(trend, board.spot, volatility, left)
         way, words = trend_words(trend)
         signs = candle_signs(board.minutes(bar), 1 if held.side == "call" else -1)
-        waited = (now_ms - (held.best_ms or now_ms)) // 60_000
+        waited = self._waited(held, now)
         if waited >= STALLED:
             signs.insert(0, {"way": -1, "text": f"No better price for {waited} minutes"})
         steps = [("usual", rise[0]), ("good", rise[1])] if rise else []
@@ -570,6 +671,7 @@ class Desk:
             "given_back": max(self._rupees(held, best) - self._rupees(held, bid), 0),
             "protected": protected,
             "protects_at": held.entry + board.settings.target_points if fixed else None,
+            "at_once": held.index in self._exits,
             "minutes": int(min(left, AHEAD)),
             "reach": {
                 key: {"price": bid + points, "rupees": self._rupees(held, bid + points)}
@@ -625,14 +727,15 @@ class Desk:
         book, contract = self.books[name], fill.contract
         side, live = contract.side, self.live[contract.index]
         bar = live.board.bar(from_ms(fill.time_ms))
-        buyer, seller = "", None
+        buyer, seller, by = "", None, "auto" if fill.auto else "you"
         if fill.action == BUY:
             buyer, self._buyer = (self._buyer if fill.auto else "you"), ""
         elif not fill.auto:
             closing = live.board.left(from_ms(fill.time_ms)) <= SOLD_MINUTES
             seller = SAFETY_SALES["time"] if closing else "you"
+            by = "close" if closing and name == PAPER else "you"
         signal = {"signal": live.shown[side], "confidence": self._score(live, side, bar)}
-        self._record({"type": "fill", "app": name, **asdict(fill), **signal})
+        self._record({"type": "fill", "app": name, "by": by, **asdict(fill), **signal})
         wanted = (contract.index, side, contract.strike)
         positions = [held for held in (book.position, *book.others) if held]
         place = next(
@@ -749,6 +852,16 @@ class Desk:
         held = self.books[PAPER].position
         return self._seller(PAPER, held) if held else ""
 
+    @property
+    def paper_must_sell(self) -> str:
+        """The level that sells a paper trade at once, whoever bought it. Empty if none did."""
+        held = self.books[PAPER].position
+        touched = held and held.index in self._exits and held.sell in AT_ONCE
+        return held.sell if touched else ""
+
+    def paper_sells_at_once(self) -> bool:
+        return self.index in self._exits
+
     def paper_buyer(self, side: str) -> str:
         """Who says BUY. It is remembered until the order fills."""
         self._buyer = self.models.names(self.live[self.index].said[side])
@@ -765,6 +878,15 @@ class Desk:
             if quote and (lots := self._lots(live, quote.buy_at)):
                 return self.index, side, strike, lots
         return None
+
+    def paper_signal(self) -> dict | None:
+        """What the screen says to buy, for the paper window. None while it cannot say."""
+        if self.following != PAPER or self.position:
+            return None
+        found = self.paper_buy()
+        return {
+            "buy": dict(zip(("index", "side", "strike"), found, strict=False)) if found else None
+        }
 
     def paper_outlook(self, now: datetime) -> tuple[str, str]:
         """The index on screen, and why neither side can be bought, if so."""
@@ -839,7 +961,8 @@ class Desk:
         if board.spot is None:
             return
         line = allowed.line if (allowed := self.permission(live)) else None
-        shown = {side: self._side(live, side, line, now)["status"] for side in SIDES}
+        sides = {side: self._side(live, side, line, now) for side in SIDES}
+        shown = {side: sides[side]["status"] for side in SIDES}
         changed = [side for side in SIDES if shown[side] != live.shown[side]]
         if not changed and not finished:
             return
@@ -867,6 +990,11 @@ class Desk:
         for side, number in SIDES.items():
             strike = board.strike(number)
             quote = board.quote(number, strike) if strike else None
+            leave = shown[side] in ("SELL", "EXIT")
+            says = {"why": sides[side]["why"]} if leave or shown[side] == "BUY" else {}
+            if leave:  # about the option you hold, which may be another strike
+                bid = board.quote(number, self.position.strike)
+                says["held"] = [self.position.strike, bid.sell_at if bid else None]
             row[side] = {
                 "strike": strike,
                 "shown": shown[side],
@@ -875,6 +1003,7 @@ class Desk:
                 "price": quote.price if quote else None,
                 "bids": quote.bids if quote else [],
                 "asks": quote.asks if quote else [],
+                **says,
             }
         live.shown = shown
         self._record(row)
@@ -966,6 +1095,7 @@ class Desk:
             },
             "sides": {side: self._side(live, side, line, now) for side in SIDES},
             "position": self._held(self.position, now) if self.position else None,
+            "recommended": self._recommended.listed(self.index, self.following),
             "trades": [
                 {
                     **t,
@@ -1056,6 +1186,9 @@ class Desk:
                 status, why = "SELL", self._sell_text(self.following, held, reason)
                 if reason == "time" and self.following == PAPER:
                     why = "The market is about to close. Sell now, or it is sold by itself."
+            elif self._guides(self.following) and held.advice:
+                status, why = "EXIT", ". ".join(self._exit_text(held, now)).removeprefix("Exit: ")
+                why = why[0].upper() + why[1:]
         elif closed := self._closed(live, side, now):
             status, why = "OFF", closed
         elif all(live.said.values()):
@@ -1094,6 +1227,10 @@ class Desk:
         }
 
     def _hold_text(self, held: Position, now: datetime) -> str:
+        if self.following == PAPER and held.index in self._exits:
+            stop, target = self.levels(held)
+            ends = f"₹{stop:,.2f}" + (f" or ₹{target:,.2f}" if target is not None else "")
+            return f"The app sells it at once at {ends}. EXIT shows if the trend turns or stalls."
         if not self._uses_trend("sell"):
             name = self.models.name("sell")
             return f"{name} decides when to sell. The safety stop and the close also sell."
@@ -1125,7 +1262,7 @@ class Desk:
             "bid": bid,
             "stop": stop,
             "target": target,
-            "top": held.entry + self.live[held.index].board.settings.target_points,
+            "top": target or held.entry + self.live[held.index].board.settings.target_points,
             "guide": self._outlook(held, now) if self._guides(self.following) else None,
             "rupees": self._rupees(held, bid),
             "reasons": self._reasons(self.live[held.index], held.side, now, "sell"),

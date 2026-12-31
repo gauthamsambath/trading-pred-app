@@ -13,10 +13,13 @@
       if (message.problem) { say(message.problem); problemUntil = Date.now() + 5000; return; }
       if (Date.now() < problemUntil) message.notice ||= notice.textContent;
       View.render(message);
+      Signals.draw(message.recommended, message.index.name);
       Replay.draw(message.replay, send);
       Models.draw(message.following === "paper" && message.models, send);
       Auto.draw(message.auto, send);
       Guide.draw(message, send);
+      Exit.draw(message.exit, message.selling, () => send({ type: "sell_paper" }));
+      Patterns.draw(message, send);
     };
     socket.onclose = () => {
       say("The app has stopped, so this screen is frozen. Start the app again.");

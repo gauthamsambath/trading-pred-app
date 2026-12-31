@@ -15,10 +15,12 @@ from collector.config import CollectorError
 from collector.indexes import NIFTY
 from display.models import MIXED, TREND
 from display.own import EXAMPLES, RulesPage
+from display.record import Exits
 from engine import rule_test
 from engine.conditions import CONDITIONS, INPUTS, Market, earlier_days, holds, rsi, supertrend
 from engine.features import NAMES
 from engine.own_rules import Shelf, read
+from engine.pricing import CALL
 from engine.rule_days import Days
 from engine.settings import Settings
 
@@ -240,6 +242,7 @@ def test_a_saved_rule_joins_both_lists_and_trades_by_its_own_numbers(tmp_path):
             rule(side="both", when=when, first=20, last=30, stop=40, target=200, hold=15, most=1)
         )
     )
+    made.desk._exits = {"NIFTY": Exits(6, 18)}  # the rule's own numbers count for more
     saved = Shelf(tmp_path).save(mine)
     made.desk.models.look_again(at_once=True)
     for kind in ("buy", "sell"):
@@ -256,6 +259,30 @@ def test_a_saved_rule_joins_both_lists_and_trades_by_its_own_numbers(tmp_path):
     assert trade["bars"] == [21, 36] and trade["seller"] == "Mine"
     says = made.desk.model_choices(made.now)["buy"]["says"][0]["text"]
     assert "all its trades" in says
+
+
+def test_the_rules_own_stop_sells_at_once_also_what_you_bought(tmp_path):
+    made = replay(tmp_path, NEVER)
+    made.desk._exits = {"NIFTY": Exits(6, 18)}
+    saved = Shelf(tmp_path).save(rule(stop=30, target=60))
+    made.desk.models.look_again(at_once=True)
+    run(made, 30 * 60, 5)
+    strike = made.boards[0].strike(CALL)
+    made.window.act(
+        {"type": "buy", "side": "call", "strike": strike, "lots": 1, "limit": None}, made.now
+    )
+    run(made, 31 * 60, 5)
+    held = made.desk.position
+    assert made.desk.levels(held) == (held.entry - 6, held.entry + 18)
+    made.desk.choose_model("sell", saved.id)
+    assert made.desk.levels(held) == (held.entry - 30, held.entry + 60)
+    bid = made.boards[0].quote(CALL, held.strike).sell_at
+    held.entry = bid + 20  # beyond the stop of the app, within the rule's
+    made.desk._watch("paper", held, made.now)
+    assert not made.desk.paper_must_sell
+    held.entry = bid + 31
+    made.desk._watch("paper", held, made.now)
+    assert made.desk.paper_must_sell == "stop"
 
 
 def test_mixed_leaves_your_rules_out_and_a_removed_rule_is_no_longer_chosen(tmp_path):

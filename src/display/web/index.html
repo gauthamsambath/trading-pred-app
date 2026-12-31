@@ -11,6 +11,7 @@
   <div class="quote"><h1><label for="index" class="unseen">Index</label><select id="index"></select></h1><b id="spot">–</b><span id="move"></span></div>
   <div class="facts"><div id="apps" role="group" aria-label="Whose trades to follow" hidden></div><button id="openPaper" type="button" hidden>Open paper trading</button><span>India VIX <b id="vix">–</b></span><span id="clock"></span><strong id="source" class="tag"></strong></div>
 </header>
+<section id="exit" aria-label="Your open paper trade" hidden></section>
 <section id="replay" aria-label="Replay" hidden></section>
 <section id="models" aria-label="Models" hidden></section>
 <section id="auto" aria-label="Auto mode" hidden></section>
@@ -27,6 +28,7 @@
   <div class="rule"><b id="ruleTitle"></b><span id="ruleText"></span></div>
   <form id="capitalForm"><label for="capital">Capital today, ₹</label><span><input id="capital" inputmode="numeric" autocomplete="off"><button>Set</button></span></form>
 </section>
+<details id="signals" hidden></details>
 
 <main>
   <article class="side" id="call"></article>
@@ -49,10 +51,13 @@
 </main>
 
 <section id="lower">
-  <figure>
-    <figcaption><span id="chartName"></span> chart</figcaption>
-    <iframe id="chartFrame" title="Price chart" allow="fullscreen"></iframe>
-  </figure>
+  <div id="chartSide">
+    <figure>
+      <figcaption><span id="chartName"></span> chart</figcaption>
+      <iframe id="chartFrame" title="Price chart" allow="fullscreen"></iframe>
+    </figure>
+    <section id="patterns" aria-label="Trend and chart pattern" hidden></section>
+  </div>
   <div>
     <h2>Trades today</h2>
     <div id="trades"></div>
@@ -67,6 +72,9 @@
 <script src="models.js"></script>
 <script src="auto.js"></script>
 <script src="guide.js"></script>
+<script src="exit.js"></script>
+<script src="patterns.js"></script>
+<script src="signals.js"></script>
 <script src="live.js"></script>
 </body>
 </html>

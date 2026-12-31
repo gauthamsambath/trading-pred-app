@@ -154,15 +154,20 @@ When the market is closed, `scripts\open-app.bat` opens a page with your past tr
 - **Bars and line:** a bar is the confidence that the trade reaches its target before its stop. The line is the confidence needed right now, and it rises as the day's losses grow. BUY shows after two finished minutes in a row above the line.
 - **Strike:** each side shows the strike the backtest would buy: the first in-the-money one, or a cheaper one if that costs more than `max_premium`.
 - **Paper or Zerodha:** you trade somewhere else, and the screen follows. The switch at the top picks whose trades it shows. Each has its own capital, trades and daily limits, so paper losses never count against real money. The screen starts on Paper, unless you still have a Zerodha trade open from earlier that day.
-- **Paper:** trades you make in the paper trading window show here by themselves. **Sell now, on paper** sells what you hold straight from this screen, at the market price. **Buy in paper trading** brings the paper window to the front with the option picked, and you confirm there.
+- **Paper:** trades you make in the paper trading window show here by themselves. **Sell now, on paper** sells what you hold straight from this screen, at the market price. **Buy in paper trading** brings the paper window to the front with the option picked, and you confirm there. If you pick an option in the paper window yourself, it tells you when that is not what the signal screen says to buy, and offers to switch. After each sale the pick is cleared.
 - **Zerodha:** trade in the Zerodha app. Your option trades show here within a few seconds once you have [connected it](#connect-zerodha). Without that, press **I bought this call** or **I bought this put** and save the price you paid.
 - **Your money:** a side stays off when one lot costs more than your capital for the day, less any losses so far.
 - **Keep the laptop plugged in with the lid open.** The app keeps the screen on, but Windows can still sleep on battery or with the lid closed, and prices stop while it sleeps.
 - **The whole market day:** while you follow Paper, signals run from the open until the shares stop at 3:30 pm. The trend rule needs a few minutes of prices first, so the earliest BUY is at about 9:22 am. Options trade until 3:45 pm, so you can buy in the paper window until 3:42 pm. On the day an option expires it stops at 3:30 pm, so signals and buying end at 3:27 pm. In a test of the trend rule on past Nifty 50 days, buying before 9:30 am lost money, and the screen says so on those signals. The evening training covers signals from 9:21 am to 3:25 pm. While you follow Zerodha, signals run from 9:30 am to 2:30 pm, and SELL shows at 3:10 pm.
 - **Holding:** the screen shows HOLD until the stop, the target or the end of the day. With signals switched on, it also says SELL when the trend turns against you for a minute.
-- **Letting winners run:** with `let_winners_run_in_paper = true` in `config.toml`, paper trades have no profit target and no early SELL. They are held until the stop or the end of the day. Expect many small losses and a few large wins. In tests on past days this lost far less than the 18-point target, but no version was proven to make money. Zerodha trades keep the target.
+- **Sold at once at the stop or the target:** a paper trade is sold by the app as soon as it falls 6 points or rises 18 points on Nifty 50, and 13 or 39 on Bank Nifty. This holds for trades you bought and for automatic ones, whatever else is switched on. Only [one of your own rules](#make-your-own-rules), chosen for selling, brings its own stop and target instead. The numbers are under `[display.paper_exits]` in `config.toml`. **[In tests on past days these settings lost a lot](#stop-target-and-exit-tests).**
+- **Letting winners run:** this counts only for an index without a line under `[display.paper_exits]`. With `let_winners_run_in_paper = true` in `config.toml`, paper trades have no profit target and no early SELL. They are held until the stop or the end of the day. Expect many small losses and a few large wins. In tests on past days this lost far less than the 18-point target, but no version was proven to make money. Zerodha trades keep the target.
 - **Signals on live prices are untested.** No model has passed its tests yet. While you follow Paper, a simple trend rule gives signals so there is something to practise with, and the top of the screen says they are untested. While you follow Zerodha, both sides stay off. To switch the untested signals off, set `untested_signals_in_paper = false` in `config.toml`.
 - **The trend rule** is in `display.practice`. In practice, too, signals can start 5 minutes after the practice market opens.
+
+### What was recommended today
+
+Open **Recommended today** on the signal screen to see every BUY and SELL it showed for the index on screen, and whether you acted on each one. The counts show without opening it. A trade counts when it is on the same side and was asked for while the signal was on screen, or up to two minutes after. Another strike counts too. The list is kept when you close the app, and the page for past trades shows it for earlier days.
 
 ### Choose the models
 
@@ -181,10 +186,10 @@ Two lists at the top of both windows choose who decides. They count for the BUY 
 | Simple trend | The target if there is one, and what the after-buy guide says when that is on |
 | Simple sell rules | Once a trade has been 20 points up, when a third of its best gain is lost. Otherwise it holds to the stop or 3:29 pm. This limits what a winner gives back. In past tests it was about 0.4 points a trade behind holding on, too close to call |
 | model-after-buy-a | When the trained sell model finds holding on worse than selling. **That is rare.** In past tests it sold early in 2 of 365 trades, and the rest ran to the stop or to 3:29 pm. It is not made to take profits |
-| [Your own rules](#make-your-own-rules) | By their own stop, target and other exits, which replace the stop of the screen |
+| [Your own rules](#make-your-own-rules) | By their own stop, target and other exits. These replace the numbers under `[display.paper_exits]`, and the stop and target still sell at once |
 | Mixed: any one model | As soon as one of them says sell. Your own rules are not asked |
 
-- **Always on, whatever you choose:** the stop, the 10% day loss, and the sale before the close.
+- **Always on, whatever you choose:** the stop and the target (under `[display.paper_exits]`, or of your own rule), the 10% day loss, and the sale before the close. With a target of 18 points, the simple sell rules never get to act, because they start at 20.
 - **What each model says now** is under the lists, and the trades and orders say who bought and who sold.
 - **Only Nifty 50.** For Bank Nifty there is only the simple trend.
 - **More models:** save another trained pair as `pair-b.json` beside `pair.json` in `data\engine\NIFTY`, and `model-recommend-b` and `model-after-buy-b` join the lists. Another kind of model is added in `src\display\models.py`.
@@ -197,7 +202,7 @@ Double-click `scripts\my-rules.bat`, at any hour, or press **Make and test your 
 1. Pick one of the examples and press **Test on past years**. It uses the real Nifty 50 option prices on your computer, so download the Dhan history first. The first test gets the days ready, which takes a few minutes. After that a test takes about a second.
 2. Change one thing and test again: the conditions, the time of day, or when to sell. The box above the button says the whole rule in words.
 3. When a rule passes, check it on 2026. Those days are kept apart from the first test.
-4. Give it a name and save it. It joins both model lists, in the live app within a few seconds. Choose it in both to trade it as it was tested. It trades on paper only, by itself when auto mode is on.
+4. Give it a name and save it. It joins both model lists, in the live app within a few seconds. Choose it in both to trade it as it was tested. Chosen only for buying, its trades are sold at the 6-point stop and 18-point target of the app. It trades on paper only, by itself when auto mode is on.
 
 - **Call or put:** write the conditions for the call. The put is bought when each one that points up or down is the other way round. Or make a rule for only one side.
 - **Your money rules are in the test:** ₹20,000 at the start of each year (`capital` in `config.toml`), as many lots as the money buys, everything sold at a 10% day loss, and no limit on profit. Charges and 0.25 points a side for the spread are taken off.
@@ -210,13 +215,14 @@ Double-click `scripts\my-rules.bat`, at any hour, or press **Make and test your 
 
 ### The after-buy guide
 
-It follows the paper option you hold and says when to sell. Switch it on or off at the top of the signal screen. It starts switched on, in **Suggest only**.
+It follows the paper option you hold and says when to sell. While a trade is open, a band stays on top of the signal screen and of the paper trading window. It says hold, exit or sell, and has a button to sell. Switch it on or off at the top of the signal screen. It starts switched on, in **Suggest only**.
 
-- **Suggest only:** SELL shows on the screen, and you press the button. With auto mode on, the sale is placed for you in either mode.
+- **EXIT** is a suggestion. The band turns orange, and the name of the window starts with EXIT. It shows when the trend has been against you for two finished minutes, or when there was no better price for 10 minutes, with what the option has lost since its best. It shows whichever model is chosen for selling, and it never sells by itself. After 5 minutes without a better price, the band already counts the minutes.
+- **Suggest only:** SELL shows on the screen, and you press the button. The stop and the target under `[display.paper_exits]` still sell at once. With auto mode on, the sale is placed for you in either mode.
 - **Full control:** it sells by itself, also what you bought by hand. It never buys, and it cannot reach Zerodha.
 - **The stop only moves closer.** Once the option could have been sold for `target_points` more than you paid (18 for Nifty 50), the stop moves up to the price you paid. If the price falls back to it, the guide says SELL.
 - **May still reach** and **On a good run** move with the price, the trend, the volatility and the time left. Of 277,000 moments on past Nifty 50 days, about half rose at least to the first within 30 minutes, and one in four to the second. That used estimated option prices. On the few days with real ones, it was 55 to 60% and 34 to 39%. They are not promises, and the price can fall first.
-- **When the trend turns** against you for two finished minutes, it says that you could take the profit or cut the loss. That is not a SELL unless you tick **Also sell when the trend turns**.
+- **When the trend turns** it shows EXIT. That is not a SELL unless you tick **Also sell when the trend turns**.
 - **Candles and pace** lists patterns in the index's last five-minute candles. Across those same days, none of them reliably told what the next 15 minutes brought, so they never cause a SELL.
 
 **None of this is proven to make money.** These are the results of one lot of Nifty 50 with the screen's own BUY signals, after charges, with estimated option prices:
@@ -230,6 +236,40 @@ It follows the paper option you hold and says when to sell. Switch it on or off 
 Two later tests corrected for real options losing value faster than these estimates assume. One had moving the stop up behind holding (−₹2,56,000 against −₹1,77,000 over 2023 to 2026). The other, which also used the smaller gap between buyers and sellers recorded on 30 December, had it slightly ahead (+₹90,000 and −₹22,000 against +₹69,000 and −₹40,000 for the two periods above). Treat the two as equal until real option prices settle it.
 
 The guide works in a replay too, with switches of its own. The rules are in `src\display\guide.py`.
+
+### Stop, target and exit tests
+
+One lot of Nifty 50 on 936 days with real option prices, 3 March 2023 to 28 December 2026, ₹20,000 fresh each day, after charges, with 0.25 points lost on each side. Every sale is at once, at the stop or the target. Results in rupees, by the model that buys:
+
+| Stop and target | Mixed | Simple trend | Trained model |
+|---|---|---|---|
+| 12 points, no target | +1,20,732 | +1,60,096 | +1,40,059 |
+| 6 points, no target | −20,274 | −32,813 | +1,24,704 |
+| 12 points, target 18 | −4,36,433 | −2,45,681 | −76,666 |
+| **6 points, target 18 (the settings now)** | **−6,00,381** | **−3,34,032** | **−68,044** |
+
+With 6 and 18, about 24% of trades win, and it takes about 30% to pay for the losses and the charges. That comes to 4 to 7 trades a day with Mixed or Simple trend, so the small losses add up. The first row is not proven to make money either: a few large winners make all of it, and with 1 point lost on each side Mixed loses there too.
+
+Seven signs for a trend that turned or stalled were tried on top of 6 and 18. Selling at every sign was about equal or worse in all of them. No better price for 10 minutes cost the least, so EXIT uses it. On top of a 12-point stop without a target, selling at every EXIT sign turned the profit into a loss. After a sign, the option was higher 10 minutes later about half of the time.
+
+These tests buy at the app's own signals. They say nothing about moments you choose yourself.
+
+### Trend and chart pattern
+
+Right under the chart, the signal screen always says in words where the index has been going, and names the chart pattern in it right now. It says what the books expect next, draws the book's version, and marks the same shape on the real five-minute candles. It is there before and after a buy, whether anything is recommended or not. The switch on the section turns it on or off, and the app remembers your choice. It starts switched on.
+
+- **Before a buy it only informs.** It says whether the pattern points up or down. It never says BUY.
+- **Trend now** is what the price has done over the last 5 and 15 minutes and against today's average. It is not a forecast.
+
+- **While a paper trade is open, a pattern against it suggests selling.** Press **Follow it** to sell on paper, or **Ignore it** to keep it quiet until the pattern changes.
+- **A pattern that helps your trade suggests holding.** There is nothing to press.
+- **Forming** means the price is still inside the pattern. The screen says which price would complete it.
+- **It never sells by itself.** Auto mode, the after-buy guide and Mixed do not use it.
+- **What it knows:** double and triple tops and bottoms, head and shoulders, triangles, rectangles, wedges, channels, flags, levels that broke or held, and breaks of yesterday's range and of the first half hour. It uses only finished candles, and a complete pattern counts for 30 minutes unless the price closes back over the broken line.
+
+**The patterns are not proven.** Each one is shown with its own record on 1,229 past days, 2022 to 2026. Nearly all had moved the way the books say about half of the time after 30 minutes. On Nifty 50 the large head and shoulders did better, 83% of 24 cases, but on Bank Nifty it was 50% of 18, so it may be luck. In an earlier test on real option prices, selling whenever a pattern went against the trade did not beat holding.
+
+The detector is `src\engine\patterns.py`. To measure the records again on newer days, run `uv run python -m engine.patterns`.
 
 Trades are kept in the `journal` folder beside the live recordings, one file per day for each of Paper and Zerodha.
 
@@ -282,7 +322,7 @@ Press **Open paper trading** on the signal screen. It is a pretend trading accou
 Turn on **Auto mode** at the top of the signal screen or the paper trading window, and the app makes the paper trades for you. It is one switch, shown in both places.
 
 - **Buys** when the [chosen model](#choose-the-models) says BUY on the index you have on screen. It buys as many lots as the money pays for, and holds one option at a time.
-- **Sells** when the chosen after-buy model says SELL, or at the stop, the 10% day loss or the end of the day. It also sells an option you bought yourself, and cancels a waiting limit order of yours if that is in the way.
+- **Sells** when the chosen after-buy model says SELL, or at the stop, the target, the 10% day loss or the end of the day. It also sells an option you bought yourself, and cancels a waiting limit order of yours if that is in the way.
 - **Limits:** after the 10% day loss it buys nothing more that day. After smaller losses, the simple trend and the trained model ask for more before they buy.
 - **Paper only.** It cannot place an order at Zerodha. It does not buy while the screen follows Zerodha, but still sells what the paper account holds.
 - **The app has to be open** with the laptop awake. Auto mode does not start the app. The switch stays as you left it when you close the app. If you turn it off while holding, selling is up to you again.
@@ -319,6 +359,7 @@ Every minute, signal and trade goes into `data\live\signals`, one file per day w
 | `fill` | Each paper order that filled: price, charges, when you pressed the button, what the screen showed, and whether auto mode or the after-buy guide placed it |
 | `trade` | Each finished trade, paper or Zerodha: prices, result after charges, the best price it could have been sold at, and why the screen said to sell |
 | `held` | Each minute of an open paper trade: the price, the best price so far, the stop, the trend, and what the after-buy guide said |
+| `pattern` | Each chart pattern shown, before a buy and during a paper trade: its name, whether it pointed up or down or suggested selling or holding, the prices then, and whether you followed or ignored it |
 
 ## Replay a past day
 
