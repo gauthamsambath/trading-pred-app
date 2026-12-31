@@ -195,7 +195,7 @@ With either Mixed, the bars show the average of all the buy models except your o
 - **Always on, whatever you choose:** the stop and the target (under `[display.paper_exits]`, or of your own rule), the 10% day loss, and the sale before the close. With a target of 18 points, the simple sell rules never get to act, because they start at 20.
 - **What each model says now** is under the lists, and the trades and orders say who bought and who sold.
 - **Only Nifty 50.** For Bank Nifty there is only the simple trend.
-- **More models:** save another trained pair as `pair-b.json` beside `pair.json` in `data\engine\NIFTY`, and `model-recommend-b` and `model-after-buy-b` join the lists. Another kind of model is added in `src\display\models.py`.
+- **More models:** save another trained pair as `pair-b.json` beside `pair.json` in `data\engine\NIFTY`, and `model-recommend-b` and `model-after-buy-b` join the lists. Mixed does not ask them, because a retrained copy would count one opinion twice. Another kind of model is added in `src\display\models.py`.
 - **None of them is proven** to make money.
 
 ### Make your own rules
