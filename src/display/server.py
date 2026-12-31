@@ -160,10 +160,16 @@ class Screen:
     def _desk(self) -> Desk:
         return self._own_desk
 
+    def _big_chart_open(self) -> bool:
+        """Whether a chart is open in a tab of its own. A tab that closes or crashes drops out."""
+        charts = (urlsplit(path) for path, windows in self._windows.items() if windows)
+        return any(c.path == CHART and "big" in dict(parse_qsl(c.query)) for c in charts)
+
     def _state(self, path: str) -> str:
         now, parts = self._clock(), urlsplit(path)
         if parts.path == CHART:
             state = self._chart.snapshot(now, dict(parse_qsl(parts.query)).get("symbol", ""))
+            state["big"] = self._big_chart_open()
         else:
             state = self._parts[path].snapshot(now)
             if PAPER in self._parts:

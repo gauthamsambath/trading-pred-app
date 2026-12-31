@@ -157,6 +157,41 @@ def test_the_window_gets_past_and_live_candles(tmp_path):
     asyncio.run(work())
 
 
+def test_the_small_chart_knows_when_a_big_one_is_open(tmp_path):
+    async def work():
+        m = Market(tmp_path)
+        m.tick(1, SPOT)
+        screen = Screen(m.desk, port=8797, clock=lambda: moment(1), chart=Chart(m.desk, "T", None))
+        ready = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(screen.run(ready.set_result))
+        try:
+            url = await ready
+            address = "ws://127.0.0.1:8797/chart/live?symbol="
+
+            async def until(socket, big):
+                async with asyncio.timeout(5):
+                    while json.loads(await socket.recv())["big"] is not big:
+                        pass
+
+            async with (
+                websockets.connect(address + "BANKNIFTY", origin=url) as small,
+                websockets.connect(address + "INDIAVIX", origin=url),
+            ):
+                assert json.loads(await small.recv())["big"] is False
+                one = await websockets.connect(address + "INDIAVIX&big=1", origin=url)
+                two = await websockets.connect(address + "BANKNIFTY&big=1", origin=url)
+                await until(small, True)
+                await one.close()
+                assert json.loads(await small.recv())["big"] is True
+                two.transport.abort()  # a crashed tab does not say goodbye
+                await until(small, False)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(work())
+
+
 def test_the_practice_market_has_a_past_that_fits_together():
     today = date(2026, 12, 30)
     ask = (BANKNIFTY.key, "INDEX", 1, 63_000.0, today)
