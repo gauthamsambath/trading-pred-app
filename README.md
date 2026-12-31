@@ -87,7 +87,7 @@ Everything is in the `data` folder, as Parquet files that DuckDB and pandas can 
 | `data\live\paper` | The paper trading account, one file per day |
 | `data\live\trials` | The accounts of the rules on trial, with a folder for each rule |
 | `data\mock\live` | Practice recordings with invented prices, in the same layout |
-| `data\replay` | Days opened in the replay, and the pretend trades made there. The training engine never reads this |
+| `data\replay` | Days opened in the replay, and the pretend trades made there. Those you made by hand are in `by-hand`, for training later |
 | `data\history\options` | Dhan's data as downloaded, by distance from the money, with a folder for each index |
 | `data\history\contracts` | The same prices regrouped by real strike, with a folder for each index and one file per expiry |
 | `data\history\upstox_contracts` | Real one-minute option prices from Upstox, in the same layout |
@@ -347,7 +347,8 @@ The line under the buttons says which prices are real:
 - **Lot sizes** of older days are today's, because that is what you would trade now.
 - **Signals** come from the models you chose, as on live prices.
 - **New days** are not fetched between 9:00 am and 3:45 pm on weekdays, so that live prices are never disturbed. Days you have opened before still work.
-- **Training:** nothing from a replay is used for training. The engine already has these days.
+- **Why you traded:** after you buy or sell by hand, a row at the top offers a few reasons, such as **The move slowed down** or **App's signal**. Tapping one is optional, and neither the order nor the replay waits for it. Tap it again to take it back.
+- **Training:** trades you make by hand are kept in `data\replay\by-hand`, one file for each round, with the reason and what the app was showing when you pressed. Each file also lists the signals you did not act on, when you paused and how far you played, and says whether the day was picked at random, how often you had played it before, whether you had the app open that day while the market was live, and whether its option prices are real, because knowing how a day ends makes a trade look better than it is. The training engine does not read these files yet. Trades that auto mode bought and sold are left out.
 
 ## For developers
 

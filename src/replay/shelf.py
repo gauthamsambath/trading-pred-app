@@ -60,6 +60,10 @@ class Shelf:
         now = self._clock()
         return now.date() if now.time() >= QUIET_TO else now.date() - timedelta(days=1)
 
+    def seen_live(self, day: date) -> bool:
+        """Whether the app was used that day while the market was open."""
+        return any((self._live / "journal").glob(f"{day}-*.json"))
+
     def load(self, day: date) -> MinuteDay | RecordedDay:
         """This can take some seconds, so do not call it on the event loop."""
         if not FIRST_DAY <= day <= self.last_day:

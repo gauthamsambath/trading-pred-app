@@ -343,6 +343,11 @@ class Desk:
         trend = practice.trend(live.readings, bar)
         return None if trend is None else practice.chance(trend if side == "call" else -trend)
 
+    def trend_chance(self, index: str, side: str, now: datetime) -> float | None:
+        """The simple trend's confidence, whichever model is chosen."""
+        live = self.live[index]
+        return self._score(live, side, live.board.bar(now))
+
     def update(self, now: datetime, shown_only: bool = False) -> None:
         """Call this about twice a second. With `shown_only`, the signals of an index that is not
         on screen wait. A fast replay does that inside a minute, because they take most time."""

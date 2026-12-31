@@ -277,7 +277,8 @@ ol.next { padding-left: 1.3em; max-width: 72ch; } .next li { margin-bottom: 12px
       <tr><td><code>data\history\contracts</code></td><td>Past option prices by strike and expiry. Empty until the Dhan download.</td><td data-l="Written by">Dhan downloader</td><td data-l="Read by">Engine</td></tr>
       <tr><td><code>data\engine</code></td><td>Models, test results and reports for each index</td><td data-l="Written by">Engine</td><td data-l="Read by">Engine and you</td></tr>
       <tr><td><code>data\mock\live</code></td><td>The same layout as <code>data\live</code>, with invented prices</td><td data-l="Written by">Any program in practice</td><td data-l="Read by">Never the engine</td></tr>
-      <tr><td><code>data\replay</code></td><td>Past days, and the pretend trades made on them</td><td data-l="Written by">Replay</td><td data-l="Read by">Replay, never the engine</td></tr>
+      <tr><td><code>data\replay</code></td><td>Past days, and the pretend trades made on them</td><td data-l="Written by">Replay</td><td data-l="Read by">Replay</td></tr>
+      <tr><td><code>data\replay\by-hand</code></td><td>Your hand trades in a replay, why you made them, and what the app was showing</td><td data-l="Written by">Replay</td><td data-l="Read by">Meant for the engine, which does not read it yet</td></tr>
     </tbody>
   </table></div>
 </section>
