@@ -30,6 +30,8 @@ The code is public. Prices, recordings and paper accounts are in a private repos
 
 To go back and forth, save on one laptop when you finish and fetch on the other before you start. Nothing is ever deleted. If a file was changed on both, both versions stay where they are and the window lists them. Record live prices on one laptop only.
 
+The trained models are public too, in `models`, and `get-from-github.bat` puts them where the app reads them unless that laptop has its own. The paper trades in `paper-trades` are there to read; the app uses the private copy.
+
 A full day of live recording is about 240 MB, and GitHub advises to stay under 5 GB. The window warns you in time.
 
 ## Record live prices
