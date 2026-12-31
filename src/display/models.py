@@ -4,8 +4,10 @@
 `desk`: the stop, the 10% day loss and the sale before the close.
 
 To add a trained pair, save it as `pair-b.json`, `pair-c.json` and so on beside `pair.json`. It
-then appears in both lists. Any other model needs `id`, `name`, `text`, `index`, and `way` and
-`says` for buying, or `leaves` and `holding_says` for selling, like the classes below.
+then appears in both lists, but stays out of both kinds of Mixed: a retrained copy mostly says what
+`pair.json` says, so asking both would count one opinion twice. Any other model needs
+`id`, `name`, `text`, `index`, and `way` and `says` for buying, or `leaves` and `holding_says` for
+selling, like the classes below.
 """
 
 import json
@@ -55,6 +57,7 @@ PAST = {
     MIXED: (92, 363),
     STRICT: (184, 880),
 }
+APART = " It is not asked in Mixed, because it is a retrained copy of model a."
 PAST_TRAINED = {date(2026, 12, 28): (60, 307)}  # by the last day a pair learned from
 SAFETY = "The safety stop, the 10% day loss and the sale before the close always work."
 BY_HAND = (
@@ -95,11 +98,11 @@ class RuleModel:
 class TrainedBuy:
     def __init__(self, letter: str, brain: Brain):
         self.id, self._brain, self.index = f"buy-{letter}", brain, brain.board.index.id
-        self.name = f"model-recommend-{letter}"
+        self.name, self.mixes = f"model-recommend-{letter}", letter == "a"
         self.trained = date.fromisoformat(str(brain.pair.trained))
         self.text = (
             f"Trained on real option prices up to {brain.pair.trained}. Buys only at its most "
-            "hopeful moments, about once a day. Not proven."
+            "hopeful moments, about once a day. Not proven." + ("" if self.mixes else APART)
         )
 
     def way(self, board: Board, readings: dict, finished: int, risk: DayRisk) -> int:
@@ -112,11 +115,11 @@ class TrainedBuy:
 class TrainedSell:
     def __init__(self, letter: str, brain: Brain):
         self.id, self._brain, self.index = f"sell-{letter}", brain, brain.board.index.id
-        self.name = f"model-after-buy-{letter}"
+        self.name, self.mixes = f"model-after-buy-{letter}", letter == "a"
         self.text = (
             f"Trained on real option prices up to {brain.pair.trained}. Sells when holding on "
             "looks worse than selling, which is rare: most trades run to the stop or to 3:29 pm. "
-            "It is not made to take profits early. Not proven."
+            "It is not made to take profits early. Not proven." + ("" if self.mixes else APART)
         )
 
     def leaves(self, held, finished: int) -> bool:
@@ -227,8 +230,10 @@ class Models:
 
     def active(self, kind: str, index: str) -> list:
         """The chosen models besides the simple trend that know this index."""
-        chosen = self.chosen[kind]
-        return [m for m in self._all(kind) if m.index == index and chosen in (m.id, MIXED, STRICT)]
+        chosen, known = self.chosen[kind], [m for m in self._all(kind) if m.index == index]
+        if chosen in (MIXED, STRICT):
+            return [m for m in known if getattr(m, "mixes", True)]
+        return [m for m in known if m.id == chosen]
 
     def names(self, ids: list[str]) -> str:
         known = {TREND: TREND_NAME} | {m.id: m.name for m in (*self._buyers, *self._sellers)}
