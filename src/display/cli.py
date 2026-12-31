@@ -112,7 +112,9 @@ async def show(config: Config, window: bool) -> str | None:
     auto = Auto(desk, paper, folder / "auto.json")
     guide = Guide(desk, paper, folder / "guide.json", Choice(on=True))
     # In practice the prices are invented, so yesterday's real ones would not fit.
-    patterns = Patterns(desk, paper, None if config.mock else config.history_dir, record)
+    patterns = Patterns(
+        desk, paper, None if config.mock else config.history_dir, record, folder / "patterns.json"
+    )
     trials = None
     if trial_rules(config.home):
         folder, more = config.live_dir / "trials", pair_trials(config.home)

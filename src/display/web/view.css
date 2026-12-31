@@ -213,8 +213,15 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #guide .signs li span { color: var(--ink); font-size: 15px; }
 
 #patterns { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 8px; }
-#patterns .body { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 1.9fr); gap: 12px 28px; margin-top: 4px; }
 #patterns p { margin: 6px 0 0; }
+#patterns .body { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 1.9fr); gap: 12px 28px; margin-top: 4px; }
+#patterns .bar { display: flex; align-items: center; gap: 14px; }
+#patterns .bar p { margin: 0; }
+#patterns .bar b { display: block; }
+#patterns .bar span { color: var(--soft); }
+#patterns .trend { margin-top: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); margin-bottom: 10px; }
+#patterns .trend span { color: var(--soft); }
+#patterns .trend b { font: 600 20px/1.25 var(--signs); margin: 0 6px; }
 #patterns .title { font: 600 24px/1.2 var(--signs); }
 #patterns .words span, #patterns .others, #patterns figcaption { color: var(--soft); }
 #patterns .past { font-size: 15px; }

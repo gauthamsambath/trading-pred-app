@@ -211,11 +211,14 @@ Two later tests corrected for real options losing value faster than these estima
 
 The guide works in a replay too, with switches of its own. The rules are in `src\display\guide.py`.
 
-### Chart patterns after a buy
+### Trend and chart pattern
 
-While a paper trade is open, the signal screen names the chart pattern in the index right now. It says what the books expect next, draws the book's version, and marks the same shape on the real five-minute candles. Without an open paper trade it stays hidden.
+Below the call and the put, the signal screen always says in words where the index has been going, and names the chart pattern in it right now. It says what the books expect next, draws the book's version, and marks the same shape on the real five-minute candles. It is there before and after a buy, whether anything is recommended or not. The switch on the section turns it on or off, and the app remembers your choice. It starts switched on.
 
-- **A pattern against your trade suggests selling.** Press **Follow it** to sell on paper, or **Ignore it** to keep it quiet until the pattern changes.
+- **Before a buy it only informs.** It says whether the pattern points up or down. It never says BUY.
+- **Trend now** is what the price has done over the last 5 and 15 minutes and against today's average. It is not a forecast.
+
+- **While a paper trade is open, a pattern against it suggests selling.** Press **Follow it** to sell on paper, or **Ignore it** to keep it quiet until the pattern changes.
 - **A pattern that helps your trade suggests holding.** There is nothing to press.
 - **Forming** means the price is still inside the pattern. The screen says which price would complete it.
 - **It never sells by itself.** Auto mode, the after-buy guide and Mixed do not use it.
@@ -313,7 +316,7 @@ Every minute, signal and trade goes into `data\live\signals`, one file per day w
 | `fill` | Each paper order that filled: price, charges, when you pressed the button, what the screen showed, and whether auto mode or the after-buy guide placed it |
 | `trade` | Each finished trade, paper or Zerodha: prices, result after charges, the best price it could have been sold at, and why the screen said to sell |
 | `held` | Each minute of an open paper trade: the price, the best price so far, the stop, the trend, and what the after-buy guide said |
-| `pattern` | Each chart pattern shown during a paper trade: its name, whether it suggested selling or holding, the prices then, and whether you followed or ignored it |
+| `pattern` | Each chart pattern shown, before a buy and during a paper trade: its name, whether it pointed up or down or suggested selling or holding, the prices then, and whether you followed or ignored it |
 
 ## Replay a past day
 

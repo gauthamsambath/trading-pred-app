@@ -1,13 +1,16 @@
-"""Chart patterns after a buy: names the one in the index now and what the books say about it.
+"""Chart patterns: names the one in the index now, what the books say about it, and the trend.
 
-It looks only while a paper trade is open. A complete pattern against the trade suggests selling,
-and one that helps it suggests holding. You follow a suggestion to sell or ignore it. It never sells
-by itself, never buys, and is not part of auto mode, the after-buy guide or Mixed.
+It has a switch, and while that is on it is there before and after a buy, whether anything is
+recommended or not. Without an open paper trade it only
+informs. With one, a complete pattern against the trade suggests selling, and one that helps it
+suggests holding. You follow a suggestion to sell or ignore it. It never sells by itself, never
+says buy, and is not part of auto mode, the after-buy guide or Mixed.
 
 On past days most patterns were right about half of the time, and selling on them did not beat
 holding. So each one is shown with its own record, from `engine.patterns`.
 """
 
+import json
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -17,11 +20,14 @@ from pathlib import Path
 import numpy as np
 
 from collector.config import CollectorError
+from collector.files import Saver
 from collector.indexes import Index
 from engine.patterns import AHEAD, CANDLE, FORMS, Pattern, day_before, find, records, sure
 from paper.window import Window
 
-from .desk import PAPER, SIDES, Desk, Position
+from . import practice
+from .desk import PAPER, SIDES, Desk, Live, Position
+from .guide import AGAINST, STRONG
 
 log = logging.getLogger("display")
 
@@ -182,37 +188,50 @@ def _yesterday(history: Path, index: str, day) -> np.ndarray | None:
 
 class Patterns:
     def __init__(self, desk: Desk, window: Window, history: Path | None = None,
-                 note: Callable[[dict], None] | None = None):  # fmt: skip
+                 note: Callable[[dict], None] | None = None, file: Path | None = None,
+                 on: bool = True):  # fmt: skip
         """`history` holds earlier days. Without yesterday it starts about half an hour later.
-        `note` keeps what was suggested and what you did, for training."""
+        `note` keeps what was suggested and what you did, for training. With a `file`,
+        the switch is remembered when the app is closed."""
+        self.on, self._file, self._saver = on, file, Saver()
+        if file and file.exists():
+            try:
+                self.on = json.loads(file.read_text(encoding="utf-8"))["on"] is True
+            except (ValueError, KeyError, TypeError):
+                log.warning("%s could not be read, so chart patterns start switched on", file.name)
         self._desk, self._window, self._history = desk, window, history
         self._note = note or (lambda row: None)
         self._records = records()
         self._found: tuple[tuple[str, int], list[Pattern]] | None = None
         self._ignored: set[tuple[int, str]] = set()
-        self._told: tuple[int, str] | None = None
+        self._told: tuple[str, int, str] | None = None
 
     @property
     def _held(self) -> Position | None:
+        """The open paper trade, if the screen follows Paper."""
         return self._desk.position if self._desk.following == PAPER else None
 
-    def _all(self, held: Position, now: datetime) -> tuple[list[Pattern], int]:
+    @property
+    def _live(self) -> Live:
+        """The index on screen. While an option is held it is always that option's."""
+        return self._desk.live[self._desk.index]
+
+    def _all(self, now: datetime) -> tuple[list[Pattern], int]:
         """Everything found up to the last finished five-minute candle, and its last minute."""
-        board = self._desk.live[held.index].board
+        board = self._live.board
         done = max(board.bar(now), 0) // CANDLE * CANDLE
-        key = held.index, done
+        key = board.index.id, done
         if self._found is None or self._found[0] != key:
             before = None
             if self._history:
-                before = _yesterday(self._history, held.index, board.session.day)
+                before = _yesterday(self._history, board.index.id, board.session.day)
             self._found = key, find(board.minutes(done), before)
         return self._found[1], done - 1
 
-    def _current(self, held: Position, now: datetime) -> list[Pattern]:
+    def _current(self, now: datetime) -> list[Pattern]:
         """The pattern to show first, and then the others that count now."""
-        found, last = self._all(held, now)
-        closes = self._desk.live[held.index].board.closes
-        closes = closes[: last + 1]
+        found, last = self._all(now)
+        closes = self._live.board.closes[: last + 1]
         complete = [
             p for p in found
             if not p.forming and last - p.minute < LASTS and not p.failed(closes)
@@ -243,36 +262,40 @@ class Patterns:
         )
         return not later and all(inside)
 
-    def _suggests(self, p: Pattern, held: Position) -> str:
-        """sell, hold, or watch while it is forming."""
+    @staticmethod
+    def _suggests(p: Pattern, held: Position | None) -> str:
+        """sell or hold for an open trade, up or down without one, or watch while it forms."""
         if p.forming:
             return "watch"
+        if not held:
+            return "up" if p.way > 0 else "down"
         return "hold" if p.way == (1 if held.side == "call" else -1) else "sell"
 
     def update(self, now: datetime) -> None:
         """Call this after the signal screen has been updated. It keeps each new suggestion."""
-        held = self._held
-        if not held:
+        self._saver.retry()
+        if not self.on:
             return
-        current = self._current(held, now)
-        if current and self._told != (told := (held.bought_ms, current[0].key)):
+        held, current = self._held, self._current(now)
+        bought = held.bought_ms if held else 0
+        if current and self._told != (told := (self._desk.index, bought, current[0].key)):
             self._told = told
             self._keep("shown", current[0], held, now)
 
-    def _keep(self, did: str, p: Pattern, held: Position, now: datetime) -> None:
-        board = self._desk.live[held.index].board
-        quote = board.quote(SIDES[held.side], held.strike)
+    def _keep(self, did: str, p: Pattern, held: Position | None, now: datetime) -> None:
+        board = self._live.board
+        quote = board.quote(SIDES[held.side], held.strike) if held else None
         self._note(
             {
                 "type": "pattern",
                 "did": did,
                 "time_ms": int(now.timestamp() * 1000),
                 "bar": board.bar(now),
-                "index": held.index,
-                "side": held.side,
-                "strike": held.strike,
-                "bought_ms": held.bought_ms,
-                "entry": held.entry,
+                "index": board.index.id,
+                "side": held.side if held else None,
+                "strike": held.strike if held else None,
+                "bought_ms": held.bought_ms if held else None,
+                "entry": held.entry if held else None,
                 "bid": quote.sell_at if quote else None,
                 "spot": board.spot,
                 "pattern": p.key,
@@ -282,10 +305,22 @@ class Patterns:
             }
         )
 
+    def switch(self, on) -> None:
+        if type(on) is not bool:
+            raise CollectorError("Chart patterns can only be on or off.")
+        self.on = on
+        if self._file:
+            self._saver.save(self._file, {"on": on})
+
     def act(self, action: dict, now: datetime) -> None:
-        """Follow the suggestion to sell, or ignore it."""
+        """Follow the suggestion to sell, or ignore it. Or turn the whole section on or off."""
+        if action.get("do") == "switch":
+            self.switch(action.get("value"))
+            return
+        if not self.on:
+            raise CollectorError("Chart patterns are switched off.")
         held, did = self._held, action.get("do")
-        current = self._current(held, now) if held else []
+        current = self._current(now) if held else []
         if did not in ("follow", "ignore") or not current:
             raise CollectorError("That suggestion no longer applies.")
         p = current[0]
@@ -297,14 +332,35 @@ class Patterns:
             self._ignored.add((held.bought_ms, p.key))
         self._keep("followed" if did == "follow" else "ignored", p, held, now)
 
-    def snapshot(self, now: datetime) -> dict | None:
-        """None when no paper trade is open."""
-        held = self._held
-        if not held:
-            return None
-        board = self._desk.live[held.index].board
-        current, last = self._current(held, now), self._all(held, now)[1]
-        state = {"name": "No clear pattern now", "suggests": "", "index": board.index.name}
+    def _trend(self, now: datetime) -> dict:
+        """Where the index has been going, in words."""
+        readings, bar = self._live.readings, self._live.board.bar(now)
+        value = None
+        if readings is not None and 0 <= bar < len(readings["vix"]):
+            value = practice.trend(readings, bar)
+        if value is None:
+            return {"way": 0, "text": "Not known yet", "reasons": "It needs about five minutes."}
+        reasons = [r["text"] for r in practice.reasons(readings, bar, 1)]
+        reasons = "; ".join([reasons[0], *(t[0].lower() + t[1:] for t in reasons[1:])])
+        if abs(value) < AGAINST:
+            return {"way": 0, "text": "No clear direction", "reasons": f"{reasons}."}
+        way = 1 if value > 0 else -1
+        word = "up" if way > 0 else "down"
+        text = f"Strongly {word}" if abs(value) >= STRONG else word.capitalize()
+        return {"way": way, "text": text, "reasons": f"{reasons}."}
+
+    def snapshot(self, now: datetime) -> dict:
+        if not self.on:
+            return {"on": False}
+        held, board = self._held, self._live.board
+        current, last = self._current(now), self._all(now)[1]
+        state = {
+            "on": True,
+            "name": "No clear pattern now",
+            "suggests": "",
+            "index": board.index.name,
+            "trend": self._trend(now),
+        }
         if not current:
             text = (
                 "Nothing in the index’s five-minute candles looks like a pattern from the books. "
@@ -312,10 +368,12 @@ class Patterns:
             )
             return state | {"story": text}
         p, others = current[0], current[1:]
-        suggests, trade = self._suggests(p, held), f"your {held.side}"
+        suggests, trade = self._suggests(p, held), f"your {held.side}" if held else ""
         advice = {
             "sell": f"By the book, sell. This pattern is against {trade}.",
             "hold": f"By the book, hold. This pattern helps {trade}.",
+            "up": "By the book, this points up. It is not a signal to buy.",
+            "down": "By the book, this points down. It is not a signal to buy.",
             "watch": "Nothing to do yet. It is still forming.",
         }[suggests]
         return state | {
@@ -332,7 +390,7 @@ class Patterns:
             "suggests": suggests,
             "advice": advice,
             "caution": CAUTION if suggests == "sell" else "",
-            "ignored": (held.bought_ms, p.key) in self._ignored,
+            "ignored": bool(held) and (held.bought_ms, p.key) in self._ignored,
             "others": [
                 {
                     "text": f"{name_of(o)}{', forming' if o.forming else ''}",
@@ -348,7 +406,7 @@ class Patterns:
         moment = board.session.start + timedelta(minutes=minute)
         return f"{moment:%I:%M %p}".lstrip("0").lower()
 
-    def _chart(self, board, p: Pattern, held: Position, last: int) -> dict:
+    def _chart(self, board, p: Pattern, held: Position | None, last: int) -> dict:
         """The candles around the pattern, with its turns and lines, by minute of the session."""
         begin = min([p.minute, *(minute for minute, _ in p.points)])
         if p.kind == "opening_break":
@@ -368,6 +426,7 @@ class Patterns:
         lines = (p.lower, p.upper) if two_sided else (p.broken,)
         if p.kind == "yesterday_break":
             start = first * CANDLE
+        bought = held.bar if held and first * CANDLE <= held.bar <= last + 1 else None
         times = [n for n in range(first * CANDLE, last + 2) if n % 30 == 15]
         return {
             "bars": rows,
@@ -380,6 +439,6 @@ class Patterns:
             ],
             "broke": None if p.forming else [p.minute, float(board.closes[p.minute])],
             "aim": round(p.aim, 2) if p.aim else None,
-            "bought": held.bar if first * CANDLE <= held.bar <= last + 1 else None,
+            "bought": bought,
             "times": [[n, self._clock(board, n)[:-3]] for n in times],
         }

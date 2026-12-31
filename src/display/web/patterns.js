@@ -1,6 +1,6 @@
 "use strict";
-/* The chart pattern of the moment, while a paper option is held: its name, the book's drawing of
-   it, the same shape on the real candles, and a suggestion to follow or ignore.
+/* The trend and the chart pattern of the moment: its name, the book's drawing of it, and the same
+   shape on the real candles. While a paper option is held, also a suggestion to follow or ignore.
    The app finds the pattern and decides what to say; this only draws it. */
 const Patterns = (() => {
   const box = document.getElementById("patterns");
@@ -112,15 +112,30 @@ const Patterns = (() => {
   const pictures = make("div", { className: "pictures" },
     make("figure", {}, make("figcaption", { textContent: "In the books" }), bookBox),
     make("figure", {}, make("figcaption", { textContent: "On the chart now, five-minute candles" }), realBox));
+  const toggle = make("button", { type: "button", className: "switch", onclick: () => send({ type: "pattern", do: "switch", value: toggle.getAttribute("aria-checked") !== "true" }) }, make("i"));
+  toggle.setAttribute("role", "switch");
+  toggle.setAttribute("aria-label", "Trend and chart pattern");
+  const state = make("span");
+  const bar = make("div", { className: "bar" }, toggle, make("p", {}, make("b", { textContent: "Trend and chart pattern" }), state));
+  const trend = make("b"), why = make("span");
+  const trendRow = make("p", { className: "trend" }, make("span", { textContent: "Trend now" }), " ", trend, " ", why);
   const words = make("div", { className: "words" }, make("div", {}, title, " ", since), story, next, past, choice, others);
-  box.append(make("h2", { textContent: "Chart pattern" }), make("div", { className: "body" }, words, pictures));
-  const SAYS = { sell: "says sell", hold: "says hold", watch: "wait" };
+  const body = make("div", { className: "body" }, words, pictures);
+  box.append(bar, trendRow, body);
+  const SAYS = { sell: "says sell", hold: "says hold", watch: "wait", up: "points up", down: "points down" };
 
   function draw(message, sender) {
     const p = message.patterns;
     box.hidden = !p;
     if (!p) return;
     [send, id] = [sender, p.id];
+    toggle.setAttribute("aria-checked", p.on);
+    put(state, p.on ? "On, before and after a buy. It never buys or sells by itself." : "Off.");
+    trendRow.hidden = body.hidden = !p.on;
+    if (!p.on) { box.dataset.suggests = ""; return; }
+    put(trend, p.trend.text);
+    trend.className = p.trend.way > 0 ? "gain" : p.trend.way < 0 ? "loss" : "";
+    put(why, p.trend.reasons);
     put(title, p.name);
     put(story, p.story);
     const clear = Boolean(p.id);

@@ -96,7 +96,8 @@ class Player:
         self.auto = Auto(desk, window, on=self.auto.on if self.auto else bool(self._models))
         choice = self.guide.choice if self.guide else Choice(on=True)
         self.guide = Guide(desk, window, choice=choice)
-        self.patterns = Patterns(desk, window, self._home / "data" / "history")
+        shown = self.patterns.on if self.patterns else True
+        self.patterns = Patterns(desk, window, self._home / "data" / "history", on=shown)
         self.trials = None
         if trial_rules(self._home):
             self.trials = Trials(

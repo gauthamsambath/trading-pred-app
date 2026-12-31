@@ -1,4 +1,4 @@
-"""Chart patterns: how they are found, and what the screen says about them after a buy."""
+"""Chart patterns: how they are found, and what the screen says about them and the trend."""
 
 import json
 from dataclasses import replace
@@ -79,6 +79,13 @@ def test_it_starts_later_without_yesterday_and_copes_with_missing_minutes():
     assert find(np.full((100, 4), np.nan)) == [] and find(bars[:3]) == []
 
 
+def test_a_price_that_stands_still_has_no_patterns():
+    still = np.full((200, 4), 25_300.0)
+    assert find(still) == [] and find(still, still) == []
+    moves = np.concatenate([still, still + 1, still])
+    assert all(p.minute >= 200 for p in find(moves))
+
+
 def test_a_pattern_fails_when_the_price_closes_back_over_the_line():
     done = of(find(path(*TWO_TOPS), BEFORE), "double")[0]
     closes = path(*TWO_TOPS)[:, 3]
@@ -121,7 +128,7 @@ class Watched(Hands):
 
     def hold(self):
         self.walk(20, 0, SPOT)
-        assert self.patterns.snapshot(self.now) is None
+        assert not self.patterns.snapshot(self.now).get("id")
         self.order("buy")
         self.walk(26, 0, self.spot)
         return self
@@ -155,7 +162,7 @@ def test_a_pattern_against_the_trade_suggests_selling_and_you_follow(tmp_path, m
     m.press("follow", state["id"])
     m.fills()
     assert m.account.holding is None and m.desk.trades[0]["seller"] == "you"
-    assert m.patterns.snapshot(m.now) is None
+    assert m.patterns.snapshot(m.now)["suggests"] == "down"  # it goes on informing
     assert [(r["did"], r["suggests"]) for r in m.saved()] == [
         ("shown", "sell"),
         ("followed", "sell"),
@@ -240,3 +247,62 @@ def test_patterns_in_a_replay_match_the_past_day(tmp_path):
     made_player.move(60)
     state = json.loads(ReplayScreen(made_player)._state(SIGNALS))
     assert state["position"] and state["patterns"]["name"]
+
+
+def test_before_a_buy_it_informs_and_offers_nothing(tmp_path, monkeypatch):
+    m = Watched(tmp_path, monkeypatch)
+    assert m.see()["trend"]["text"] == "Not known yet"
+    m.walk(26, 0, SPOT)
+    assert m.see()["trend"] | {"reasons": ""} == {
+        "way": 0, "text": "No clear direction", "reasons": "",
+    }  # fmt: skip
+    for way, points in ((1, "up"), (-1, "down")):
+        state = m.see(made(way))
+        assert state["suggests"] == points and "not a signal" in state["advice"]
+        assert not state["ignored"] and not state["caution"] and state["chart"]["bought"] is None
+        for do in ("follow", "ignore"):
+            with pytest.raises(CollectorError):
+                m.press(do, state["id"])
+    assert [(r["did"], r["suggests"], r["side"]) for r in m.saved()] == [
+        ("shown", "up", None),
+        ("shown", "down", None),
+    ]
+    assert not m.account.orders
+
+
+def test_the_trend_in_words_follows_the_index(tmp_path, monkeypatch):
+    m = Watched(tmp_path, monkeypatch)
+    m.walk(10, 0, SPOT)
+    m.walk(25, 12, m.spot)
+    up = m.see()["trend"]
+    assert (
+        up["way"] == 1 and "up" in up["text"].lower() and "Rising over 5 minutes" in up["reasons"]
+    )
+    m.walk(45, -14, m.spot)
+    assert m.see()["trend"]["way"] == -1
+
+
+def test_a_real_trade_gets_the_information_without_buttons(tmp_path, monkeypatch):
+    m = Watched(tmp_path, monkeypatch).hold()
+    m.desk.follow_app("zerodha")
+    state = m.see(made(-1))
+    assert state["suggests"] == "down" and not state["caution"]
+    with pytest.raises(CollectorError):
+        m.press("follow", state["id"])
+
+
+def test_the_switch_turns_it_off_and_is_remembered(tmp_path, monkeypatch):
+    m, file = Watched(tmp_path, monkeypatch).hold(), tmp_path / "patterns.json"
+    m.patterns = Patterns(m.desk, m.paper, note=Recorder(m.rows), file=file)
+    key = m.see(made(-1))["id"]
+    m.patterns.act({"do": "switch", "value": False}, m.now)
+    assert m.see(made(-1, kind="triple")) == {"on": False} and len(m.saved()) == 1
+    with pytest.raises(CollectorError):
+        m.press("follow", key)
+    with pytest.raises(CollectorError):
+        m.patterns.act({"do": "switch", "value": "yes"}, m.now)
+    assert not Patterns(m.desk, m.paper, file=file).on
+    m.patterns.act({"do": "switch", "value": True}, m.now)
+    assert Patterns(m.desk, m.paper, file=file).on and m.see(made(-1))["on"]
+    file.write_text("[]")
+    assert Patterns(m.desk, m.paper, file=file).on

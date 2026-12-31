@@ -130,7 +130,8 @@ def _usual(fives: np.ndarray, before: np.ndarray | None) -> np.ndarray:
         end = len(earlier) + done
         used = min(USUAL, end)
         if used >= (1 if len(earlier) else WARM_UP):
-            result[done] = (total[end] - total[end - used]) / used
+            mean = (total[end] - total[end - used]) / used
+            result[done] = mean if mean > 0 else np.nan  # a price that never moved has no shapes
     return result
 
 
