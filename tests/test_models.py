@@ -64,6 +64,19 @@ def test_a_second_pair_appears_as_b(tmp_path):
     assert "model-after-buy-a" in names and "model-after-buy-b" in names
 
 
+@pytest.mark.parametrize("mix", [MIXED, STRICT])
+def test_a_second_pair_is_not_asked_in_mixed(tmp_path, mix):
+    pair(NEVER, STAYS).save(tmp_path / "data" / "engine" / "NIFTY" / "pair-b.json")
+    models = replay(tmp_path).desk.models
+    models.choose("buy", mix)
+    models.choose("sell", MIXED)
+    asked = [m.id for kind in ("buy", "sell") for m in models.active(kind, "NIFTY")]
+    assert "buy-a" in asked and "sell-a" in asked
+    assert not {"buy-b", "sell-b"} & set(asked)
+    models.choose("buy", "buy-b")
+    assert [m.id for m in models.active("buy", "NIFTY")] == ["buy-b"]
+
+
 def test_only_the_chosen_models_trade_the_account_on_screen(tmp_path):
     made = replay(tmp_path)
     made.auto.switch(True)
