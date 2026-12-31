@@ -23,6 +23,7 @@ engine = "engine.cli:main"
 display = "display.cli:main"
 mock-upstox = "mock_upstox.cli:main"
 replay = "replay.cli:main"
+my-rules = "display.own:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.12", "trading-pred-app[engine]"]

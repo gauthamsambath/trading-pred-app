@@ -24,6 +24,7 @@ from .auto import Auto
 from .chart import Chart
 from .desk import Desk
 from .guide import Guide
+from .own import RULES_LIVE, RulesPage
 from .patterns import Patterns
 from .trial import Trials
 
@@ -40,6 +41,9 @@ PAGES = {
     "/auto.js": (WEB / "auto.js", "text/javascript"),
     "/models.js": (WEB / "models.js", "text/javascript"),
     "/guide.js": (WEB / "guide.js", "text/javascript"),
+    "/rules": (WEB / "rules.html", "text/html"),
+    "/rules.css": (WEB / "rules.css", "text/css"),
+    "/rules.js": (WEB / "rules.js", "text/javascript"),
     "/exit.js": (WEB / "exit.js", "text/javascript"),
     "/patterns.js": (WEB / "patterns.js", "text/javascript"),
     "/signals.js": (WEB / "signals.js", "text/javascript"),
@@ -60,7 +64,7 @@ REFRESH_SECONDS = 0.5
 
 
 def page(_: ServerConnection, request: Request) -> Response | None:
-    if urlsplit(request.path).path in (SIGNALS, PAPER, CHART):
+    if urlsplit(request.path).path in (SIGNALS, PAPER, CHART, RULES_LIVE):
         return None  # carry on and open the live connection
     if request.path not in PAGES:
         return Response(http.HTTPStatus.NOT_FOUND, "Not Found", Headers(), b"")
@@ -95,8 +99,11 @@ class Screen:
         auto: Auto | None = None,
         guide: Guide | None = None,
         trials: Trials | None = None,
+        home: Path | None = None,
         patterns: Patterns | None = None,
     ):
+        """With a `home`, the page for making your own rules is there too."""
+        self._rules = RulesPage(home, self._use_rule) if home else None
         self._chart, self._own_auto = chart, auto
         self._own_guide, self._own_trials, self._own_desk = guide, trials, desk
         self._own_patterns = patterns
@@ -196,6 +203,12 @@ class Screen:
         else:
             self._parts[path].act(action, self._clock())
 
+    def _use_rule(self, id: str) -> None:
+        """From the rules page: this rule buys, and it sells what it bought."""
+        self._desk.models.look_again(at_once=True)
+        for kind in ("buy", "sell"):
+            self._desk.choose_model(kind, id)
+
     def _refresh(self) -> None:
         for path, windows in self._windows.items():
             if windows:
@@ -203,6 +216,9 @@ class Screen:
 
     async def _window(self, socket: ServerConnection) -> None:
         path = socket.request.path
+        if path == RULES_LIVE and self._rules:
+            await self._rules.serve(socket)
+            return
         is_chart = self._chart is not None and urlsplit(path).path == CHART
         if path not in self._parts and not is_chart:
             return
@@ -245,7 +261,11 @@ class Screen:
         own = [f"http://{name}:{self._port}" for name in (HOST, "localhost")]
         async with serve(self._window, HOST, self._port, process_request=self._page, origins=own):
             ready(own[0])
-            while True:
-                self._update()
-                self._refresh()
-                await asyncio.sleep(REFRESH_SECONDS)
+            try:
+                while True:
+                    self._update()
+                    self._refresh()
+                    await asyncio.sleep(REFRESH_SECONDS)
+            finally:
+                if self._rules:
+                    self._rules.close()

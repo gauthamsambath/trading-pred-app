@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My rules</title>
+<link rel="stylesheet" href="/view.css">
+<link rel="stylesheet" href="/rules.css">
+</head>
+<body>
+<header>
+  <div class="quote"><h1>Make your own rules</h1></div>
+  <div class="facts"><span>Nifty 50</span><strong class="tag">Paper trades only</strong></div>
+</header>
+<p id="notice" role="alert" hidden></p>
+
+<section id="start" aria-label="Where to start">
+  <div>
+    <h2>Start from an example</h2>
+    <p>Pick one, press Test, then change one thing at a time and see what it does.</p>
+    <div id="examples"></div>
+  </div>
+  <div id="mine" hidden>
+    <h2>Your saved rules</h2>
+    <ul id="saved"></ul>
+  </div>
+</section>
+
+<div id="bench">
+  <form id="rule" novalidate>
+    <p id="about" hidden></p>
+    <fieldset>
+      <legend>1. What to buy</legend>
+      <div id="side" class="choice" role="group" aria-label="What to buy">
+        <button type="button" data-side="both">Call or put</button><button type="button" data-side="call">Only calls</button><button type="button" data-side="put">Only puts</button>
+      </div>
+      <p id="sideText"></p>
+    </fieldset>
+    <fieldset>
+      <legend>2. When all of these are true</legend>
+      <div id="when"></div>
+      <label for="add" class="unseen">Add a condition</label>
+      <select id="add"></select>
+    </fieldset>
+    <fieldset>
+      <legend>3. At what time</legend>
+      <div class="fields">
+        <label>From <input id="first" type="time" required></label>
+        <label>To <input id="last" type="time" required></label>
+        <label>True for, minutes in a row <input id="confirm" inputmode="numeric"></label>
+        <label>Most trades a day <input id="most" inputmode="numeric" placeholder="No limit"></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>4. When to sell</legend>
+      <div class="fields">
+        <label>Stop, points below the price paid <input id="stop" inputmode="decimal"></label>
+        <label>Target, points above it <input id="target" inputmode="decimal" placeholder="None"></label>
+        <label>Trailing stop, points below the best price <input id="trail" inputmode="decimal" placeholder="None"></label>
+        <label>Longest time to hold, minutes <input id="hold" inputmode="numeric" placeholder="Until 3:29"></label>
+      </div>
+      <label class="tick"><input id="flip" type="checkbox"> Sell when the rule says the opposite</label>
+      <label class="tick"><input id="average" type="checkbox"> Sell when Nifty crosses the day’s average</label>
+      <p>Whichever comes first. What is still held at 3:29 pm is always sold.</p>
+    </fieldset>
+    <section id="words" aria-label="The rule in words" aria-live="polite"></section>
+    <button id="test">Test on past years</button>
+  </form>
+
+  <section id="result" aria-label="Result" aria-live="polite"></section>
+</div>
+<script src="/rules.js"></script>
+</body>
+</html>

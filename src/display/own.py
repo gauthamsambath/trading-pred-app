@@ -1,0 +1,375 @@
+"""The page where you make your own rules, test them on past days and save them.
+
+It is part of the live app and of the replay, and it also runs alone with `my-rules`, at any hour.
+A saved rule joins both model lists. It can only trade on paper, like every model there.
+"""
+
+import argparse
+import asyncio
+import json
+import logging
+import sys
+import time
+from dataclasses import asdict
+from pathlib import Path
+
+import numpy as np
+from websockets import ConnectionClosed
+from websockets.asyncio.server import ServerConnection, serve
+from websockets.http11 import Request, Response
+
+from collector import config as collector_config
+from collector.config import CollectorError
+from engine.conditions import INPUTS, Earlier, Market, catalogue, earlier_days
+from engine.own_rules import CHOICES, FIRST_BAR, LAST_BAR, OwnRule, Shelf, read
+from engine.risk import DayRisk
+from engine.rule_test import NEWEST
+from engine.sources import recent_index_days
+
+from .board import Board
+
+log = logging.getLogger("display")
+
+RULES_LIVE = "/rules/live"  # the page's live connection
+HOST, PORT = "127.0.0.1", 8772  # next to the live app and the replay
+LOOK_SECONDS = 2  # how often the folder is checked for rules saved from another window
+HELD_BACK = "Your rule. Fixed since you saved it, and not proven."
+# How many rules this project had already tried on the same days before this page existed.
+EARLIER = 135_000
+
+
+def _example(name, about, side, when, first, last, stop, seen=False, **more) -> dict:
+    rule = {"name": name, "side": side, "when": when, "first": first, "last": last, "stop": stop}
+    return {"about": about, "seen": seen, "rule": asdict(read(rule | {"confirm": 1} | more))}
+
+
+UP = {"way": "up"}
+EXAMPLES = [
+    _example(
+        "Midday strong move",
+        "Follow a very strong 15-minute move in the quiet middle of the day. The Midday rule on "
+        "trial works this way.",
+        "both", [{"what": "move_usual", **UP, "value": 2, "minutes": 15}], 135, 285, 12, seen=True,
+    ),
+    _example(
+        "Midday trend score",
+        "Follow the screen’s trend score at midday, with a close stop. Of thousands of "
+        "rules tried, this one did best.",
+        "both", [{"what": "score", **UP, "value": 65}], 135, 285, 8, seen=True, confirm=2,
+    ),
+    _example(
+        "Big day rider",
+        "On a day that is already big, buy the side that is winning, once, and hold.",
+        "both",
+        [{"what": "range", "way": "least", "value": 1}, {"what": "place", **UP, "value": 15},
+         {"what": "average", **UP, "value": 0}],
+        104, 254, 12, seen=True, most=1,
+    ),
+    _example(
+        "Opening range breakout",
+        "Wait for the first 15 minutes, then follow the side that breaks. Known worldwide.",
+        "both", [{"what": "opening", **UP, "minutes": 15}], 15, 135, 12, most=1,
+    ),
+    _example(
+        "Average crossover",
+        "Buy when a fast average crosses a slow one, sell when they cross back.",
+        "both", [{"what": "crossing", **UP, "fast": 20, "slow": 60, "candle": 1}], 59, 365, 12,
+        flip=True,
+    ),
+    _example(
+        "Snap back",
+        "When the price has run far from the day’s average, bet that it returns.",
+        "both", [{"what": "stretched", "way": "down", "value": 2}], 30, 365, 12, average=True,
+    ),
+    _example(
+        "Dip in a trend",
+        "The last hour is up and the last 5 minutes are down: buy the small dip.",
+        "both",
+        [{"what": "move_usual", **UP, "value": 0.7, "minutes": 60},
+         {"what": "move_usual", "way": "down", "value": 0.3, "minutes": 5}],
+        60, 300, 12, trail=20, most=3,
+    ),
+    _example(
+        "Last half hour",
+        "At 3:00 pm, buy the side the whole day has gone.",
+        "both", [{"what": "yesterday", **UP, "value": 0}], 344, 344, 12, most=1,
+    ),
+]  # fmt: skip
+SEARCHED = {read(example["rule"]).mark for example in EXAMPLES if example["seen"]}
+
+
+class OwnModel:
+    """A saved rule in the model lists. One object does both the buying and the selling."""
+
+    index = "NIFTY"  # the index it was tested on
+    mixes = False  # "Mixed" asks only the app's own models
+
+    def __init__(self, rule: OwnRule, board: Board, history: Path):
+        self.rule, self._board, self._history = rule, board, history
+        self.id, self.name = rule.id, rule.name
+        words = rule.text()
+        self.text = HELD_BACK
+        self.sell_text = f"{HELD_BACK} Sells {words['sell']}"
+        self._earlier: Earlier | None = None
+        self._seen: tuple[tuple, Market, np.ndarray] | None = None
+
+    def _look(self, finished: int) -> tuple[Market, np.ndarray]:
+        """The market and the rule's signals up to the minute that just ended, once a minute."""
+        board = self._board
+        key = board.session.day, finished
+        if self._seen is None or self._seen[0] != key:
+            if self._earlier is None:
+                days = recent_index_days(self._history, self.index, board.session.day)
+                self._earlier = earlier_days(days, board.session.day)
+            count, readings = finished + 1, board.readings()
+            inputs = {name: readings[name][:count] for name in INPUTS}
+            market = Market(board.minutes(count).copy(), inputs, np.array(self._earlier))
+            self._seen = key, market, self.rule.signals(market)
+        return self._seen[1:]
+
+    # Buying
+
+    def way(self, board: Board, readings: dict, finished: int, risk: DayRisk) -> int:
+        if not FIRST_BAR <= finished <= LAST_BAR:
+            return 0
+        if self.rule.most and risk.trades >= self.rule.most:
+            return 0
+        return int(self._look(finished)[1][-1])
+
+    def says(self, board: Board, readings: dict, finished: int, risk: DayRisk) -> str:
+        if self.rule.most and risk.trades >= self.rule.most:
+            return "It has made all its trades for today."
+        way = self.way(board, readings, finished, risk)
+        return {1: "Buy the call.", -1: "Buy the put.", 0: "Nothing to buy now."}[way]
+
+    # Selling
+
+    def levels(self, held) -> tuple[float, float | None]:
+        """Stop and target. These watch every price, and the rest waits for the end of a minute."""
+        stop = held.entry - self.rule.stop
+        if self.rule.trail and held.best is not None:
+            stop = max(stop, held.best - self.rule.trail)
+        target = held.entry + self.rule.target if self.rule.target else None
+        return max(stop, 0.05), target
+
+    def leaves(self, held, finished: int) -> bool:
+        if finished < held.bar:
+            return False
+        if self.rule.hold and finished - held.bar + 1 >= self.rule.hold:
+            return True
+        if not (self.rule.flip or self.rule.average) or held.bar < 1:
+            return False
+        market, way = self._look(finished)
+        side = 0 if held.side == "call" else 1
+        return bool(self.rule.leaves(market, way, side, held.bar)[-1])
+
+    def holding_says(self, held, finished: int) -> str:
+        stop, target = self.levels(held)
+        text = f"Sells at {stop:.1f} or less"
+        if target:
+            text += f", or at {target:.1f} or more"
+        if self.rule.hold:
+            left = max(self.rule.hold - max(finished - held.bar + 1, 0), 0)
+            text += f", or in {left} min"
+        return f"{text}."
+
+
+class OwnModels:
+    """Your saved rules as models. New ones appear without a restart."""
+
+    def __init__(self, home: Path, board: Board):
+        self._shelf, self._board = Shelf(home), board
+        self._history = home / "data" / "history"
+        self._names: list[str] = []
+        self._next = 0.0
+        self.all: list[OwnModel] = []
+
+    def refresh(self, at_once: bool = False) -> bool:
+        """True when the list has changed."""
+        if not at_once and time.monotonic() < self._next:
+            return False
+        self._next = time.monotonic() + LOOK_SECONDS
+        names = self._shelf.names()
+        if names == self._names:
+            return False
+        self._names, known = names, {model.id: model for model in self.all}
+        self.all = [
+            known.get(rule.id) or OwnModel(rule, self._board, self._history)
+            for rule in self._shelf.rules()
+        ]
+        return True
+
+
+class Tester:
+    """The process that tests, started with the first test."""
+
+    def __init__(self, home: Path):
+        self._home, self._process = home, None
+        self._turn = asyncio.Lock()
+
+    async def ask(self, rule: OwnRule, newest: bool, tried: int, tell) -> dict:
+        async with self._turn:
+            if self._process is None or self._process.returncode is not None:
+                self._process = await asyncio.create_subprocess_exec(
+                    sys.executable, "-m", "engine.rule_worker", str(self._home),
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=2**24,
+                )  # fmt: skip
+            process = self._process
+            line = json.dumps({"rule": asdict(rule), "newest": newest, "tried": tried})
+            try:
+                process.stdin.write(f"{line}\n".encode())
+                await process.stdin.drain()
+                while text := await process.stdout.readline():
+                    answer = json.loads(text)
+                    if "report" in answer:
+                        return answer["report"]
+                    if "problem" in answer:
+                        raise CollectorError(answer["problem"])
+                    await tell(answer)
+            except (OSError, ValueError):
+                log.exception("The test process gave no answer")
+            except asyncio.CancelledError:
+                self.close()  # half an answer may still be on its way
+                raise
+            self.close()
+            raise CollectorError("The test stopped before it was done. Try again.")
+
+    def close(self) -> None:
+        if self._process and self._process.returncode is None:
+            self._process.kill()
+        self._process = None
+
+
+class RulesPage:
+    """One browser window talks to `serve`. `choose` puts a rule in both model lists."""
+
+    def __init__(self, home: Path, choose=None):
+        self._shelf, self._tester, self._choose = Shelf(home), Tester(home), choose
+
+    def _state(self) -> dict:
+        tested = self._shelf.tested()
+        rules = [
+            {"id": rule.id, "rule": asdict(rule), "words": rule.text()}
+            for rule in self._shelf.rules()
+        ]
+        return {
+            "rules": rules,
+            "tested": {kind: len(marks) for kind, marks in tested.items()},
+            "earlier": EARLIER,
+        }
+
+    def _opening(self) -> dict:
+        return self._state() | {
+            "conditions": catalogue(),
+            "examples": EXAMPLES,
+            "limits": {
+                "first": FIRST_BAR,
+                "last": LAST_BAR,
+                "newest": NEWEST.year,
+                **{key: [low, high] for key, (_, low, high) in CHOICES.items()},
+            },
+            "can_use": self._choose is not None,
+        }
+
+    async def serve(self, socket: ServerConnection) -> None:
+        async def send(**message) -> None:
+            await socket.send(json.dumps(message, allow_nan=False))
+
+        try:
+            await send(**self._opening())
+            async for text in socket:
+                try:
+                    await self._act(json.loads(text), send)
+                except CollectorError as error:
+                    await send(problem=str(error))
+                except (ValueError, AttributeError, TypeError):
+                    log.warning("The rules page sent something unreadable")
+        except ConnectionClosed:
+            pass
+
+    async def _act(self, action: dict, send) -> None:
+        kind = action.get("type")
+        if kind == "words":  # while you are still changing it
+            try:
+                rule = read(action.get("rule"))
+                await send(words=rule.text(), known=rule.mark in self._shelf.tested()["newest"])
+            except CollectorError as error:
+                await send(unfinished=str(error))
+        elif kind == "test":
+            rule, newest = read(action.get("rule")), action.get("newest") is True
+            tested = self._shelf.tested()
+            if newest and rule.mark not in tested["older"]:
+                raise CollectorError("Test it on the older days first.")
+            # An example that was found by a search has to beat the luck of that whole search.
+            tried = EARLIER if rule.mark in SEARCHED else len({*tested["older"], rule.mark})
+
+            async def tell(progress: dict) -> None:
+                await send(progress=progress)
+
+            await tell({})
+            report = await self._tester.ask(rule, newest, tried, tell)
+            self._shelf.count(rule, "newest" if newest else "older")
+            await send(report=report, words=rule.text(), **self._state())
+        elif kind == "save":
+            rule = self._shelf.save(read(action.get("rule")))
+            await send(saved=rule.id, **self._state())
+        elif kind == "remove":
+            self._shelf.remove(str(action.get("id")))
+            await send(**self._state())
+        elif kind == "use" and self._choose:
+            self._choose(str(action.get("id")))
+            await send(used=str(action.get("id")))
+
+    def close(self) -> None:
+        self._tester.close()
+
+
+async def alone(home: Path, ready, port: int = PORT) -> None:
+    """The page without the rest of the app."""
+    from .server import page
+
+    rules = RulesPage(home)
+
+    def answer(socket: ServerConnection, request: Request) -> Response | None:
+        if request.path == RULES_LIVE:
+            return None
+        if request.path == "/":
+            request.path = "/rules"
+        return page(socket, request)
+
+    own = [f"http://{name}:{port}" for name in (HOST, "localhost")]
+    try:
+        async with serve(rules.serve, HOST, port, process_request=answer, origins=own):
+            ready(own[0])
+            await asyncio.Event().wait()
+    finally:
+        rules.close()
+
+
+def main(arguments: list[str] | None = None) -> int:
+    from .cli import open_window
+
+    parser = argparse.ArgumentParser(prog="my-rules", description="Make and test your own rules")
+    parser.add_argument("--no-window", action="store_true", help="serve the page, do not open it")
+    options = parser.parse_args(arguments)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("websockets").setLevel(logging.WARNING)
+    try:
+        home = collector_config.load().home
+        asyncio.run(alone(home, (lambda url: None) if options.no_window else open_window))
+    except CollectorError as error:
+        print(f"\nStopped: {error}", file=sys.stderr)
+    except OSError as error:
+        print(
+            f"\nStopped: {error}. If the rules page is already open, use that window "
+            f"(http://{HOST}:{PORT}).",
+            file=sys.stderr,
+        )
+    except KeyboardInterrupt:
+        print("\nClosed.", file=sys.stderr)
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

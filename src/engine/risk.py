@@ -24,6 +24,7 @@ class DayRisk:
     full_lots: int
     result: float = 0.0  # rupees made or lost today
     wins_in_a_row: int = 0
+    trades: int = 0
 
     def permission(self, break_even: float) -> Permission | None:
         """None means no more trades today."""
@@ -49,4 +50,5 @@ class DayRisk:
 
     def record(self, rupees: float) -> None:
         self.result += rupees
+        self.trades += 1
         self.wins_in_a_row = self.wins_in_a_row + 1 if rupees > 0 else 0

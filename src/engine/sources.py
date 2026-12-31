@@ -7,7 +7,7 @@ estimated  Real index prices, with option prices worked out by formula.
 import hashlib
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import duckdb
@@ -98,6 +98,18 @@ class IndexBars:
     def stamp(self, name: str, day: date) -> str:
         file = f"{day:%Y-%m}.parquet"
         return stamp(*(folder / n / file for folder in self._folders for n in (name, VIX)))
+
+
+def recent_index_days(history: Path, name: str, today: date) -> dict[date, np.ndarray]:
+    """The days of about a month before `today`, without reading all the years."""
+    months = {f"{today - timedelta(days=back):%Y-%m}" for back in (0, 15, 30)}
+    bars, found = IndexBars(history), {}
+    for path in bars.files(name):
+        if path.stem in months:
+            for day, table in index_days(path).items():
+                if day not in found or _count(table) > _count(found[day]):
+                    found[day] = table
+    return found
 
 
 def _days_in(path: Path) -> set[date]:

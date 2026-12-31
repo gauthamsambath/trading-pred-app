@@ -621,6 +621,8 @@ class Desk:
                 pass  # let it run, or until it touches one of the two
             elif bid >= target:
                 reason = "target"
+            elif not self._uses_trend("sell", name):
+                pass  # its target is fixed, and only the simple trend judges the chance of it
             elif (chance := self._holding(name, held, bid, now)) is not None:
                 worth = chance * (target - bid) - (1 - chance) * (bid - stop)
                 now_ms = int(now.timestamp() * 1000)
@@ -656,9 +658,13 @@ class Desk:
         return (held.entry if self._protected(name, held) else stop), target
 
     def _first_levels(self, held: Position, name: str) -> tuple[float, float | None]:
-        if name == PAPER and (own := self._exits.get(held.index)):
-            target = None if own.target is None else held.entry + own.target
-            return max(held.entry - own.stop, 0.05), target
+        # One of your own rules, chosen for selling, brings the stop and target it was tested with.
+        own = [m for m in self._sellers(name, held) if hasattr(m, "levels")]
+        if own:
+            return own[0].levels(held)
+        if name == PAPER and (fixed := self._exits.get(held.index)):
+            target = None if fixed.target is None else held.entry + fixed.target
+            return max(held.entry - fixed.stop, 0.05), target
         s = self.live[held.index].board.settings
         runs = self._rides(name) or not self._uses_trend("sell", name)
         target = None if runs else held.entry + s.target_points

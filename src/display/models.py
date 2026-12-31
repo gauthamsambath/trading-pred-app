@@ -25,6 +25,7 @@ from engine.risk import DayRisk
 from engine.rules import fill
 
 from .board import Board
+from .own import OwnModels
 from .pair import Brain, load_brains
 from .trial import LAST_BAR, RULES, Rule
 
@@ -36,15 +37,16 @@ AGREE_MINUTES = 5  # in strict Mixed, how far apart two models may say buy
 TREND_NAME = "Simple trend"
 BUY_TEXT = {
     TREND: "Buys when its confidence is at or above the line for two full minutes. Not proven.",
-    MIXED: "Asks every buy model and takes the average: the simple trend’s own percentage, and "
-    "100% for yes or 0% for no from the others. Buys when it reaches "
+    MIXED: "Asks every buy model except your own rules, and takes the average: the simple trend’s "
+    "own percentage, and 100% for yes or 0% for no from the others. Buys when it reaches "
     f"{AVERAGE_LINE * 100:.0f}% and beats the other side. Not proven.",
     STRICT: f"Buys when two or more buy models want the same side within {AGREE_MINUTES} minutes "
-    "and none wants the other. In past tests this was not proven to beat one model alone.",
+    "and none wants the other. Your own rules are not asked. In past tests this was not proven to "
+    "beat one model alone.",
 }
 SELL_TEXT = {
     TREND: "Fixed rules: the target if there is one, and the after-buy guide when that is on.",
-    MIXED: "Asks every after-buy model. One is enough to sell.",
+    MIXED: "Asks every after-buy model except your own rules. One is enough to sell.",
 }
 # How many past buys ended in profit after charges, and how many there were, with each model alone:
 # Nifty 50 on real option prices, 3 March 2023 to 28 December 2026, each held to a 12-point stop or
@@ -183,13 +185,19 @@ class Models:
         brains: dict[str, Brain] | None = None,
         file: Path | None = None,
         boards: Sequence[Board] = (),
+        home: Path | None = None,
     ):
-        """With a `file`, the choice is remembered when the app is closed."""
+        """With a `file`, the choice is remembered when the app is closed. With a `home`, the
+        rules you made yourself are in both lists."""
         brains = brains or {}
         self._buyers = [*map(RuleModel, RULES), *(TrainedBuy(k, b) for k, b in brains.items())]
         # The sell rules were only tested on Nifty 50.
         self._sellers = [SellRules(board) for board in boards if board.index.id == "NIFTY"]
         self._sellers += [TrainedSell(k, b) for k, b in brains.items()]
+        nifty = [board for board in boards if board.index.id == "NIFTY"]
+        self._own = OwnModels(home, nifty[0]) if home and nifty else None
+        if self._own:
+            self._own.refresh()
         self.chosen = {"buy": TREND, "sell": TREND}
         self._file, self._saver = file, Saver()
         if file and file.exists():
@@ -201,7 +209,8 @@ class Models:
                 log.warning("The models in %s are not all here, so check the choice", file.name)
 
     def _all(self, kind: str) -> list:
-        return self._buyers if kind == "buy" else self._sellers
+        own = self._own.all if self._own else []
+        return [*(self._buyers if kind == "buy" else self._sellers), *own]
 
     def choose(self, kind, value, save: bool = True) -> None:
         if kind not in ("buy", "sell") or value not in {o["id"] for o in self.options(kind)}:
@@ -218,7 +227,10 @@ class Models:
     def options(self, kind: str) -> list[dict]:
         texts = BUY_TEXT if kind == "buy" else SELL_TEXT
         rows = [(TREND, TREND_NAME, texts[TREND])]
-        rows += [(m.id, m.name, m.text) for m in self._all(kind)]
+        for m in self._all(kind):
+            rows.append(
+                (m.id, m.name, getattr(m, "sell_text", m.text) if kind == "sell" else m.text)
+            )
         mixed = "Mixed: average of all models" if kind == "buy" else "Mixed: any one model"
         rows += [(MIXED, mixed, texts[MIXED])]
         if kind == "buy":
@@ -236,7 +248,7 @@ class Models:
         return [m for m in known if m.id == chosen]
 
     def names(self, ids: list[str]) -> str:
-        known = {TREND: TREND_NAME} | {m.id: m.name for m in (*self._buyers, *self._sellers)}
+        known = {TREND: TREND_NAME} | {m.id: m.name for m in (*self._buyers, *self._all("sell"))}
         *most, last = [known[i] for i in ids] or [""]
         return f"{', '.join(most)} and {last}" if most else last
 
@@ -250,6 +262,15 @@ class Models:
 
     def retry(self) -> None:
         self._saver.retry()
+        self.look_again()
+
+    def look_again(self, at_once: bool = False) -> None:
+        """Take in the rules saved or removed on the rules page."""
+        if self._own and self._own.refresh(at_once):
+            for kind, value in self.chosen.items():
+                if value not in {o["id"] for o in self.options(kind)}:
+                    log.warning("Your chosen rule was removed, so %s is used", TREND_NAME)
+                    self.choose(kind, TREND)
 
 
 def on_this_computer(home: Path, boards: list[Board]) -> dict[str, Brain]:

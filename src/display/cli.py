@@ -108,8 +108,8 @@ async def show(config: Config, window: bool) -> str | None:
         record,
         zerodha,
         ride=let_winners_run(config.home),
+        models=Models(brains, folder / "models.json", boards, config.home),
         exits=paper_exits(config.home),
-        models=Models(brains, folder / "models.json", boards),
         recommended=Recommended.read(signals),
     )
     chart = Chart(desk, "Simulated prices" if config.mock else "Live Upstox prices", api)
@@ -131,6 +131,7 @@ async def show(config: Config, window: bool) -> str | None:
         auto=auto,
         guide=guide,
         trials=trials,
+        home=config.home,
         patterns=patterns,
     )
     async with asyncio.TaskGroup() as tasks:
