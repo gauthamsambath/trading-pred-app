@@ -130,7 +130,11 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 250px minmax(0, 1fr)
 .rung[data-k="target"] { transform: translateY(100%); }
 .rung[data-k="stop"] { transform: none; }
 #now { position: absolute; left: 50%; margin-left: -30px; right: 0; height: 0; border-top: 4px solid var(--ink); transition: bottom .3s; }
-#now b { position: absolute; right: 0; top: -17px; background: var(--ink); color: var(--bg); padding: 3px 8px; border-radius: 6px; font: 600 20px/1.2 var(--signs); }
+#now b { position: absolute; right: 0; top: -31px; background: var(--ink); color: #fff; padding: 5px 9px; border-radius: 6px; font: 700 28px/1.1 var(--signs); text-align: right; }
+#now[data-tone=""] b { color: var(--bg); }
+#now[data-tone="gain"] b { background: var(--buy); }
+#now[data-tone="loss"] b { background: var(--sell); }
+#now small { display: block; font: 500 16px/1.2 var(--words); }
 
 #lower { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px 32px; margin-top: 18px; }
 figure { margin: 0; }
@@ -216,7 +220,8 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #exit p span { display: block; font-size: 17px; }
 #exit small { display: block; font-size: 14px; }
 #exit .numbers { text-align: right; }
-#exit .numbers b { display: block; font: 600 26px/1.15 var(--signs); }
+#exit .numbers b { display: block; font: 700 38px/1.1 var(--signs); }
+#exit .numbers strong { display: block; font-size: 17px; }
 #exit button { background: #fff; color: #15171a; border-color: #fff; min-height: 52px; font-size: 18px; }
 #exit button:disabled { opacity: .6; cursor: default; }
 

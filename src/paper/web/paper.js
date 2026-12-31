@@ -4,6 +4,7 @@
   const $ = (id) => document.getElementById(id);
   const number = (v, digits = 0) => v == null ? "–" : v.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   const rupees = (v) => `${Math.round(v) === 0 ? "" : v < 0 ? "−" : "+"}₹${number(Math.abs(Math.round(v)))}`;
+  const percent = (v) => { const n = Math.round(v * 10) / 10; return `${n === 0 ? "" : n < 0 ? "−" : "+"}${Math.abs(n).toFixed(1)}%`; };
   const tone = (v) => (Math.round(v) > 0 ? "gain" : Math.round(v) < 0 ? "loss" : "");
   const title = (side, strike) => `${side === "call" ? "Call" : "Put"} ${number(strike)}`;
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
@@ -152,7 +153,7 @@
     $("holding").hidden = !h;
     if (h) {
       put($("heldName"), `Holding ${title(h.side, h.strike)}, ${h.lots} ${h.lots > 1 ? "lots" : "lot"}`);
-      put($("heldResult"), rupees(h.rupees));
+      put($("heldResult"), `${percent(h.percent)}, ${rupees(h.rupees)}`);
       put($("heldText"), `After charges. You paid ₹${number(h.paid, 2)} and it sells for ₹${number(h.bid, 2)} now.`);
       $("sellAll").disabled = state.waiting;
     }

@@ -71,8 +71,9 @@ BY_HAND = (
     "Whatever you still hold is sold just before the close."
 )
 BY_HAND_EXITS = (
-    "The stop and the target sell at once by themselves. For the rest you do the selling: at the "
-    "10% day loss the screen only says SELL. Whatever you still hold is sold just before the close."
+    "The stop, and a target if there is one, sell at once by themselves. For the rest you do "
+    "the selling: at the 10% day loss the screen only says SELL. Whatever you still hold is sold "
+    "just before the close."
 )
 
 
