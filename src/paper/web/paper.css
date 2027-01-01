@@ -6,12 +6,23 @@
 #reset span { display: flex; gap: 6px; }
 #reset button { flex: none; }
 #note { margin: 12px 0 0; padding: 10px 14px; border-radius: 6px; background: var(--panel); }
-#desk { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(300px, 1fr); gap: 28px; align-items: start; }
+#desk { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr); gap: 28px; align-items: start; }
 #chain th, #chain td { text-align: center; padding: 3px 4px; vertical-align: middle; }
 #chain td.strike { font-weight: 600; }
 #chain tr.middle td.strike { background: var(--ink); color: var(--bg); border-radius: 6px; }
 #chain button { width: 100%; min-height: 38px; padding: 0 6px; }
 #chain button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+#chain td.oi { position: relative; padding: 3px 8px; font-size: 15px; line-height: 1.25; }
+#chain td.oi i { position: absolute; inset: 5px auto 5px 0; background: var(--panel); border-radius: 3px; }
+#chain .strike ~ td.oi i { inset: 5px 0 5px auto; }
+#chain td.oi span, #chain td.oi small { position: relative; display: block; }
+#chain td.oi small { color: var(--soft); font-size: 13px; }
+#chain td.oi.most span { font-weight: 700; }
+#chain td.oi.most i { background: var(--rule); }
+#chain.short .oi { display: none; }
+#interest { margin-top: 12px; }
+#interest p { margin: 0 0 4px; }
+#interest .how { color: var(--soft); font-size: 14px; margin-top: 8px; }
 #order, #holding { background: var(--panel); border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; display: grid; gap: 12px; }
 #holding p { margin: 0; }
 #holding { background: var(--hold); color: #fff; }
@@ -37,4 +48,6 @@ input:disabled { opacity: .5; }
 .trial p { margin: 0; }
 .trial p:last-child { flex: none; text-align: right; }
 .trial small { color: var(--soft); display: block; }
-@media (max-width: 760px) { #desk { grid-template-columns: minmax(0, 1fr); } #reset { margin-left: 0; } }
+#prices { overflow-x: auto; }
+@media (max-width: 1000px) { #desk { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { #reset { margin-left: 0; } }

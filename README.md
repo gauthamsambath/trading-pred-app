@@ -341,6 +341,7 @@ Press **Open paper trading** on the signal screen. It is a pretend trading accou
 
 - **Prices:** an order fills two seconds after you press the button. Buying pays the sellers' prices and selling gets the buyers' prices, using all five levels when the order is large. Zerodha's charges are taken off.
 - **Orders:** market or limit. You can buy options and sell what you hold, one option at a time. It does not write options.
+- **Open interest and volume:** the table shows both for every strike, in lakh units, with the change in open interest since yesterday's close. The line below it says where they are largest among all strikes with live prices. This is for you to read. It is not a signal and changes no signal. A replay does not show them.
 - **End of the day:** SELL shows 3 minutes before the options stop trading, and buying stops. Anything still held is sold 1 minute before they stop: at 3:44 pm, or at 3:29 pm on their expiry day.
 - **Reset** starts again with any amount you type.
 - **Not the same as real trading:** your order does not move the market, never waits in a queue and is never rejected by a broker. Expect real results to be a little worse.

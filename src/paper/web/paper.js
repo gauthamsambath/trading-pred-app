@@ -5,6 +5,12 @@
   const number = (v, digits = 0) => v == null ? "–" : v.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   const rupees = (v) => `${Math.round(v) === 0 ? "" : v < 0 ? "−" : "+"}₹${number(Math.abs(Math.round(v)))}`;
   const percent = (v) => { const n = Math.round(v * 10) / 10; return `${n === 0 ? "" : n < 0 ? "−" : "+"}${Math.abs(n).toFixed(1)}%`; };
+  /* Units in lakh, as Indian option tables show them. */
+  const lakh = (v, signed = false) => {
+    if (v == null) return "–";
+    const n = Math.abs(v) / 1e5, digits = n >= 100 ? 0 : n >= 1 || n === 0 ? 1 : 2, text = number(n, digits);
+    return `${!signed || Number(n.toFixed(digits)) === 0 ? "" : v < 0 ? "−" : "+"}${text}`;
+  };
   const tone = (v) => (Math.round(v) > 0 ? "gain" : Math.round(v) < 0 ? "loss" : "");
   const title = (side, strike) => `${side === "call" ? "Call" : "Put"} ${number(strike)}`;
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
@@ -66,14 +72,26 @@
       body.dataset.first = state.chain[0]?.strike;
       body.replaceChildren(...state.chain.map(({ strike }) => {
         const buy = (side) => make("td", {}, make("button", { type: "button", onclick: () => pick(side, strike) }));
-        return make("tr", {}, make("td"), buy("call"), make("td", { className: "strike", textContent: number(strike) }), buy("put"), make("td"));
+        const more = () => [make("td", { className: "oi" }, make("i"), make("span"), make("small")), make("td", { className: "oi" }, make("i"), make("span"))];
+        return make("tr", {}, ...more(), make("td"), buy("call"), make("td", { className: "strike", textContent: number(strike) }), buy("put"), make("td"), ...more().reverse());
       }));
     }
+    $("chain").classList.toggle("short", !state.interest);
+    const most = (side, what) => Math.max(0, ...state.chain.map((row) => row[side]?.[what] ?? 0));
+    const top = Object.fromEntries(["call", "put"].map((side) => [side, { interest: most(side, "interest"), traded: most(side, "traded") }]));
     state.chain.forEach((row, n) => {
-      const [callBid, callBuy, , putBuy, putBid] = body.rows[n].cells;
+      const [callHeld, callTraded, callBid, callBuy, , putBuy, putBid, putTraded, putHeld] = body.rows[n].cells;
       body.rows[n].className = row.middle ? "middle" : "";
       put(callBid, number(row.call?.bid, 2));
       put(putBid, number(row.put?.bid, 2));
+      for (const [cell, side, what] of [[callHeld, "call", "interest"], [callTraded, "call", "traded"], [putTraded, "put", "traded"], [putHeld, "put", "interest"]]) {
+        const [bar, text, change] = cell.children, units = row[side]?.[what];
+        // Calls and puts share one scale, so their bars can be compared.
+        bar.style.width = `${100 * (units ?? 0) / (Math.max(top.call[what], top.put[what]) || 1)}%`;
+        put(text, lakh(units));
+        cell.classList.toggle("most", units > 0 && units === top[side][what]);
+        if (change) put(change, row[side]?.added == null ? "" : lakh(row[side].added, true));
+      }
       for (const [cell, side] of [[callBuy, "call"], [putBuy, "put"]]) {
         const button = cell.firstElementChild;
         put(button, number(row[side]?.ask, 2));
@@ -82,6 +100,17 @@
         button.setAttribute("aria-pressed", picked?.side === side && picked.strike === row.strike);
       }
     });
+  }
+
+  /* Says in words where open interest is largest. */
+  function interest() {
+    const all = state.interest, name = state.name;
+    $("interest").hidden = !all;
+    if (!all) return;
+    const { call, put: puts } = all;
+    put($("interestMost"), `Most open interest in the ${all.strikes} strikes nearest ${name}: calls at ${number(call.strike)} (${lakh(call.units)} lakh), puts at ${number(puts.strike)} (${lakh(puts.units)} lakh).`);
+    const grown = [["calls", call.added], ["puts", puts.added]].filter(([, a]) => a).map(([side, a]) => `${side} at ${number(a.strike)} (${lakh(a.units, true)} lakh)`);
+    put($("interestAdded"), grown.length ? `Grown most since yesterday: ${grown.join(", ")}.` : "");
   }
 
   function orders() {
@@ -150,6 +179,7 @@
     $("result").className = tone(a.result);
     put($("cash"), `₹${number(a.cash)}`);
     chain();
+    interest();
     $("holding").hidden = !h;
     if (h) {
       put($("heldName"), `Holding ${title(h.side, h.strike)}, ${h.lots} ${h.lots > 1 ? "lots" : "lot"}`);

@@ -1,8 +1,10 @@
 """The paper account, and the signal screen following its trades."""
 
+import asyncio
 import json
 from datetime import date, timedelta
 
+import httpx
 import pytest
 from test_display import DAY, SPOT, START, TwoIndexes
 
@@ -11,6 +13,7 @@ from collector.config import CollectorError
 from collector.upstox.instruments import Instrument
 from display.board import Board
 from display.desk import Desk
+from display.interest import _fetch
 from display.record import Recorder, untested_signals
 from engine.costs import round_trip
 from engine.journal import read_trades
@@ -354,3 +357,37 @@ def test_a_trade_left_open_when_the_app_closed_is_finished_the_next_day(tmp_path
         assert saved["position"] is None
         assert trade["rupees"] == pytest.approx(account.opening - 80_000)
         assert trade["bars"] in ([10, 19], [10, 20])
+
+
+def test_the_table_shows_open_interest_and_what_was_added_today(tmp_path):
+    both = Both(tmp_path)
+    both.tick(1, 63_350.0)
+    now = START + timedelta(minutes=1)
+    assert both.paper.snapshot(now)["interest"] is None  # these prices came without it
+
+    board, rows = both.board, []
+    for key, (is_put, strike) in board._places.items():
+        held = 900_000.0 if strike == (63_000 if is_put else 64_500) else 300_000.0
+        rows.append({"key": key, "price": 100.0, "volume": 600, "open_interest": held})
+    board.update(rows, now)
+    both.paper.act({"type": "index", "value": "BANKNIFTY"}, now)
+    state = both.paper.snapshot(now)
+    # 64,500 is outside the table, and counts all the same.
+    assert state["interest"]["call"] == {"strike": 64_500, "units": 900_000, "added": None}
+    row = next(r for r in state["chain"] if r["strike"] == 63_000)
+    assert (row["put"]["interest"], row["put"]["traded"]) == (900_000, 600)
+    assert row["put"]["added"] is None
+
+    class Api:
+        async def interest_before(self, key, day):
+            if key == "CE63000.0":
+                request = httpx.Request("GET", "http://x")
+                raise httpx.HTTPStatusError("", request=request, response=httpx.Response(400))
+            return 250_000.0
+
+    asyncio.run(_fetch(Api(), board, 0))
+    board.update([{"key": "PE63000.0", "price": 101.0}], now)  # a short update keeps the numbers
+    state = both.paper.snapshot(now)
+    row = next(r for r in state["chain"] if r["strike"] == 63_000)
+    assert (row["put"]["added"], row["call"]["added"]) == (650_000, None)
+    assert state["interest"]["put"]["added"] == {"strike": 63_000, "units": 650_000}

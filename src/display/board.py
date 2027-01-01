@@ -28,6 +28,8 @@ class Quote:
     seen: datetime
     bids: list[tuple[float, int]] = field(default_factory=list)  # best first, as (price, units)
     asks: list[tuple[float, int]] = field(default_factory=list)
+    traded: float | None = None  # units since the open
+    interest: float | None = None  # open interest, in units
 
     @property
     def sell_at(self) -> float:
@@ -62,6 +64,7 @@ class Board:
         self.lot_size: int = chain[0].lot_size
         self.strikes = sorted({o.strike for o in chain})
         self._quotes: dict[tuple[bool, float], Quote] = {}
+        self.earlier_interest: dict[str, float | None] = {}  # by key, when yesterday ended
         self.spot: float | None = None
         self.spot_seen: datetime | None = None
         self.previous_close: float | None = None
@@ -101,6 +104,8 @@ class Board:
                 if 0 <= self.bar(now) < self._minutes:
                     self._vix[self.bar(now)] = price
             elif key in self._places:
+                before = self._quotes.get(self._places[key])
+                traded, interest = row.get("volume"), row.get("open_interest")
                 quote = Quote(
                     price,
                     row.get("bid_price_1"),
@@ -108,6 +113,8 @@ class Board:
                     now,
                     _levels(row, "bid"),
                     _levels(row, "ask"),
+                    before.traded if traded is None and before else traded,
+                    before.interest if interest is None and before else interest,
                 )
                 self._quotes[self._places[key]] = quote
                 self._option_seen = now

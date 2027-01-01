@@ -27,9 +27,14 @@
 </section>
 
 <div id="desk">
-  <section aria-label="Option prices">
-    <table id="chain"><thead><tr><th colspan="2">Call</th><th>Strike</th><th colspan="2">Put</th></tr>
-      <tr><th>Sell at</th><th>Buy at</th><th></th><th>Buy at</th><th>Sell at</th></tr></thead><tbody></tbody></table>
+  <section id="prices" aria-label="Option prices">
+    <table id="chain"><thead><tr><th class="oi" colspan="2"></th><th colspan="2">Call</th><th>Strike</th><th colspan="2">Put</th><th class="oi" colspan="2"></th></tr>
+      <tr><th class="oi">Open interest</th><th class="oi">Traded today</th><th>Sell at</th><th>Buy at</th><th></th><th>Buy at</th><th>Sell at</th><th class="oi">Traded today</th><th class="oi">Open interest</th></tr></thead><tbody></tbody></table>
+    <div id="interest" hidden>
+      <p id="interestMost"></p>
+      <p id="interestAdded"></p>
+      <p class="how">Open interest and traded are in lakh units (1 lakh = 1,00,000). The small number is the change in open interest since yesterday. Longer bars are larger, and the largest in each column is bold. Many traders expect the index to slow down near the strikes with the most open interest. That is a common reading, not a buy or sell signal, and our tests have not proven that it helps.</p>
+    </div>
   </section>
   <div>
     <section id="holding" hidden>

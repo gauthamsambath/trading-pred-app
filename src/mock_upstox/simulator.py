@@ -94,6 +94,7 @@ class Quote:
     volume: int = 0
     turnover: float = 0.0
     open_interest: int = 0
+    earlier_interest: int = 0  # when yesterday ended
     iv: float = 0.0
     greeks: Greeks | None = None
     bids: list[tuple[float, int]] = field(default_factory=list)
@@ -196,6 +197,7 @@ class Simulator:
             elif contract.kind == "FUT":
                 lots = 50_000 * self._nearness(contract)
                 quote.open_interest = contract.lot * int(lots)
+            quote.earlier_interest = quote.open_interest
             self.quotes[contract.key] = quote
             self._requote(quote, now)
 

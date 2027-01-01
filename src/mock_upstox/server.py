@@ -394,7 +394,15 @@ class MockUpstox:
         contract, close = quote.contract, quote.previous_close
         today = self.simulator.day
         return past.candles(
-            key, contract.kind, contract.lot, close, today, start, end, daily=unit == "days"
+            key,
+            contract.kind,
+            contract.lot,
+            close,
+            today,
+            start,
+            end,
+            unit == "days",
+            quote.earlier_interest,
         )
 
     # Practice controls

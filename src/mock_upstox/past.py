@@ -36,7 +36,7 @@ def _day(key: str, day: date, end: float, kind: str, lot: int) -> list[Candle]:
 
 def candles(
     key: str, kind: str, lot: int, last_close: float, today: date, first: date, last: date,
-    daily: bool,
+    daily: bool, interest: int = 0,
 ) -> list[list]:  # fmt: skip
     """Newest first, as Upstox sends them. `last_close` is where the day before today ended."""
     result, close = [], last_close
@@ -52,7 +52,7 @@ def candles(
                 highs, lows = [c[2] for c in found], [c[3] for c in found]
                 prices = [found[0][1], max(highs), min(lows), found[-1][4]]
                 result.append(
-                    [market.at(day, 0, 0).isoformat(), *prices, sum(c[5] for c in found), 0]
+                    [market.at(day, 0, 0).isoformat(), *prices, sum(c[5] for c in found), interest]
                 )
             else:
                 start = market.at(day, 9, 15)
