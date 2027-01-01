@@ -27,6 +27,8 @@ from .desk import Desk
 from .guide import Guide
 from .own import RULES_LIVE, RulesPage
 from .patterns import Patterns
+from .strategies import LIVE as STRATEGIES_LIVE
+from .strategies import Strategies, StrategiesPage
 from .trial import Trials
 
 log = logging.getLogger("display")
@@ -46,6 +48,9 @@ PAGES = {
     "/rules": (WEB / "rules.html", "text/html"),
     "/rules.css": (WEB / "rules.css", "text/css"),
     "/rules.js": (WEB / "rules.js", "text/javascript"),
+    "/strategies": (WEB / "strategies.html", "text/html"),
+    "/strategies.css": (WEB / "strategies.css", "text/css"),
+    "/strategies.js": (WEB / "strategies.js", "text/javascript"),
     "/trade.js": (WEB / "trade.js", "text/javascript"),
     "/exit.js": (WEB / "exit.js", "text/javascript"),
     "/patterns.js": (WEB / "patterns.js", "text/javascript"),
@@ -68,7 +73,7 @@ REFRESH_SECONDS = 0.5
 
 
 def page(_: ServerConnection, request: Request) -> Response | None:
-    if urlsplit(request.path).path in (SIGNALS, PAPER, CHART, RULES_LIVE):
+    if urlsplit(request.path).path in (SIGNALS, PAPER, CHART, RULES_LIVE, STRATEGIES_LIVE):
         return None  # carry on and open the live connection
     if request.path not in PAGES:
         return Response(http.HTTPStatus.NOT_FOUND, "Not Found", Headers(), b"")
@@ -106,9 +111,14 @@ class Screen:
         home: Path | None = None,
         patterns: Patterns | None = None,
         alerts: Alerts | None = None,
+        strategies: Strategies | None = None,
     ):
-        """With a `home`, the page for making your own rules is there too."""
+        """With a `home`, the pages for your own rules and strategies are there too."""
         self._rules = RulesPage(home, self._use_rule) if home else None
+        self._strategies = strategies
+        self._strategies_page = (
+            StrategiesPage(home, self._rules.tester, strategies, clock) if home else None
+        )
         self._chart, self._own_auto = chart, auto
         self._own_guide, self._own_trials, self._own_desk = guide, trials, desk
         self._own_patterns, self._alerts = patterns, alerts
@@ -230,6 +240,9 @@ class Screen:
         if path == RULES_LIVE and self._rules:
             await self._rules.serve(socket)
             return
+        if path == STRATEGIES_LIVE and self._strategies_page:
+            await self._strategies_page.serve(socket)
+            return
         is_chart = self._chart is not None and urlsplit(path).path == CHART
         if path not in self._parts and not is_chart:
             return
@@ -266,6 +279,8 @@ class Screen:
             self._patterns.update(self._clock())
         if self._trials:
             self._trials.update(self._clock())
+        if self._strategies:
+            self._strategies.update(self._clock())
         if self._alerts:
             self._alerts.update(self._clock())
 

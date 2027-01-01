@@ -17,6 +17,7 @@ from paper.fills import BUY
 
 from .desk import Desk
 from .phone import Phone
+from .strategies import Strategies
 from .trial import Trial, Trials, results
 
 log = logging.getLogger("display")
@@ -36,10 +37,15 @@ class Alert:
 
 class Alerts:
     def __init__(
-        self, desk: Desk, trials: Trials, file: Path | None = None, phone: Phone | None = None
+        self,
+        desk: Desk,
+        trials: Trials,
+        file: Path | None = None,
+        phone: Phone | None = None,
+        strategies: Strategies | None = None,
     ):
         """With a `file`, what you want to hear about is remembered when the app is closed."""
-        self._phone = phone
+        self._phone, self._strategies = phone, strategies
         self._desk, self._trials, self._file = desk, trials, file
         self._saver = Saver()
         self.wants = {"rules": True, "screen": False}
@@ -73,6 +79,10 @@ class Alerts:
         self._saver.retry()
         for trial in self._trials.all:
             self._trial(trial, now)
+        if self._strategies:
+            told, self._strategies.news = self._strategies.news, []
+            for news in told:
+                self._tell("rules", news.title, news.text, now, news.more)
         self._screen(now)
 
     def _tell(self, kind: str, title: str, text: str, now: datetime, more: str = "") -> None:

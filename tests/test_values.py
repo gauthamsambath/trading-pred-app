@@ -526,7 +526,7 @@ def test_the_page_checks_the_dates_and_counts_a_look_at_the_newest_days(tmp_path
     async def send(**message):
         sent.append(message)
 
-    page._tester.test, page._tester.look = test, look
+    page.tester.test, page.tester.look = test, look
     mine = asdict(rule())
 
     def ask(period):

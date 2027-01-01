@@ -277,6 +277,10 @@ class Tester:
         asked = {"rule": asdict(rule), "newest": newest, "tried": tried, "period": period}
         return await self._ask(asked, "report", tell)
 
+    async def strategy(self, asked: dict, tell) -> dict:
+        """The report on a strategy of several options."""
+        return await self._ask(asked, "report", tell)
+
     async def look(self, trade: dict, tell) -> dict:
         """The prices of the day of one trade."""
         return await self._ask({"look": trade}, "chart", tell)
@@ -318,7 +322,8 @@ class RulesPage:
     """One browser window talks to `serve`. `choose` puts a rule in both model lists."""
 
     def __init__(self, home: Path, choose=None):
-        self._shelf, self._tester, self._choose = Shelf(home), Tester(home), choose
+        self._shelf, self._choose = Shelf(home), choose
+        self.tester = Tester(home)  # the page for strategies of several options uses it too
 
     def _state(self) -> dict:
         tested = self._shelf.tested()
@@ -373,7 +378,7 @@ class RulesPage:
                 await send(unfinished=str(error))
         elif kind == "test":
             rule, newest = read(action.get("rule")), action.get("newest") is True
-            period = _period(action.get("period"))
+            period = period_from(action.get("period"))
             if period:  # a look at the newest days counts as one, however they were chosen
                 newest = not period[1] or date.fromisoformat(period[1]) >= NEWEST
             tested = self._shelf.tested()
@@ -387,7 +392,7 @@ class RulesPage:
                 await send(progress=progress)
 
             await tell({})
-            report = await self._tester.test(rule, newest, tried, tell, period)
+            report = await self.tester.test(rule, newest, tried, tell, period)
             self._shelf.count(rule, "newest" if newest else "older")
             await send(report=report, words=rule.text(), **self._state())
         elif kind == "look":
@@ -401,7 +406,7 @@ class RulesPage:
             async def quiet(_) -> None:
                 pass
 
-            await send(chart=await self._tester.look(trade, quiet))
+            await send(chart=await self.tester.look(trade, quiet))
         elif kind == "save":
             rule = self._shelf.save(read(action.get("rule")))
             await send(saved=rule.id, **self._state())
@@ -416,10 +421,10 @@ class RulesPage:
             await send(used=str(action.get("id")))
 
     def close(self) -> None:
-        self._tester.close()
+        self.tester.close()
 
 
-def _period(given) -> list[str | None] | None:
+def period_from(given) -> list[str | None] | None:
     """The first and last day to test, or None for the usual days."""
     if not given or not any(given):
         return None
@@ -436,11 +441,16 @@ def _period(given) -> list[str | None] | None:
 async def alone(home: Path, ready, port: int = PORT) -> None:
     """The page without the rest of the app."""
     from .server import page
+    from .strategies import LIVE, StrategiesPage
 
     rules = RulesPage(home)
+    strategies = StrategiesPage(home, rules.tester)
+
+    async def talk(socket: ServerConnection) -> None:
+        await (strategies if socket.request.path == LIVE else rules).serve(socket)
 
     def answer(socket: ServerConnection, request: Request) -> Response | None:
-        if request.path == RULES_LIVE:
+        if request.path in (RULES_LIVE, LIVE):
             return None
         if request.path == "/":
             request.path = "/rules"
@@ -448,7 +458,7 @@ async def alone(home: Path, ready, port: int = PORT) -> None:
 
     own = [f"http://{name}:{port}" for name in (HOST, "localhost")]
     try:
-        async with serve(rules.serve, HOST, port, process_request=answer, origins=own):
+        async with serve(talk, HOST, port, process_request=answer, origins=own):
             ready(own[0])
             await asyncio.Event().wait()
     finally:
