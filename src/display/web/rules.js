@@ -8,7 +8,7 @@
   const tone = (v) => (Math.round(v) > 0 ? "gain" : Math.round(v) < 0 ? "loss" : "");
   const percent = (v) => `${Math.round(100 * v)}%`;
   const date = (text) => new Date(`${text}T00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-  const NUMBERS = ["confirm", "most", "stop", "target", "trail", "hold"], TICKS = ["flip", "average"];
+  const NUMBERS = ["confirm", "most", "stop", "target", "trail", "trail_after", "hold"], TICKS = ["flip", "average"];
   const SIDE_TEXT = {
     both: "Write the conditions for the call. The put is bought when everything is the other way round.",
     call: "Buys only when the conditions are true, and never a put.",
@@ -45,8 +45,8 @@
     for (const key of TICKS) $(key).checked = rule[key];
     $("first").value = toTime(rule.first);
     $("last").value = toTime(rule.last);
-    drawParts();
-    changed();
+    drawStrike(); drawUnit();
+    redraw();
     drawResult();
   }
 
@@ -58,35 +58,208 @@
     if (report) drawResult();
   }
 
-  function drawParts() {
-    $("when").replaceChildren(...rule.when.map((part, place) => {
-      const kind = setup.conditions.find((c) => c.id === part.what);
-      const line = make("p", { className: "line" });
-      for (const piece of kind.ways.find((w) => w.id === part.way).text.split(/(\{\w+\})/)) {
-        const field = kind.fields.find((f) => `{${f.id}}` === piece);
-        if (!field) { line.append(piece); continue; }
-        const label = `${kind.name}: ${field.unit || field.id}`;
-        const box = field.choices.length
-          ? make("select", { ariaLabel: label }, ...field.choices.map((v) => make("option", { value: v, textContent: v })))
-          : make("input", { inputMode: "decimal", ariaLabel: label, title: `${field.low} to ${field.high}` });
-        box.value = part[field.id];
-        box.oninput = () => { part[field.id] = typed(box); changed(); };
-        line.append(box);
-      }
-      const other = kind.ways.find((w) => w.id !== part.way);
-      const turn = make("button", { type: "button", textContent: "Other way", title: "Turn this condition round", onclick: () => { part.way = other.id; drawParts(); changed(); } });
-      const remove = make("button", { type: "button", textContent: "Remove", ariaLabel: `Remove ${kind.name}`, onclick: () => { rule.when.splice(place, 1); drawParts(); changed(); } });
-      return make("div", { className: "part" }, make("div", { className: "head" }, make("b", { textContent: kind.name }), make("span", {}, turn, remove)), line, make("small", { textContent: kind.help }));
-    }));
+  // The conditions. Each card changes its own part of the rule and then draws the list again.
+
+  const redraw = () => { drawParts(); changed(); };
+  const typedBox = (label, title, get, set, after) => {
+    const box = make("input", { inputMode: "decimal", ariaLabel: label, title });
+    box.value = get() ?? "";
+    box.oninput = () => { set(typed(box)); changed(); };
+    if (after) box.onchange = after;
+    return box;
+  };
+  const chooser = (label, options, value, set) => {
+    const box = make("select", { ariaLabel: label }, ...options.map((o) => make("option", { value: o.id, textContent: o.name })));
+    box.value = value;
+    box.onchange = () => { set(options.find((o) => String(o.id) === box.value).id); redraw(); };
+    return box;
+  };
+  const small = (textContent, title, onclick) => make("button", { type: "button", textContent, title, onclick });
+
+  function ready(part, kind) {
+    const line = make("p", { className: "line" });
+    for (const piece of kind.ways.find((w) => w.id === part.way).text.split(/(\{\w+\})/)) {
+      const field = kind.fields.find((f) => `{${f.id}}` === piece);
+      if (!field) { line.append(piece); continue; }
+      const label = `${kind.name}: ${field.unit || field.id}`;
+      const set = (v) => { part[field.id] = v; };
+      line.append(field.choices.length
+        ? chooser(label, field.choices.map((v) => ({ id: v, name: v })), part[field.id], set)
+        : typedBox(label, `${field.low} to ${field.high}`, () => part[field.id], set));
+    }
+    return line;
   }
+
+  // Comparing any two values
+
+  const valueOf = (id) => setup.parts.values.find((v) => v.id === id);
+  function fresh(given, like) {
+    if (given.id === "number") return { id: "number", value: given.value ?? 0 };
+    const kind = valueOf(given.id), value = { id: kind.id };
+    if (kind.lines.length) value.line = given.line || kind.lines[0].id;
+    for (const s of kind.settings) value[s.id] = given[s.id] ?? s.usual;
+    return kind.daily ? value : { ...value, candle: like?.candle ?? 5, style: like?.style ?? "usual", back: 0 };
+  }
+  const opened = new WeakSet(); // the values whose less usual settings are shown
+  const only = (value) => ({ of: [value], signs: [] });
+  function comparison(id) {
+    const { start } = valueOf(id), left = fresh({ id });
+    return { what: "compare", left: only(left), is: start.is, right: only(fresh(start.with, left)) };
+  }
+
+  /* MACD against its own signal line means the same MACD on both sides, so they change together. */
+  function setAll(part, value, key, v) {
+    const old = value[key];
+    for (const other of [...part.left.of, ...part.right.of]) {
+      if (other[key] === old && (other.id === value.id || key === "candle" || key === "style")) other[key] = v;
+    }
+  }
+
+  function valueBox(part, side, place, title) {
+    const value = part[side].of[place], put = (v) => { part[side].of[place] = v; };
+    const pick = make("select", { ariaLabel: title }, make("option", { value: "number", textContent: "A number" }));
+    for (const group of new Set(setup.parts.values.map((v) => v.group))) {
+      pick.append(make("optgroup", { label: group }, ...setup.parts.values.filter((v) => v.group === group).map((v) => make("option", { value: v.id, textContent: v.name }))));
+    }
+    pick.value = value.id;
+    pick.onchange = () => { put(fresh({ id: pick.value }, value.candle ? value : part.left.of[0])); redraw(); };
+    const box = make("span", { className: "value" }, pick);
+    if (value.id === "number") { box.append(typedBox(`${title}: number`, "", () => value.value, (v) => { value.value = v; })); return box; }
+    const kind = valueOf(value.id);
+    if (kind.lines.length) box.append(chooser(`${kind.name}: which line`, kind.lines, value.line, (v) => { value.line = v; }));
+    for (const s of kind.settings) box.append(make("label", {}, `${s.name} `, typedBox(`${kind.name}: ${s.name}`, `${s.low} to ${s.high}`, () => value[s.id], (v) => setAll(part, value, s.id, v), () => redraw())));
+    if (!kind.daily) {
+      const sizes = setup.parts.sizes.map((o) => ({ ...o, name: `${o.name} candles` }));
+      box.append(chooser(`${kind.name}: candle size`, sizes, value.candle, (v) => setAll(part, value, "candle", v)));
+      if (value.style === "usual" && value.back === 0 && !opened.has(value)) {
+        box.append(small("More", "Heikin Ashi candles, or an earlier candle", () => { opened.add(value); drawParts(); }));
+      } else {
+        box.append(chooser(`${kind.name}: kind of candle`, setup.parts.styles, value.style, (v) => setAll(part, value, "style", v)));
+        box.append(make("label", {}, typedBox(`${kind.name}: candles earlier`, "0 is the newest finished candle", () => value.back, (v) => { value.back = v; }), " candles earlier"));
+      }
+    }
+    return box;
+  }
+
+  function compareBox(part) {
+    const box = make("div", { className: "compare" });
+    for (const side of ["left", "right"]) {
+      if (side === "right") box.append(chooser("How they compare", setup.parts.is, part.is, (v) => { part.is = v; }));
+      const sum = part[side], group = make("div", { className: "sum" });
+      sum.of.forEach((_, place) => {
+        const row = make("div", { className: "term" });
+        if (place) row.append(chooser("Sum", setup.parts.signs, sum.signs[place - 1], (v) => { sum.signs[place - 1] = v; }));
+        row.append(valueBox(part, side, place, `${side === "left" ? "First" : "Second"} side, value ${place + 1}`));
+        if (place) row.append(small("✕", "Take this value out", () => { sum.of.splice(place, 1); sum.signs.splice(place - 1, 1); redraw(); }));
+        group.append(row);
+      });
+      if (sum.of.length < setup.parts.most_values) group.append(small("Add + − × ÷", "Add, subtract, multiply or divide by another value. Worked out from top to bottom.", () => { sum.of.push({ id: "number", value: 1 }); sum.signs.push("*"); redraw(); }));
+      box.append(group);
+    }
+    return box;
+  }
+
+  function patternBox(part) {
+    const names = setup.parts.patterns.flatMap((p) => [{ id: `${p.id} up`, name: p.up }, ...(p.down ? [{ id: `${p.id} down`, name: p.down }] : [])]);
+    return make("p", { className: "line" }, "A ",
+      chooser("Pattern", names, `${part.pattern} ${part.way}`, (v) => { [part.pattern, part.way] = v.split(" "); }), " has just formed on ",
+      chooser("Candle size", setup.parts.sizes.map((o) => ({ ...o, name: `${o.name} candles` })), part.candle, (v) => { part.candle = v; }), " ",
+      chooser("Kind of candle", setup.parts.styles, part.style, (v) => { part.style = v; }));
+  }
+
+  /* The same part the other way round, or null when it has no other way. */
+  function opposite(part) {
+    const other = structuredClone(part);
+    if (part.what === "compare") {
+      const [way, rest] = part.is.startsWith("crosses") ? ["crosses_", part.is.slice(8)] : ["", part.is];
+      other.is = way + (rest === "above" ? "below" : "above");
+    } else if (part.what === "candlestick") {
+      if (!setup.parts.patterns.find((p) => p.id === part.pattern).down) return null;
+      other.way = part.way === "up" ? "down" : "up";
+    } else if (part.what !== "any") other.way = setup.conditions.find((c) => c.id === part.what).ways.find((w) => w.id !== part.way).id;
+    else return null;
+    return other;
+  }
+
+  function named(part) {
+    if (part.what === "compare") return ["Comparison", part.left.of.concat(part.right.of).map((v) => v.id !== "number" && valueOf(v.id).help).filter(Boolean).join(" ")];
+    if (part.what === "candlestick") return ["Candlestick pattern", "True for one minute, when the candle that completes it ends."];
+    const kind = setup.conditions.find((c) => c.id === part.what);
+    return [kind.name, kind.help];
+  }
+
+  function card(list, place, inGroup) {
+    const part = list[place];
+    const remove = () => { list.splice(place, 1); redraw(); };
+    if (part.what === "any") {
+      const inside = make("div", {}, ...part.of.map((_, n) => card(part.of, n, true)));
+      const ungroup = () => { list.splice(place, 1, ...part.of); redraw(); };
+      return make("div", { className: "group" }, make("div", { className: "head" }, make("b", { textContent: "At least one of these" }), make("span", {}, small("All of them", "Take the group apart, so that every one must be true", ungroup), small("Remove", "Remove the whole group", remove))),
+        inside, part.of.length < setup.parts.most_alternatives ? adder("Add another one to this group", part.of) : "");
+    }
+    const [name, help] = named(part), other = opposite(part), tools = make("span", {});
+    if (other) tools.append(small("Other way", "Turn this condition round", () => { list[place] = other; redraw(); }));
+    if (!inGroup) tools.append(small("Or…", "Make a group with this condition, of which one is enough", () => { list[place] = { what: "any", of: [part] }; redraw(); }));
+    if (other && list === rule.when) tools.append(small("Sell on the opposite", "Add the opposite of this condition to when to sell", () => { rule.sell.push(other); redraw(); }));
+    const last = small("Remove", `Remove ${name}`, remove);
+    last.ariaLabel = `Remove ${name}`;
+    tools.append(last);
+    const body = part.what === "compare" ? compareBox(part) : part.what === "candlestick" ? patternBox(part) : ready(part, setup.conditions.find((c) => c.id === part.what));
+    return make("div", { className: "part" }, make("div", { className: "head" }, make("b", { textContent: name }), tools), body, help ? make("small", { textContent: help }) : "");
+  }
+
+  function adder(title, list) {
+    const box = make("select", { ariaLabel: title }, make("option", { value: "", textContent: title }));
+    const group = (label, rows) => box.append(make("optgroup", { label }, ...rows.map(([value, textContent]) => make("option", { value, textContent }))));
+    group("Your own", [["compare", "Compare any two values"], ["candlestick", "Candlestick pattern"]]);
+    for (const name of new Set(setup.conditions.map((c) => c.group))) group(name, setup.conditions.filter((c) => c.group === name).map((c) => [c.id, c.name]));
+    for (const name of new Set(setup.parts.values.map((v) => v.group))) group(`Compare: ${name}`, setup.parts.values.filter((v) => v.group === name).map((v) => [`=${v.id}`, v.name]));
+    box.onchange = () => {
+      const kind = setup.conditions.find((c) => c.id === box.value);
+      if (box.value === "compare") list.push(comparison("price"));
+      else if (box.value === "candlestick") list.push({ what: "candlestick", pattern: "engulfing", way: "up", candle: 5, style: "usual" });
+      else if (kind) list.push({ what: kind.id, way: kind.ways[0].id, ...Object.fromEntries(kind.fields.map((f) => [f.id, f.usual])) });
+      else list.push(comparison(box.value.slice(1)));
+      redraw();
+    };
+    return box;
+  }
+
+  function drawParts() {
+    for (const key of ["when", "sell"]) {
+      rule[key] = rule[key].filter((part) => part.what !== "any" || part.of.length);
+      $(key).replaceChildren(...rule[key].map((_, place) => card(rule[key], place, false)));
+    }
+    $("add").replaceChildren(adder("Add a condition", rule.when));
+    $("addSell").replaceChildren(adder("Add a condition for selling", rule.sell));
+    $("sellText").hidden = !rule.sell.length;
+  }
+
+  function drawStrike() {
+    $("strike").value = !rule.strike ? "app" : rule.strike.by === "price" ? "price" : String(rule.strike.place);
+    $("strikePrice").hidden = rule.strike?.by !== "price";
+    if (rule.strike?.by === "price") $("price").value = rule.strike.price ?? "";
+  }
+  $("strike").onchange = () => {
+    const v = $("strike").value;
+    rule.strike = v === "app" ? null : v === "price" ? { by: "price", price: 150 } : { by: "place", place: Number(v) };
+    drawStrike(); changed();
+  };
+  $("price").oninput = () => { rule.strike.price = typed($("price")); changed(); };
+  const UNIT = { points: "points", percent: "%" };
+  function drawUnit() {
+    for (const button of $("unit").children) button.setAttribute("aria-pressed", button.dataset.unit === rule.unit);
+    for (const node of document.querySelectorAll(".unit")) node.textContent = UNIT[rule.unit];
+  }
+  $("unit").onclick = (event) => { if (event.target.dataset.unit) { rule.unit = event.target.dataset.unit; drawUnit(); changed(); } };
 
   function drawWords(message) {
     const box = $("words");
     words = message.words ?? null;
     if (message.unfinished) box.replaceChildren(make("p", { className: "error", textContent: message.unfinished }));
     else {
-      const { call, put, time, sell } = message.words;
-      const lines = [["Buys a call when", call && `${call}.`], ["Buys a put when", put && `${put}.`], ["Time:", time], ["Sells", sell]];
+      const { call, put, time, sell, strike } = message.words;
+      const lines = [["Buys a call when", call && `${call}.`], ["Buys a put when", put && `${put}.`], ["Takes", strike], ["Time:", time], ["Sells", sell]];
       box.replaceChildren(...lines.filter(([, text]) => text).map(([title, text]) => make("p", {}, make("b", { textContent: `${title} ` }), text)));
     }
     $("test").disabled = busy || !words;
@@ -96,12 +269,6 @@
   for (const key of NUMBERS) $(key).oninput = () => { rule[key] = typed($(key)); changed(); };
   for (const key of TICKS) $(key).onchange = () => { rule[key] = $(key).checked; changed(); };
   for (const key of ["first", "last"]) $(key).oninput = () => { rule[key] = toBar($(key).value); changed(); };
-  $("add").onchange = () => {
-    const kind = setup.conditions.find((c) => c.id === $("add").value);
-    rule.when.push({ what: kind.id, way: kind.ways[0].id, ...Object.fromEntries(kind.fields.map((f) => [f.id, f.usual])) });
-    $("add").value = "";
-    drawParts(); changed();
-  };
   $("rule").onsubmit = (event) => { event.preventDefault(); if (words) test(false); };
 
   function test(newest) {
@@ -254,8 +421,6 @@
 
   function drawSetup() {
     $("examples").replaceChildren(...setup.examples.map((e) => make("button", { type: "button", textContent: e.rule.name, onclick: () => { if (busy) return; press(e.rule.name); open(e.rule, e.about, e.seen); } })));
-    const groups = Map.groupBy(setup.conditions, (c) => c.group);
-    $("add").replaceChildren(make("option", { value: "", textContent: "Add a condition…" }), ...[...groups].map(([label, all]) => make("optgroup", { label }, ...all.map((c) => make("option", { value: c.id, textContent: c.name })))));
   }
 
   function connect() {

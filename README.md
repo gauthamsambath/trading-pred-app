@@ -228,11 +228,17 @@ Double-click `scripts\my-rules.bat`, at any hour, or press **Make and test your 
 4. Give it a name and save it. It joins both model lists, in the live app within a few seconds. Choose it in both to trade it as it was tested. Chosen only for buying, its trades are sold at the 6-point stop and 18-point target of the app. It trades on paper only, by itself when auto mode is on.
 
 - **Call or put:** write the conditions for the call. The put is bought when each one that points up or down is the other way round. Or make a rule for only one side.
+- **Compare any two values:** under **Add a condition**, pick a value such as RSI, MACD, Supertrend, Bollinger bands or an average, and say what it must be above, below or cross. Each value has its own candles, from 1 minute to a day, and can use Heikin Ashi candles or an earlier candle (**More**). **Add + − × ÷** does maths with up to four values, from left to right. There are 55 values and 14 candlestick patterns.
+- **And, or:** all conditions must be true. **Or…** on a condition makes a group of which one is enough.
+- **A cross and a candlestick pattern are true for one minute only,** the minute in which their candle ends.
+- **When to sell:** the stop, target and trailing stop can be in points or in percent of the price paid, and the trailing stop can wait until the trade is up by some amount. You can also add your own conditions for selling. **Sell on the opposite** copies a buying condition there, turned round.
+- **Which strike:** the app's usual one, up to three strikes in or out of the money, or the one whose price is nearest to an amount you type. The first test with another strike gets the days ready once more.
+- **Not there yet:** volume indicators such as VWAP (the Nifty index has no volume), open interest and Greeks as values, and Renko candles.
 - **Your money rules are in the test:** ₹20,000 at the start of each year (`capital` in `config.toml`), as many lots as the money buys, everything sold at a 10% day loss, and no limit on profit. Charges and 0.25 points a side for the spread are taken off.
 - **One lot of every trade** is shown too, because with all the money in each trade one lucky or unlucky day changes a whole year.
 - **It counts how many rules you test.** With enough tries a useless rule looks good by luck, so each new try asks for a steadier gain. Examples that came out of a big search on these days are held to the size of that search.
 - **A saved rule never changes.** Save a change under a new name. Rules are small files in `data\engine\NIFTY\own-rules`, and removed ones go to its folder `removed`.
-- **Candles start new each morning,** in the test and on the screen, so a slow average needs some time after 9:15.
+- **Comparisons carry on from day to day,** so a slow average is ready at 9:15. A day's candle counts from the next morning. The ready conditions in the list start new each morning.
 - **The replay is close to the test, not equal.** It fills in the path inside each minute, its prices come from Upstox instead of Dhan, and its account stops at the 10% day loss.
 - **No result here proves a rule.** Only days that are still to come can.
 

@@ -44,8 +44,13 @@ class Trade:
     why: str
 
 
-def trades(rule: OwnRule, market: Market, way: np.ndarray, days: Days, day: int) -> Iterator[Trade]:
-    """One lot after another through a day, without any money limits."""
+def trades(
+    rule: OwnRule, market: Market, way: np.ndarray, days: Days, day: int, sells=None, place=None
+) -> Iterator[Trade]:
+    """One lot after another through a day, without any money limits. `sells` and `place` are the
+    day's part of what `rule.sells` and `days.buying` gave, when they were asked already."""
+    if place is None:
+        place = days.buying(rule.strike)[0][day]
     t, made = FIRST_BAR, 0
     signals = np.flatnonzero(way)
     while made < (rule.most or 999):
@@ -54,13 +59,13 @@ def trades(rule: OwnRule, market: Market, way: np.ndarray, days: Days, day: int)
             return
         t = int(later[0])
         side = 0 if way[t] > 0 else 1
-        option, start = days.place[day, side, t], t + 1
+        option, start = place[side, t], t + 1
         prices = days.prices[day][side, option] if option >= 0 else None
         if prices is None or not prices[start, 0] > 0:
             t += 1
             continue
         paid = float(prices[start, 0])
-        leaves = rule.leaves(market, way, side, start)
+        leaves = rule.leaves(market, way, side, start, sells)
         sold, got, why = _sale(rule, leaves, prices, start, paid)
         yield Trade(day, side, int(option), t, start, sold, paid, got, why)
         made += 1
@@ -81,17 +86,15 @@ def _sale(
         last, why = start + int(signs[0]) + 1, "rule"
     opens, highs, lows = prices[start:last, 0], prices[start:last, 1], prices[start:last, 2]
     # The buying price arrives with the seller's side of the spread still to pay.
-    stop = np.full(len(lows), max(cost - rule.stop, 0.05))
-    if rule.trail:
-        best = np.maximum.accumulate(np.r_[cost, highs[:-1]])
-        stop = np.maximum(stop, best - rule.trail)
+    best = np.maximum.accumulate(np.r_[cost, highs[:-1]])
+    stop, target = rule.stop_at(cost, best), rule.target_at(cost)
     hit = np.flatnonzero(lows <= stop)
-    reached = np.flatnonzero(highs >= cost + rule.target) if rule.target else hit[:0]
+    reached = np.flatnonzero(highs >= target) if target else hit[:0]
     if len(hit) and (not len(reached) or hit[0] <= reached[0]):
         n = int(hit[0])
         return start + n, float(min(opens[n], stop[n]) if n else stop[n]), "stop"
     if len(reached):
-        n, target = int(reached[0]), cost + rule.target
+        n = int(reached[0])
         return start + n, float(max(opens[n], target) if n else target), "target"
     return last, float(prices[last, 0]), why
 
@@ -165,11 +168,16 @@ class Money:
 def run(rule: OwnRule, days: Days, settings: Settings, newest: bool, tried: int) -> dict:
     """The page's report on the older days, or on the newest ones."""
     wanted = [n for n, day in enumerate(days.dates) if (day >= NEWEST) == newest]
-    way = rule.signals(_part(days.market, wanted)) if wanted else np.zeros((0, 0))
-    by_day = {
-        n: list(trades(rule, _part(days.market, n), way[i], days, n)) if way[i].any() else []
-        for i, n in enumerate(wanted)
-    }
+    market = _part(days.market, wanted) if wanted else None
+    way = rule.signals(market) if wanted else np.zeros((0, 0))
+    sells = rule.sells(market) if wanted else None
+    place, strikes = days.buying(rule.strike)
+    by_day = {n: [] for n in wanted}
+    for i, n in enumerate(wanted):
+        if way[i].any():
+            sale = [side[i] for side in sells] if sells else None
+            one = _part(days.market, n)
+            by_day[n] = list(trades(rule, one, way[i], days, n, sale, place[n]))
     found = [trade for n in wanted for trade in by_day[n]]
     each, wide = (one_lot(found, settings.lot_size, slip) for slip in (SLIP, WIDE))
     years = []
@@ -218,7 +226,7 @@ def run(rule: OwnRule, days: Days, settings: Settings, newest: bool, tried: int)
         "checks": checks(numbers, years),
         "verdict": verdict(numbers, years, newest),
         "line": [[str(days.dates[wanted[n]]), round(float(total[n]))] for n in keep],
-        "latest": [_shown(t, r, days) for t, r in zip(found, each, strict=True)][
+        "latest": [_shown(t, r, days, strikes) for t, r in zip(found, each, strict=True)][
             : -LATEST - 1 : -1
         ],
     }
@@ -227,18 +235,18 @@ def run(rule: OwnRule, days: Days, settings: Settings, newest: bool, tried: int)
 def _part(market: Market, wanted: list[int] | int) -> Market:
     rows = (market.open, market.high, market.low, market.close)
     spot = np.stack([row[wanted] for row in rows], axis=-1)
-    return Market(
-        spot, {name: values[wanted] for name, values in market.inputs.items()}, market.table[wanted]
-    )
+    inputs = {name: values[wanted] for name, values in market.inputs.items()}
+    rows = None if market.track is None else market.rows[wanted]
+    return Market(spot, inputs, market.table[wanted], market.track, rows)
 
 
-def _shown(trade: Trade, rupees: float, days: Days) -> dict:
+def _shown(trade: Trade, rupees: float, days: Days, strikes: np.ndarray) -> dict:
     return {
         "day": str(days.dates[trade.day]),
         "from": clock(trade.signal),
         "to": clock(trade.sold - 1),
         "side": "call" if trade.side == 0 else "put",
-        "strike": float(days.strikes[trade.day, trade.side, trade.signal]),
+        "strike": float(strikes[trade.day, trade.side, trade.signal]),
         "paid": trade.paid + SLIP,
         "got": max(trade.got - SLIP, 0.05),
         "why": trade.why,

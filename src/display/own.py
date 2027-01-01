@@ -11,6 +11,7 @@ import logging
 import sys
 import time
 from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -21,10 +22,14 @@ from websockets.http11 import Request, Response
 from collector import config as collector_config
 from collector.config import CollectorError
 from engine.conditions import INPUTS, Earlier, Market, catalogue, earlier_days
+from engine.day import MINUTES
 from engine.own_rules import CHOICES, FIRST_BAR, LAST_BAR, OwnRule, Shelf, read
+from engine.parts import candles_in
+from engine.parts import catalogue as parts_catalogue
 from engine.risk import DayRisk
 from engine.rule_test import NEWEST
 from engine.sources import recent_index_days
+from engine.track import DAY, Track
 
 from .board import Board
 
@@ -32,6 +37,9 @@ log = logging.getLogger("display")
 
 RULES_LIVE = "/rules/live"  # the page's live connection
 HOST, PORT = "127.0.0.1", 8772  # next to the live app and the replay
+# How many days of the index a comparison starts from, by its longest candle. An average needs a
+# few hundred candles before it no longer matters where it began.
+DAYS_BACK = {"minutes": 60, "hours": 400, "days": 1000}
 LOOK_SECONDS = 2  # how often the folder is checked for rules saved from another window
 HELD_BACK = "Your rule. Fixed since you saved it, and not proven."
 # How many rules this project had already tried on the same days before this page existed.
@@ -43,7 +51,14 @@ def _example(name, about, side, when, first, last, stop, seen=False, **more) -> 
     return {"about": about, "seen": seen, "rule": asdict(read(rule | {"confirm": 1} | more))}
 
 
+def _above(left: dict, right: dict, candle: int) -> dict:
+    """A comparison of two values on the same candles."""
+    left, right = ({"candle": candle, "style": "usual", "back": 0} | v for v in (left, right))
+    return {"what": "compare", "left": {"of": [left]}, "is": "above", "right": {"of": [right]}}
+
+
 UP = {"way": "up"}
+CLOSE = {"id": "price", "line": "close"}
 EXAMPLES = [
     _example(
         "Midday strong move",
@@ -94,6 +109,16 @@ EXAMPLES = [
         "At 3:00 pm, buy the side the whole day has gone.",
         "both", [{"what": "yesterday", **UP, "value": 0}], 344, 344, 12, most=1,
     ),
+    _example(
+        "Supertrend with the day’s trend",
+        "Nifty is above its Supertrend line on 15-minute candles, and yesterday closed above the "
+        "average of 20 days. Sell when it falls back under the line.",
+        "both",
+        [_above(CLOSE, {"id": "supertrend", "length": 10, "times": 3}, 15),
+         _above(CLOSE, {"id": "ema", "length": 20}, DAY)],
+        15, 330, 25, unit="percent", most=2,
+        sell=[_above({"id": "supertrend", "length": 10, "times": 3}, CLOSE, 15)],
+    ),
 ]  # fmt: skip
 SEARCHED = {read(example["rule"]).mark for example in EXAMPLES if example["seen"]}
 
@@ -110,6 +135,16 @@ class OwnModel:
         words = rule.text()
         self.text = HELD_BACK
         self.sell_text = f"{HELD_BACK} Sells {words['sell']}"
+        self.strike = rule.strike  # which one to buy, when the app should not choose
+        sizes = set().union(*map(candles_in, (*rule.when, *rule.sell)))
+        longest = max(sizes, default=0)
+        self._back = (
+            DAYS_BACK["days" if longest == DAY else "hours" if longest >= 30 else "minutes"]
+            if sizes
+            else 30
+        )
+        self._tracks = bool(sizes)
+        self._days: dict[date, np.ndarray] = {}
         self._earlier: Earlier | None = None
         self._seen: tuple[tuple, Market, np.ndarray] | None = None
 
@@ -119,11 +154,17 @@ class OwnModel:
         key = board.session.day, finished
         if self._seen is None or self._seen[0] != key:
             if self._earlier is None:
-                days = recent_index_days(self._history, self.index, board.session.day)
-                self._earlier = earlier_days(days, board.session.day)
+                today = board.session.day
+                days = recent_index_days(self._history, self.index, today, self._back)
+                self._earlier = earlier_days(days, today)
+                self._days = {d: t for d, t in days.items() if d < today} if self._tracks else {}
             count, readings = finished + 1, board.readings()
             inputs = {name: readings[name][:count] for name in INPUTS}
-            market = Market(board.minutes(count).copy(), inputs, np.array(self._earlier))
+            spot, track = board.minutes(count).copy(), None
+            if self._tracks and np.isfinite(spot[:, 3]).any():
+                track = Track(self._days | {board.session.day: spot[:MINUTES]})
+            rows = len(track) - 1 if track else 0
+            market = Market(spot, inputs, np.array(self._earlier), track, rows)
             self._seen = key, market, self.rule.signals(market)
         return self._seen[1:]
 
@@ -146,18 +187,15 @@ class OwnModel:
 
     def levels(self, held) -> tuple[float, float | None]:
         """Stop and target. These watch every price, and the rest waits for the end of a minute."""
-        stop = held.entry - self.rule.stop
-        if self.rule.trail and held.best is not None:
-            stop = max(stop, held.best - self.rule.trail)
-        target = held.entry + self.rule.target if self.rule.target else None
-        return max(stop, 0.05), target
+        best = held.entry if held.best is None else max(held.best, held.entry)
+        return float(self.rule.stop_at(held.entry, best)), self.rule.target_at(held.entry)
 
     def leaves(self, held, finished: int) -> bool:
         if finished < held.bar:
             return False
         if self.rule.hold and finished - held.bar + 1 >= self.rule.hold:
             return True
-        if not (self.rule.flip or self.rule.average) or held.bar < 1:
+        if not (self.rule.flip or self.rule.average or self.rule.sell) or held.bar < 1:
             return False
         market, way = self._look(finished)
         side = 0 if held.side == "call" else 1
@@ -261,6 +299,7 @@ class RulesPage:
     def _opening(self) -> dict:
         return self._state() | {
             "conditions": catalogue(),
+            "parts": parts_catalogue(),
             "examples": EXAMPLES,
             "limits": {
                 "first": FIRST_BAR,
