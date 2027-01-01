@@ -166,3 +166,27 @@ def test_it_works_for_trades_by_hand_in_a_replay(tmp_path):
     made.move(10)
     assert made.window.account.holding is None
     assert made.desk.trades[-1]["why"] == "stop" and made.desk.trades[-1]["buyer"] == "you"
+
+
+def test_a_stop_inside_five_seconds_is_not_missed_in_a_replay(tmp_path):
+    made = replay(tmp_path, by_hand=True)
+    run(made, 12 * 60, 30)
+    hand_buy(made)
+    made.desk.choose_model("stop", HALF)
+    board, seen = made.boards[0], []
+    real = board.update
+
+    def update(rows, now):
+        seen.append(now.second % 5)
+        real(rows, now)
+
+    board.update = update
+    made.move(10)
+    assert {1, 2, 3, 4, 0} <= {*seen}
+    made.desk.position.entry += 50  # far below the stop
+    began = made._second
+    made.move(5)
+    trade = made.desk.trades[-1]
+    sold = trade["sold_ms"] / 1000 - made.past.session.start.timestamp()
+    assert sold - began <= 3  # seen after one second, and the order takes two
+    assert trade["stop_rule"] == HALF and trade["stop_price"] > 0

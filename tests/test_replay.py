@@ -471,7 +471,7 @@ def bought(entry=100.0, second=5) -> dict:
 
 def test_holding_ends_at_the_price_after_the_stop_or_at_the_close():
     past = Falling([100, 100, 99, 94, 93, 120])
-    assert lessons.hold(past, bought(), 6) == (93, 20, True)
+    assert lessons.hold(past, bought(), 6) == (94, 17, True)  # two seconds after it was touched
     assert lessons.hold(past, bought(), 7.5) == (120, 374 * 60, False)
     assert lessons.hold(Falling([100, None, 97, 130]), bought(), 6) == (130, 374 * 60, False)
     with pytest.raises(ValueError):
@@ -494,7 +494,7 @@ def test_a_sell_by_hand_is_compared_with_holding(tmp_path):
     made.notebook.close()
     [sell] = lessons.sells(tmp_path, books)
     assert sell.counts and sell.yours == made.desk.trades[0]["rupees"]
-    assert (sell.bought, sell.sold) == ("09:35:05", "09:36:05")
+    assert (sell.bought, sell.sold) == ("09:35:02", "09:36:02")
     price, _, _ = lessons.hold(made.past, made.desk.trades[0], 12)
     paid = made.desk.trades[0]["entry"]
     assert sell.held == pytest.approx((price - paid) * 65 - round_trip(paid, price, 65))

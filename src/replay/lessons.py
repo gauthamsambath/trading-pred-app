@@ -22,9 +22,10 @@ from display.record import paper_exits
 from display.trial import SELL_BAR
 from engine import settings as engine_settings
 from engine.costs import round_trip
+from paper.account import DELAY_MS
 
 from .notebook import VERSION
-from .player import STEP
+from .player import HELD_STEP
 from .shelf import Shelf
 
 log = logging.getLogger("replay")
@@ -75,26 +76,27 @@ def rounds(folder: Path) -> Iterator[dict]:
 def hold(past, trade: dict, stop_points: float) -> tuple[float, int, bool]:
     """The price, the second and whether it was the stop, had you kept this option.
 
-    Like the app, it sees prices every few seconds, and the order fills at the next ones.
+    Like the app, it sees prices every second, and the order takes as long to reach the market.
     """
     start = past.session.start.timestamp()
-    first = int((trade["bought_ms"] / 1000 - start) // STEP + 1) * STEP
-    seconds = range(first, SELL_BAR * 60 + 1, STEP)
+    first = int((trade["bought_ms"] / 1000 - start) // HELD_STEP + 1) * HELD_STEP
+    seconds = range(first, SELL_BAR * 60 + 1, HELD_STEP)
     if not seconds:
         raise ValueError("bought too late in the day to compare")
     bids = past.bids(trade["index"], SIDES[trade["side"]], trade["strike"], seconds)
     stop, last = max(trade["entry"] - stop_points, 0.05), None
-    due = False
+    due = None  # the second at which the sale reaches the market
     for second, bid in zip(seconds, bids, strict=True):
         if bid is None:
             continue
         last = bid, second
-        if due:
+        if due is not None and second >= due:
             return bid, second, True
-        due = bid <= stop
+        if due is None and bid <= stop:
+            due = second + DELAY_MS / 1000
     if last is None:
         raise ValueError("no prices after the buy")
-    return *last, due
+    return *last, due is not None
 
 
 def _clock(past, second: float) -> str:

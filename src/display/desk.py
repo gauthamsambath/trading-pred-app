@@ -40,6 +40,7 @@ from .models import (
     FIRST_RISK,
     HALF,
     MIXED,
+    POINTS,
     SAFETY,
     STRICT,
     TREND,
@@ -476,10 +477,8 @@ class Desk:
         self.follow()
         judged = {n: live for n, live in self.live.items() if not shown_only or n == self.index}
         finished = {name: self._judge(live, now) for name, live in judged.items()}
+        self._watch_all(now)
         for name, book in self.books.items():
-            for held in (book.position, *book.others):
-                if held:
-                    self._watch(name, held, now)
             urgent = next((held for held in book.others if held.sell), None)
             if urgent and not book.position.sell:
                 # The option that should be sold is the one to have on screen.
@@ -488,6 +487,17 @@ class Desk:
                 self._save(name)
         for name, live in judged.items():
             self._note(live, now, finished[name])
+
+    def watch(self, now: datetime) -> None:
+        """Only look whether what is held should be sold. A replay does this every second."""
+        self.follow()
+        self._watch_all(now)
+
+    def _watch_all(self, now: datetime) -> None:
+        for name, book in self.books.items():
+            for held in (book.position, *book.others):
+                if held:
+                    self._watch(name, held, now)
 
     def _judge(self, live: Live, now: datetime) -> bool:
         """Decide what may be bought in one index. True if a minute has just ended."""
@@ -1059,7 +1069,9 @@ class Desk:
         """Record the trade, and return what is still held."""
         seller = seller or self._seller(name, held)
         trade, left = self._trade(held, price, lots, sold_ms, fee, self._why_sell(name, held))
+        rule = self.models.chosen["stop"] if name == PAPER else POINTS
         trade |= {"buyer": held.buyer, "seller": seller}
+        trade |= {"stop_rule": rule, "stop_price": self.levels(held, name)[0]}
         self.books[name].trades.append(trade)
         self._record({"type": "trade", "app": name, **trade})
         return left

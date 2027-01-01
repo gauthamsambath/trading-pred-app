@@ -440,7 +440,7 @@ The line under the buttons says which prices are real:
 | Real index and option prices for each minute | Nifty 50 back to January 2022, from the prices downloaded from Dhan (Bank Nifty too, where stored), and recent days, while Upstox still lists the contracts traded that day |
 | Real index and India VIX, estimated options | Days without either. A day saved this way is made again once its real prices are stored |
 
-- **Inside a minute:** one-minute prices give the open, high, low and close. The path between them, and the gap between buyers and sellers, are filled in, so do not read anything into moves of a few seconds.
+- **Inside a minute:** one-minute prices give the open, high, low and close. The path between them, and the gap between buyers and sellers, are filled in, so do not read anything into moves of a few seconds. While you hold an option the replay looks at the price every second, so a stop is sold as soon as it is touched. The order then takes two seconds, as in the live app, so a fast fall still costs more than the stop says.
 - **Expired contracts:** Upstox removes a contract from its list after it expires. A day opened before that keeps its real option prices for good. Nifty 50 contracts expire weekly, so open a day within the week if you want to keep it.
 - **Lot sizes** of older days are today's, because that is what you would trade now.
 - **Signals** come from the models you chose, as on live prices.
