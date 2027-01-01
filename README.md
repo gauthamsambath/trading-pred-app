@@ -405,6 +405,40 @@ At the bottom of the paper trading window, three fixed rules trade Nifty 50 by t
 
 **Trained models** is a fourth account, shown first, when `data\engine\NIFTY\pair.json` is on the computer. It has two models trained on real option prices. The first says how many points a call or a put should earn, and buys the better one when that is enough. The second alone decides when to sell, apart from a safety stop, the 10% day loss and the close at 3:29 pm. The money rules are the same as above. The file says when it was trained and how much a trade must promise. Delete it to stop the account. **These models are not proven.** The buy model expects a small loss even at its best moments, so the mark a trade must reach is set at the best 5% of moments of the last 250 days instead of at a gain.
 
+### Run many of your rules at once
+
+On [the page for your own rules](#make-your-own-rules), press **Run on paper** beside a saved rule. From then on it trades by itself whenever the app is open, next to your other rules, each on a paper account of its own. Up to 20 can run. It does not matter which models are chosen in the two lists or whether auto mode is on, and your own paper account is not touched.
+
+- **The results** are at the bottom of the paper trading window, above the rules on trial. The money rules are the same: as many lots as the money buys, the balance is carried to the next day, and a day ends at a 10% loss.
+- **It buys and sells by its own conditions,** with its own strike, stop and target.
+- **Stop** means that it buys nothing more. What it holds is sold by its own conditions, and then it leaves the list. Its account is kept for when you run it again.
+- **In a replay** the same rules trade the replayed day, on separate accounts.
+
+### Alerts
+
+Under auto mode, tick what you want to hear about: **Rules trading by themselves** (on from the start) and **BUY and SELL on the signal screen**. They come as notifications of Windows, also when the app's windows are behind others. The first time, press **Allow on this computer**. One of the two windows has to be open. A signal that goes off and on again is told once in five minutes. Alerts only tell: they never buy or sell.
+
+**On your phone:** tick **Also on my phone** and follow the three steps. Install the free app ntfy, give it the name shown on the screen, and send a test. The name is random and made on your computer. Keep it to yourself, because anyone who knows it can read along. The messages pass through ntfy's server (ntfy.sh) and have the rule, the option and the price, but not your name, the number of lots or what a trade made. Its free limit is 250 messages a day. The laptop has to be on, with the app open and connected to the internet.
+
+### Strategies of several options
+
+The link "Strategies of several options" in the paper window (or on the page of `scripts\my-rules.bat`)
+opens a page for spreads, straddles, condors and your own mix of up to eight Nifty 50 options.
+
+- **The graph** shows what it makes at every price of Nifty, at expiry and when closed the same day,
+  with the most it can make and lose, and the Greeks of the whole strategy in rupees.
+- **The test** opens one set every past day at your time and closes it the same day, at real option
+  prices after charges. Days on which one of its options has no price are left out and counted.
+  Before May 2026 the history has only the four strikes on each side of Nifty.
+- **On paper** all options are bought and sold together, in an account of their own that starts
+  with ₹3,00,000, because selling options needs far more money than buying them. A stop and a target
+  look at the whole strategy. A saved one can open by itself every day, and that stops for the day
+  when the account has lost 10%. Nothing is held overnight.
+- **Money blocked** is an estimate: what a 9.3% move of Nifty would cost, plus 2% of what each sold
+  option stands for, and 2% more on expiry day. The exchange sets the real amount every day.
+
+The option table in the paper window has a button for the Greeks and the volatility of each strike.
+
 ### What is saved for training
 
 Every minute, signal and trade goes into `data\live\signals`, one file per day with one JSON row per line. Signals you did not act on are saved too, because learning only from the trades you picked would teach the engine your choices, not the market. The training engine does not read these files yet. Practice market data goes to `data\mock\live\signals`.

@@ -25,6 +25,7 @@ log = logging.getLogger("engine")
 FIRST_BAR, LAST_BAR = 4, 370  # minutes that end at 9:20 am and 3:26 pm
 SELL_BAR = 374  # whatever is still held is sold at 3:29 pm
 MOST_CONDITIONS = 8
+MOST_RUNNING = 20  # rules with a paper account of their own
 POINTS, PERCENT = "points", "percent"
 LARGEST_STOP = {POINTS: 250, PERCENT: 99}
 # What the page may leave empty, with the lowest and highest number it takes.
@@ -239,6 +240,7 @@ class Shelf:
     def __init__(self, home: Path, index: str = "NIFTY"):
         self.folder = home / "data" / "engine" / index / "own-rules"
         self._tries = self.folder / "tested" / "tested.json"
+        self._running = self.folder / "running" / "running.json"
 
     def names(self) -> list[str]:
         return sorted(file.stem for file in self.folder.glob("own-*.json"))
@@ -274,6 +276,22 @@ class Shelf:
         kept = self.folder / "removed"
         kept.mkdir(exist_ok=True)
         (self.folder / f"{id}.json").replace(kept / f"{id}.json")
+
+    def running(self) -> list[str]:
+        """The saved rules that trade by themselves, each on a paper account of its own."""
+        try:
+            saved = json.loads(self._running.read_text(encoding="utf-8"))
+            return [name for name in self.names() if name in saved]
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def run(self, id: str, on: bool) -> None:
+        if id not in self.names():
+            raise CollectorError("That rule is not here any more.")
+        running = [name for name in self.running() if name != id]
+        if on and len(running) >= MOST_RUNNING:
+            raise CollectorError(f"At most {MOST_RUNNING} rules can run at once. Stop one first.")
+        write_text(self._running, json.dumps(running + [id] * on))
 
     def tested(self) -> dict[str, list[str]]:
         """The marks of every rule tested on the older days and on the newest ones."""

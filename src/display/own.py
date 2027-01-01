@@ -13,6 +13,7 @@ import time
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
+from weakref import WeakKeyDictionary
 
 import numpy as np
 from websockets import ConnectionClosed
@@ -123,6 +124,35 @@ EXAMPLES = [
 SEARCHED = {read(example["rule"]).mark for example in EXAMPLES if example["seen"]}
 
 
+class Past:
+    """The days before and the candle line, shared by all your rules on one board, so that each
+    indicator is worked out once a minute however many rules ask for it."""
+
+    _all: WeakKeyDictionary = WeakKeyDictionary()
+
+    def __init__(self):
+        self._days: dict[tuple, dict[date, np.ndarray]] = {}
+        self._tracks: dict[int, tuple[tuple, Track]] = {}
+
+    @classmethod
+    def of(cls, board: Board) -> "Past":
+        return cls._all.setdefault(board, cls())
+
+    def days(self, history: Path, index: str, today: date, back: int) -> dict[date, np.ndarray]:
+        key = history, index, today, back
+        if key not in self._days:
+            self._days[key] = recent_index_days(history, index, today, back)
+        return self._days[key]
+
+    def track(self, key: tuple, days: dict, today: date, spot: np.ndarray) -> Track:
+        """`key` is the day, the minute and how many days back it starts."""
+        kept = self._tracks.get(key[-1])
+        if kept is None or kept[0] != key:
+            line = Track({d: t for d, t in days.items() if d < today} | {today: spot[:MINUTES]})
+            kept = self._tracks[key[-1]] = key, line
+        return kept[1]
+
+
 class OwnModel:
     """A saved rule in the model lists. One object does both the buying and the selling."""
 
@@ -144,7 +174,6 @@ class OwnModel:
             else 30
         )
         self._tracks = bool(sizes)
-        self._days: dict[date, np.ndarray] = {}
         self._earlier: Earlier | None = None
         self._seen: tuple[tuple, Market, np.ndarray] | None = None
 
@@ -153,16 +182,15 @@ class OwnModel:
         board = self._board
         key = board.session.day, finished
         if self._seen is None or self._seen[0] != key:
+            today, past = board.session.day, Past.of(board)
+            days = past.days(self._history, self.index, today, self._back)
             if self._earlier is None:
-                today = board.session.day
-                days = recent_index_days(self._history, self.index, today, self._back)
                 self._earlier = earlier_days(days, today)
-                self._days = {d: t for d, t in days.items() if d < today} if self._tracks else {}
             count, readings = finished + 1, board.readings()
             inputs = {name: readings[name][:count] for name in INPUTS}
             spot, track = board.minutes(count).copy(), None
             if self._tracks and np.isfinite(spot[:, 3]).any():
-                track = Track(self._days | {board.session.day: spot[:MINUTES]})
+                track = past.track((*key, self._back), days, today, spot)
             rows = len(track) - 1 if track else 0
             market = Market(spot, inputs, np.array(self._earlier), track, rows)
             self._seen = key, market, self.rule.signals(market)
@@ -249,6 +277,10 @@ class Tester:
         asked = {"rule": asdict(rule), "newest": newest, "tried": tried, "period": period}
         return await self._ask(asked, "report", tell)
 
+    async def strategy(self, asked: dict, tell) -> dict:
+        """The report on a strategy of several options."""
+        return await self._ask(asked, "report", tell)
+
     async def look(self, trade: dict, tell) -> dict:
         """The prices of the day of one trade."""
         return await self._ask({"look": trade}, "chart", tell)
@@ -290,7 +322,8 @@ class RulesPage:
     """One browser window talks to `serve`. `choose` puts a rule in both model lists."""
 
     def __init__(self, home: Path, choose=None):
-        self._shelf, self._tester, self._choose = Shelf(home), Tester(home), choose
+        self._shelf, self._choose = Shelf(home), choose
+        self.tester = Tester(home)  # the page for strategies of several options uses it too
 
     def _state(self) -> dict:
         tested = self._shelf.tested()
@@ -300,6 +333,7 @@ class RulesPage:
         ]
         return {
             "rules": rules,
+            "running": self._shelf.running(),
             "tested": {kind: len(marks) for kind, marks in tested.items()},
             "earlier": EARLIER,
         }
@@ -344,7 +378,7 @@ class RulesPage:
                 await send(unfinished=str(error))
         elif kind == "test":
             rule, newest = read(action.get("rule")), action.get("newest") is True
-            period = _period(action.get("period"))
+            period = period_from(action.get("period"))
             if period:  # a look at the newest days counts as one, however they were chosen
                 newest = not period[1] or date.fromisoformat(period[1]) >= NEWEST
             tested = self._shelf.tested()
@@ -358,7 +392,7 @@ class RulesPage:
                 await send(progress=progress)
 
             await tell({})
-            report = await self._tester.test(rule, newest, tried, tell, period)
+            report = await self.tester.test(rule, newest, tried, tell, period)
             self._shelf.count(rule, "newest" if newest else "older")
             await send(report=report, words=rule.text(), **self._state())
         elif kind == "look":
@@ -372,22 +406,25 @@ class RulesPage:
             async def quiet(_) -> None:
                 pass
 
-            await send(chart=await self._tester.look(trade, quiet))
+            await send(chart=await self.tester.look(trade, quiet))
         elif kind == "save":
             rule = self._shelf.save(read(action.get("rule")))
             await send(saved=rule.id, **self._state())
         elif kind == "remove":
             self._shelf.remove(str(action.get("id")))
             await send(**self._state())
+        elif kind == "run":
+            self._shelf.run(str(action.get("id")), action.get("on") is True)
+            await send(**self._state())
         elif kind == "use" and self._choose:
             self._choose(str(action.get("id")))
             await send(used=str(action.get("id")))
 
     def close(self) -> None:
-        self._tester.close()
+        self.tester.close()
 
 
-def _period(given) -> list[str | None] | None:
+def period_from(given) -> list[str | None] | None:
     """The first and last day to test, or None for the usual days."""
     if not given or not any(given):
         return None
@@ -404,11 +441,16 @@ def _period(given) -> list[str | None] | None:
 async def alone(home: Path, ready, port: int = PORT) -> None:
     """The page without the rest of the app."""
     from .server import page
+    from .strategies import LIVE, StrategiesPage
 
     rules = RulesPage(home)
+    strategies = StrategiesPage(home, rules.tester)
+
+    async def talk(socket: ServerConnection) -> None:
+        await (strategies if socket.request.path == LIVE else rules).serve(socket)
 
     def answer(socket: ServerConnection, request: Request) -> Response | None:
-        if request.path == RULES_LIVE:
+        if request.path in (RULES_LIVE, LIVE):
             return None
         if request.path == "/":
             request.path = "/rules"
@@ -416,7 +458,7 @@ async def alone(home: Path, ready, port: int = PORT) -> None:
 
     own = [f"http://{name}:{port}" for name in (HOST, "localhost")]
     try:
-        async with serve(rules.serve, HOST, port, process_request=answer, origins=own):
+        async with serve(talk, HOST, port, process_request=answer, origins=own):
             ready(own[0])
             await asyncio.Event().wait()
     finally:

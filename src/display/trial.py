@@ -21,9 +21,10 @@ import numpy as np
 from collector.config import CollectorError
 from collector.files import Saver
 from collector.market import from_ms
+from engine.risk import DayRisk
 from engine.rules import Minutes, fill, midday, midday_trend, steady
-from paper.account import Account, Depth, charges, walk
-from paper.fills import BUY, SELL, Contract
+from paper.account import Account, Depth, Holding, charges, walk
+from paper.fills import BUY, SELL, Contract, Fill
 from paper.window import Window
 
 from .board import Board
@@ -82,6 +83,17 @@ RULES = (
 )
 
 
+def results(fills: list[Fill]) -> list[float | None]:
+    """For each fill, what the trade it ended made after charges. None for a purchase."""
+    found, paid = [], 0.0
+    for done in fills:
+        cash = done.price * done.lots * done.contract.lot_size
+        if done.action == BUY:
+            paid = cash + done.charges
+        found.append(None if done.action == BUY else cash - done.charges - paid)
+    return found
+
+
 class Trial:
     """One rule on one index, with its own account."""
 
@@ -128,6 +140,11 @@ class Trial:
                 except (ValueError, KeyError, TypeError):
                     log.warning("%s could not be read, so it is left out of the total", file)
         return results
+
+    @property
+    def stopped(self) -> bool:
+        """Today's loss limit was reached."""
+        return self._stopped
 
     def signals(self) -> tuple[np.ndarray, np.ndarray]:
         readings = self._board.readings()
@@ -196,20 +213,28 @@ class Trial:
         if not way[finished] or not self._board.index_fresh(now):
             return
         number, side = (0, "call") if way[finished] > 0 else (1, "put")
-        strike, suits = self._board.usual(number)
-        if strike is None or not suits:
+        strike = self._strike(number)
+        if strike is None:
             return
         self._setup, self._bought_bar = int(setups[finished]), bar
         self._save()
         lots = self._lots(side, strike)
         self._window.trade(BUY, self._board.index.id, side, strike, lots, None, now, True)
 
+    def _strike(self, number: int) -> float | None:
+        strike, suits = self._board.usual(number)
+        return strike if suits else None
+
+    def _hit(self, held: Holding, setup: Setup, bid: float) -> bool:
+        """Whether this price reaches the stop. It is asked at every price."""
+        return bid <= max(held.price - setup.stop, 0.05)
+
     def _hold(self, now: datetime, bar: int, finished: int | None) -> None:
         held, setup = self.account.holding, self.rule.setups[self._setup]
         number = 0 if held.contract.side == "call" else 1
         quote = self._board.quote(number, held.contract.strike)
         after = bar
-        if quote and quote.sell_at <= max(held.price - setup.stop, 0.05):
+        if quote and self._hit(held, setup, quote.sell_at):
             self._selling, after = True, bar + 1  # the minute of a stop is over before the next buy
         elif bar >= SELL_BAR or self._stopped:
             self._selling = True
@@ -220,6 +245,14 @@ class Trial:
             self._from = max(self._from, after)
             self._problem = ""
 
+    def _risk(self) -> DayRisk:
+        """Today's finished trades."""
+        risk = DayRisk(self.account.opening, 1)
+        for rupees in results(self.account.fills):
+            if rupees is not None:
+                risk.record(rupees)
+        return risk
+
     def _leaves(self, number: int, setup: Setup, finished: int) -> bool:
         """Whether the minute that just ended says to sell."""
         return setup.until_opposite and self.signals()[0][finished] == (-1 if number == 0 else 1)
@@ -228,6 +261,7 @@ class Trial:
         state = self._window.snapshot(now)
         today, held = state["account"]["result"], state["holding"]
         return {
+            "id": self.rule.id,
             "name": self.rule.name,
             "text": self.rule.text,
             "today": today,
@@ -244,7 +278,8 @@ class Trial:
 class Trials:
     """All trial rules, on Nifty 50, which is the index they were searched on.
 
-    `more` makes further trials that need more than a rule, such as trained models.
+    `more` makes further trials that need more than a rule, such as trained models. `own` adds the
+    rules you made yourself and let run, which can come and go during the day.
     """
 
     def __init__(
@@ -254,10 +289,19 @@ class Trials:
         depth: Callable[[Contract], Depth | None],
         mock: bool = False,
         more: Callable[..., list[Trial]] = lambda *given: [],
+        rules: tuple[Rule, ...] = RULES,
+        own: Callable[..., Callable[[], list[Trial]]] | None = None,
     ):
         nifty = [board for board in boards if board.index.id == "NIFTY"]
-        self.all = [trial for board in nifty for trial in more(board, folder, depth, mock)]
-        self.all += [Trial(rule, board, folder, depth, mock) for board in nifty for rule in RULES]
+        self._fixed = [trial for board in nifty for trial in more(board, folder, depth, mock)]
+        self._fixed += [
+            Trial(rule, board, folder, depth, mock) for board in nifty for rule in rules
+        ]
+        self._own = [own(board, folder, depth, mock) for board in nifty] if own else []
+
+    @property
+    def all(self) -> list[Trial]:
+        return [trial for running in self._own for trial in running()] + self._fixed
 
     @property
     def holding(self) -> bool:

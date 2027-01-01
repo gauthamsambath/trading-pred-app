@@ -14,7 +14,7 @@ from pathlib import Path
 from collector.config import CollectorError
 from collector.indexes import NIFTY
 
-from . import own_rules, rule_days, rule_test, settings
+from . import legs, own_rules, rule_days, rule_test, settings, strategy_test
 from .sources import IndexBars, RealSource
 
 NO_PRICES = (
@@ -32,23 +32,45 @@ def main() -> None:
     def say(**message) -> None:
         print(json.dumps(message, allow_nan=False), flush=True)
 
-    kept = {}  # the usual days, and the ones with more strikes
+    def period_of(asked: dict) -> list[date | None] | None:
+        period = asked.get("period")
+        return period and [date.fromisoformat(day) if day else None for day in period]
+
+    def busy(done: int, count: int) -> None:
+        say(done=done, count=count)
+
+    # The usual days, the ones with more strikes, or the ones for strategies of several options.
+    # Only one of them at a time, because together they would take a lot of memory.
+    kept = {}
     for line in sys.stdin:
         try:
             asked = json.loads(line)
             chosen = settings.load(home, NIFTY)
+            data = home / "data"
+            if "strategy" in asked:
+                strategy = legs.read(asked["strategy"])
+                if not kept.get("strategies"):
+                    kept.clear()
+                    folder = data / "engine" / NIFTY.id / "strategy-days"
+                    source = RealSource(data, NIFTY)
+                    kept["strategies"] = strategy_test.load(source, folder, busy)
+                if not kept["strategies"]:
+                    raise CollectorError(NO_PRICES)
+                days, period = kept["strategies"], period_of(asked)
+                newest, tried = asked["newest"], asked["tried"]
+                say(report=strategy_test.run(strategy, days, chosen, newest, tried, period))
+                continue
             look = asked.get("look")  # one trade, to draw on a chart
             rule = None if look else own_rules.read(asked["rule"])
             wide = bool(look["wide"]) if look else rule.strike is not None
             if kept.get(wide) is None:
-                kept.clear()  # both together would take a lot of memory
-                data = home / "data"
+                kept.clear()
                 kept[wide] = rule_days.load(
                     RealSource(data, NIFTY),
                     IndexBars(data / "history").days(NIFTY.id),
                     data / "engine" / NIFTY.id / ("rule-days-wide" if wide else "rule-days"),
                     chosen,
-                    lambda done, count: say(done=done, count=count),
+                    busy,
                     wide,
                 )
             if kept[wide] is None:
@@ -57,10 +79,7 @@ def main() -> None:
                 day = date.fromisoformat(look["day"])
                 say(chart=rule_test.one_day(kept[wide], day, look["side"], look["option"]))
                 continue
-            period = asked.get("period")
-            if period:
-                period = [date.fromisoformat(day) if day else None for day in period]
-            tried = asked["tried"]
+            period, tried = period_of(asked), asked["tried"]
             say(report=rule_test.run(rule, kept[wide], chosen, asked["newest"], tried, period))
         except CollectorError as error:
             say(problem=str(error))

@@ -14,6 +14,7 @@
       Replay.draw(message.replay, send);
       Models.draw(message.following === "paper" && message.models, send);
       Auto.draw(message.auto, send);
+      Alerts.draw(message.alerts, send);
       Guide.draw(message, send);
       Exit.draw(message.exit, message.selling, () => send({ type: "sell_paper" }));
       Patterns.draw(message, send);

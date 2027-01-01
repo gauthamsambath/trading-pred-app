@@ -15,7 +15,7 @@
   const title = (side, strike) => `${side === "call" ? "Call" : "Put"} ${number(strike)}`;
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
   const make = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
-  let state, link, picked = null, held = false, limit = false, problemUntil = 0;
+  let state, link, picked = null, held = false, limit = false, problemUntil = 0, more = "interest";
 
   const say = (text) => { put($("notice"), text); $("notice").hidden = false; problemUntil = Date.now() + 6000; };
   function send(action) {
@@ -72,25 +72,32 @@
       body.dataset.first = state.chain[0]?.strike;
       body.replaceChildren(...state.chain.map(({ strike }) => {
         const buy = (side) => make("td", {}, make("button", { type: "button", onclick: () => pick(side, strike) }));
-        const more = () => [make("td", { className: "oi" }, make("i"), make("span"), make("small")), make("td", { className: "oi" }, make("i"), make("span"))];
-        return make("tr", {}, ...more(), make("td"), buy("call"), make("td", { className: "strike", textContent: number(strike) }), buy("put"), make("td"), ...more().reverse());
+        const more = () => [make("td", { className: "oi" }, make("i"), make("span"), make("small")), make("td", { className: "oi" }, make("i"), make("span"), make("small"))];
+        return make("tr", {}, ...more(), make("td"), buy("call"), make("td", { className: "strike", }, number(strike), make("small")), buy("put"), make("td"), ...more().reverse());
       }));
     }
-    $("chain").classList.toggle("short", !state.interest);
+    const greek = more === "greeks", known = state.volatility;
+    $("more").hidden = !state.interest && !known;
+    $("chain").classList.toggle("short", greek ? !known : !state.interest);
+    for (const button of $("more").children) button.setAttribute("aria-pressed", button.dataset.more === more);
+    for (const head of document.querySelectorAll("#chain th[data-interest]")) put(head, head.dataset[more]);
     const most = (side, what) => Math.max(0, ...state.chain.map((row) => row[side]?.[what] ?? 0));
     const top = Object.fromEntries(["call", "put"].map((side) => [side, { interest: most(side, "interest"), traded: most(side, "traded") }]));
     state.chain.forEach((row, n) => {
-      const [callHeld, callTraded, callBid, callBuy, , putBuy, putBid, putTraded, putHeld] = body.rows[n].cells;
+      const [callHeld, callTraded, callBid, callBuy, middle, putBuy, putBid, putTraded, putHeld] = body.rows[n].cells;
       body.rows[n].className = row.middle ? "middle" : "";
+      const now = known?.rows[row.strike];
+      put(middle.lastElementChild, greek && now ? `${number(100 * now.vol, 1)}%` : "");
       put(callBid, number(row.call?.bid, 2));
       put(putBid, number(row.put?.bid, 2));
       for (const [cell, side, what] of [[callHeld, "call", "interest"], [callTraded, "call", "traded"], [putTraded, "put", "traded"], [putHeld, "put", "interest"]]) {
+        if (greek) { greeks(cell, now?.[side], what === "traded"); continue; }
         const [bar, text, change] = cell.children, units = row[side]?.[what];
         // Calls and puts share one scale, so their bars can be compared.
         bar.style.width = `${100 * (units ?? 0) / (Math.max(top.call[what], top.put[what]) || 1)}%`;
         put(text, lakh(units));
         cell.classList.toggle("most", units > 0 && units === top[side][what]);
-        if (change) put(change, row[side]?.added == null ? "" : lakh(row[side].added, true));
+        put(change, what === "traded" || row[side]?.added == null ? "" : lakh(row[side].added, true));
       }
       for (const [cell, side] of [[callBuy, "call"], [putBuy, "put"]]) {
         const button = cell.firstElementChild;
@@ -102,15 +109,28 @@
     });
   }
 
+  const signed = (v, digits) => (v == null ? "–" : `${v < 0 && Number(v.toFixed(digits)) !== 0 ? "−" : ""}${number(Math.abs(v), digits)}`);
+  function greeks(cell, values, near) {
+    const [bar, text, small] = cell.children;
+    bar.style.width = "0";
+    cell.classList.remove("most");
+    put(text, signed(near ? values?.delta : values?.theta, near ? 2 : 1));
+    put(small, values ? signed(near ? values.gamma : values.vega, near ? 4 : 1) : "");
+  }
+  $("more").onclick = (event) => { if (event.target.dataset.more) { more = event.target.dataset.more; draw(); } };
+
   /* Says in words where open interest is largest. */
   function interest() {
-    const all = state.interest, name = state.name;
+    const all = more === "greeks" ? null : state.interest, name = state.name, v = state.volatility;
+    $("greeks").hidden = more !== "greeks" || !v;
+    if (v) put($("straddle"), v.straddle == null ? "" : `The call and the put at ${number(v.strike)} together cost ₹${number(v.straddle, 2)}. Options are priced as if ${name} will move about that much by expiry.`);
     $("interest").hidden = !all;
     if (!all) return;
     const { call, put: puts } = all;
     put($("interestMost"), `Most open interest in the ${all.strikes} strikes nearest ${name}: calls at ${number(call.strike)} (${lakh(call.units)} lakh), puts at ${number(puts.strike)} (${lakh(puts.units)} lakh).`);
     const grown = [["calls", call.added], ["puts", puts.added]].filter(([, a]) => a).map(([side, a]) => `${side} at ${number(a.strike)} (${lakh(a.units, true)} lakh)`);
     put($("interestAdded"), grown.length ? `Grown most since yesterday: ${grown.join(", ")}.` : "");
+    put($("ratio"), `Put-call ratio of these strikes: ${number(all.ratio, 2)}. Above 1, more puts than calls are open.`);
   }
 
   function orders() {
@@ -137,7 +157,7 @@
       const done = `${t.trades} ${t.trades === 1 ? "trade" : "trades"} finished today.`;
       const total = t.days > 1 ? make("small", { textContent: `${rupees(t.total)} over ${t.days} days` }) : "";
       return make("div", { className: "trial" },
-        make("p", {}, make("b", { textContent: t.name }), make("small", { textContent: t.text }), make("small", { textContent: `${now} ${done}` })),
+        make("p", {}, make("b", { textContent: t.name }), make("small", { textContent: t.text }), make("small", { textContent: `${now} ${done}${t.stopping ? " You stopped this rule, so it only sells what it holds." : ""}` })),
         make("p", {}, make("b", { className: tone(t.today), textContent: rupees(t.today) }), make("small", { textContent: "today" }), make("small", { textContent: `Balance ₹${number(t.balance)}` }), total));
     }));
   }
@@ -226,6 +246,7 @@
       Replay.draw(message.replay, send);
       Models.draw(message.models, send);
       Auto.draw(message.auto, send);
+      Alerts.draw(message.alerts, send);
       Exit.draw(message.exit, message.selling, () => send({ type: "sell_held" }));
       if (asked) ask();
     },

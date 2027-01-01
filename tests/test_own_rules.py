@@ -323,7 +323,7 @@ def test_the_page_tests_counts_and_saves(tmp_path):
     async def send(**message):
         sent.append(message)
 
-    page._tester.test = ask
+    page.tester.test = ask
 
     async def play():
         mine = asdict(rule())
@@ -353,7 +353,7 @@ def test_a_computer_without_past_prices_says_so(tmp_path):
             pass
 
         try:
-            await page._tester.test(rule(), False, 1, tell)
+            await page.tester.test(rule(), False, 1, tell)
         finally:
             page.close()
 

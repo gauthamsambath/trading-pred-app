@@ -205,6 +205,19 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #auto p { margin: 0; }
 #auto p b { display: block; }
 #auto p span { color: var(--soft); }
+#alerts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 8px 0 0; padding: 4px 14px; font-size: 15px; }
+#alerts[hidden] { display: none; }
+#alerts input { width: 18px; height: 18px; min-height: 0; vertical-align: -3px; }
+#alerts button { min-height: 32px; padding: 2px 10px; font-size: 14px; }
+#alerts button[hidden] { display: none; }
+#alerts label[hidden] { display: none; }
+#alerts details { flex-basis: 100%; }
+#alerts summary { cursor: pointer; }
+#alerts details div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 8px 0; }
+#alerts ol { flex: 1 1 320px; margin: 0; padding-left: 22px; }
+#alerts li { margin: 6px 0; }
+#alerts p { margin: 0; color: var(--soft); }
+#alerts span { color: var(--soft); }
 #autoSwitch, .switch { flex: none; width: 76px; padding: 4px; border-radius: 22px; background: var(--rule); }
 #autoSwitch i, .switch i { display: block; width: 34px; height: 34px; border-radius: 50%; background: var(--bg); box-shadow: 0 1px 3px #0006; transition: transform .2s; }
 #autoSwitch[aria-checked="true"], .switch[aria-checked="true"] { background: var(--buy); border-color: var(--buy); }
