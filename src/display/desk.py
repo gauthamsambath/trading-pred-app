@@ -818,8 +818,8 @@ class Desk:
         return price
 
     def paper_no_room(self, index: str, side: str, strike: float, lots: int) -> str:
-        """Why Keep Half would sell this buy again at once, or an empty string. Only auto mode
-        waits for that. You can still buy by hand."""
+        """Why Keep Half would sell this buy again at once, or an empty string. Auto mode waits
+        for that. By hand you are warned first, and can still buy."""
         board = self.live[index].board
         quote = board.quote(SIDES[side], strike)
         if not self._keeps_half or not quote:
@@ -830,7 +830,10 @@ class Desk:
             return ""
         most, before = self._may_lose()
         if before < 0.5:
-            return f"₹{most:,.0f} does not cover the charges and the gap between prices."
+            return (
+                f"₹{most:,.0f} does not cover the charges and the gap between prices, so a new "
+                "trade would be sold at once."
+            )
         return (
             f"Half of today’s ₹{before:,.0f} profit does not cover the charges and the gap "
             "between prices, so a new trade would be sold at once."

@@ -12,7 +12,7 @@ from test_replay import run
 from collector.config import CollectorError
 from display.models import HALF, POINTS, Models
 from display.record import Exits
-from display.server import PAPER, SIGNALS
+from display.server import PAPER, SIGNALS, Screen, Unsure
 from replay.player import ReplayScreen
 
 STRIKE = 63_300.0
@@ -120,6 +120,48 @@ def test_auto_mode_waits_when_half_is_less_than_the_charges(tmp_path):
     m.tick(m.time + 0.1, m.spot)
     m.tick(m.time + 0.1, m.spot)
     assert m.account.holding is None and m.desk.trades[-1]["why"] == "stop"
+
+
+def test_a_buy_by_hand_is_held_back_until_it_is_sure(tmp_path):
+    m = keeping(tmp_path, Hands)
+    screen = Screen(m.desk, m.paper, clock=lambda: m.now)
+    m.walk(10, 0, SPOT)
+    buy = {"type": "buy", "side": "call", "strike": STRIKE, "lots": 1, "limit": None}
+    made(m.desk, 120)
+    with pytest.raises(Unsure, match="Half of today’s ₹120 profit does not cover"):
+        screen._act(PAPER, buy)
+    assert not m.account.orders
+    screen._act(PAPER, buy | {"sure": True})
+    assert len(m.account.orders) == 1
+
+
+@pytest.mark.parametrize(("profit", "stop"), [(4_000, HALF), (120, POINTS)])
+def test_there_is_no_warning_with_room_or_with_the_other_stop(tmp_path, profit, stop):
+    m = keeping(tmp_path, Hands)
+    m.desk.choose_model("stop", stop)
+    screen = Screen(m.desk, m.paper, clock=lambda: m.now)
+    m.walk(10, 0, SPOT)
+    made(m.desk, profit)
+    buy = {"type": "buy", "side": "call", "strike": STRIKE, "lots": 1, "limit": None}
+    screen._act(PAPER, buy)
+    assert len(m.account.orders) == 1
+
+
+def test_a_replay_warns_too(tmp_path):
+    player = replay(tmp_path, by_hand=True)
+    screen = ReplayScreen(player)
+    screen._act(PAPER, {"type": "model", "kind": "stop", "value": HALF})
+    run(player, 12 * 60, 30)
+    made(player.desk, 20)
+    state = json.loads(screen._state(PAPER))
+    row = next(row for row in state["chain"] if row["middle"])
+    buy = {"type": "buy", "side": "put", "strike": row["strike"], "lots": 1, "limit": None}
+    with pytest.raises(Unsure):
+        screen._act(PAPER, buy)
+    assert not player.window.account.orders
+    made(player.desk)  # the notebook looks up the fills of finished trades
+    screen._act(PAPER, buy | {"sure": True})
+    assert len(player.window.account.orders) == 1
 
 
 def test_auto_mode_buys_when_there_is_room(tmp_path):

@@ -17,7 +17,7 @@ from websockets.http11 import Request, Response
 
 from collector import market
 from collector.config import CollectorError
-from paper.window import Window
+from paper.window import SIDES, Window
 from zerodha.reader import Reader
 
 from .alerts import Alerts
@@ -103,6 +103,10 @@ def answer(body: bytes, kind: str) -> Response:
         }
     )
     return Response(http.HTTPStatus.OK, "OK", headers, body)
+
+
+class Unsure(Exception):
+    """A buy that is held back until it is confirmed."""
 
 
 class Screen:
@@ -219,6 +223,18 @@ class Screen:
                 state["trials"] = self._trials.snapshot(now)
         return json.dumps(state, allow_nan=False)
 
+    def _warn(self, action: dict) -> None:
+        """Hold back a buy by hand that Keep Half would sell again at once, until it is sent a
+        second time as sure."""
+        side, strike, lots = (action.get(name) for name in ("side", "strike", "lots"))
+        if action.get("sure") or side not in SIDES or type(lots) is not int or lots < 1:
+            return
+        window = self._parts[PAPER].snapshot(self._clock())
+        if window["holding"] or window["waiting"]:
+            return
+        if why := self._desk.paper_no_room(window["id"], side, strike, lots):
+            raise Unsure(why)
+
     def _act(self, path: str, action: dict) -> None:
         if action.get("type") == "auto" and self._auto:
             self._auto.switch(action.get("value"))
@@ -233,6 +249,8 @@ class Screen:
         elif action.get("type") == "sell_paper" and PAPER in self._parts:
             self._parts[PAPER].act({"type": "sell_held"}, self._clock())
         else:
+            if path == PAPER and action.get("type") == "buy":
+                self._warn(action)
             self._parts[path].act(action, self._clock())
 
     def _use_rule(self, id: str) -> None:
@@ -270,6 +288,8 @@ class Screen:
                     continue  # a chart only listens
                 try:
                     self._act(path, json.loads(text))
+                except Unsure as why:
+                    await socket.send(json.dumps({"unsure": str(why)}))
                 except CollectorError as error:
                     await socket.send(json.dumps({"problem": str(error)}))
                 except (ValueError, AttributeError):
