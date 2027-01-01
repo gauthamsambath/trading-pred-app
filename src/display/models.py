@@ -74,6 +74,7 @@ APART = " It is not asked in Mixed, because it is a retrained copy of the main o
 PAST_TRAINED = {  # by the last day a pair learned from
     date(2026, 12, 28): (60, 307),
     date(2026, 12, 31): (60, 307),
+    date(2027, 1, 1): (60, 307),
 }
 SAFETY = "The safety stop, the 10% day loss and the sale before the close always work."
 BY_HAND = (
