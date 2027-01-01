@@ -37,12 +37,14 @@
   ];
 
   const framed = window.parent !== window;
+  // One of the three charts on the scalping page, which has the buttons for trading.
+  const scalp = framed && location.pathname === "/scalp-chart";
   const memory = {
     get(name, usual) { try { return JSON.parse(localStorage.getItem(name)) ?? usual; } catch { return usual; } },
     set(name, value) { try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* private mode */ } },
   };
-  const SETTINGS = framed ? "chart-small" : "chart";
-  const settings = { interval: "5m", type: "candles", scale: "normal", magnet: false, indicators: { VOL: [20] }, ...memory.get(SETTINGS, {}) };
+  const SETTINGS = scalp ? "chart-scalp" : framed ? "chart-small" : "chart";
+  const settings = { interval: scalp ? "1m" : "5m", type: "candles", scale: "normal", magnet: false, indicators: scalp ? {} : { VOL: [20] }, ...memory.get(SETTINGS, {}) };
   if (!(settings.interval in INTERVALS)) settings.interval = "5m";
   if (!(settings.type in TYPES)) settings.type = "candles";
   const keep = () => memory.set(SETTINGS, settings);
@@ -391,10 +393,11 @@
     noteTimer = setTimeout(() => $("note").replaceChildren(), 8000);
   }
 
-  let drawnTrades = "";
+  let drawnTrades = "", ordered = null; // an order that waits for its price, on the scalping page
   function drawTrades(again) {
     if (!state?.marks || !shown.length) return;
-    const text = JSON.stringify([state.marks, state.levels]);
+    const levels = { ...state.levels, ...(ordered && { order: ordered.price }) };
+    const text = JSON.stringify([state.marks, levels, ordered]);
     if (!again && text === drawnTrades) return;
     drawnTrades = text;
     chart.removeOverlay({ groupId: "trades" });
@@ -402,8 +405,8 @@
     const first = shown[0].timestamp;
     const marks = state.marks.filter((mark) => bucket(mark.ms) >= first);
     if (marks.length) chart.createOverlay({ ...fixed, name: "trades", points: marks.map((mark) => ({ timestamp: bucket(mark.ms), value: mark.price })), extendData: marks });
-    const names = { target: ["Target", "gain"], entry: ["You paid", "line"], stop: ["Stop", "loss"] };
-    for (const [name, value] of Object.entries(state.levels || {})) {
+    const names = { target: ["Target", "gain"], entry: ["You paid", "line"], stop: ["Stop", "loss"], order: [ordered?.text, "warn"] };
+    for (const [name, value] of Object.entries(levels)) {
       const [label, color] = names[name];
       chart.createOverlay({ ...fixed, name: "level", points: [{ timestamp: shown.at(-1).timestamp, value }], extendData: { text: label, color } });
     }
@@ -496,6 +499,7 @@
   function resize() {
     const small = framed && !document.fullscreenElement;
     document.body.classList.toggle("small", small);
+    document.body.classList.toggle("scalp", scalp && small);
     document.body.classList.toggle("row", small || innerWidth < 760);
     stepBack();
     put($("full"), document.fullscreenElement ? "Shrink" : "Expand");
@@ -510,7 +514,7 @@
     $("bar").inert = $("stage").inert = hide;
   }
   function watchBig(open) {
-    if (!framed) return;
+    if (!framed || scalp) return;
     if (open) { clearTimeout(backTimer); backTimer = null; away = true; }
     // A big chart that reloads or changes its option is gone for a moment.
     else if (away) backTimer ??= setTimeout(() => { backTimer = null; away = wanted = false; stepBack(); }, 1200);
@@ -612,6 +616,32 @@
     if (restarted) reload();
     else follow();
     drawTrades(first);
+  }
+
+  // The scalping page sets the interval of all its charts, and hears which price was clicked.
+  if (scalp) {
+    const tell = (message) => window.parent.postMessage({ ...message, symbol }, location.origin);
+    window.addEventListener("message", ({ source, origin, data }) => {
+      if (source !== window.parent || origin !== location.origin) return;
+      if (data.interval && data.interval !== settings.interval) setInterval_(data.interval);
+      if ("order" in data) { ordered = data.order; drawTrades(false); }
+      if ("pick" in data) document.body.classList.toggle("picking", data.pick);
+    });
+    let from = null;
+    $("chart").addEventListener("pointerdown", (event) => { from = [event.clientX, event.clientY]; }, true);
+    $("chart").addEventListener("pointerup", (event) => {
+      const moved = !from || Math.hypot(event.clientX - from[0], event.clientY - from[1]) > 4;
+      if (moved || event.button || drawing || !document.body.classList.contains("picking")) return;
+      const box = $("chart").getBoundingClientRect(), pane = chart.getSize("candle_pane", "main");
+      const [x, y] = [event.clientX - box.left, event.clientY - box.top];
+      if (pane && (x > pane.width || y > pane.height)) return;
+      const price = chart.convertFromPixel([{ x, y }], { paneId: "candle_pane" })[0]?.value;
+      if (price > 0) tell({ price });
+    }, true);
+    document.addEventListener("keydown", (event) => {
+      if (!event.target.closest?.("input, select") && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) tell({ key: event.key });
+    });
+    tell({ ready: true });
   }
 
   function connect() {

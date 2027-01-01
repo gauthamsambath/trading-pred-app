@@ -439,6 +439,18 @@ opens a page for spreads, straddles, condors and your own mix of up to eight Nif
 
 The option table in the paper window has a button for the Greeks and the volatility of each strike.
 
+### Scalping screen
+
+The link "Scalping screen" in the paper window opens the index, a call and a put side by side in one browser tab, each with its own live chart. It trades the same paper account as the paper window, so a trade made in one place shows in the other. It works on live prices, on the practice market and in a replay.
+
+- **Pick the strikes** with the list or the − and + buttons above each chart. **Near** goes back to the first strike in the money. The buttons 1m to 15m set the candles of all three charts.
+- **At the market:** press **Buy call** or **Buy put**. It buys as many lots as the free money allows, or the number you type. **Sell all now** sells everything.
+- **At the price I click:** click a chart below the price to place a buy that waits there. Once you hold that option, click above the price to place a sale that waits there. The order shows as a line on the chart. A click on the wrong side of the price, where it would fill at once, places nothing.
+- **Keys** are off until you tick the box: C buys the call, P buys the put, S sells.
+- The stop, the target and what you paid show as lines on the option’s chart, and the band above the charts says what the signal screen advises for the open trade.
+
+It is for practice only. It never sends an order to Zerodha.
+
 ### What is saved for training
 
 Every minute, signal and trade goes into `data\live\signals`, one file per day with one JSON row per line. Signals you did not act on are saved too, because learning only from the trades you picked would teach the engine your choices, not the market. The training engine does not read these files yet. Practice market data goes to `data\mock\live\signals`.
