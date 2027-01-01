@@ -42,6 +42,7 @@ PORT = 8771  # next to the live app, so both can be open
 SPEEDS = (1, 2, 5, 10, 30, 60, 75)  # 75 plays 9:15 to 3:30 in five minutes
 FASTEST = 300
 STEP = 5  # the market is never moved by more than this many seconds at once
+HELD_STEP = 1  # and by this many while an option is held or ordered, as a stop is watched live
 BUSY_SECONDS = 0.35  # a slow computer plays a little slower, instead of freezing the screen
 RANDOM_TRIES = 8
 BY_HAND = 10  # the speed to start at when you do the trading
@@ -194,6 +195,12 @@ class Player:
         self._played.retry()
         self._tell()
 
+    def _watch(self) -> None:
+        """Between two decisions only the stop and the target matter."""
+        self.desk.watch(self.now)
+        self.auto.update(self.now)
+        self.guide.update(self.now)
+
     def _tell(self) -> None:
         """Pause at a new signal, so that there is time to trade by hand."""
         acts = self.auto.on or self.window.account.waiting
@@ -219,13 +226,19 @@ class Player:
         was = self.playing
         while self._second < until and time.monotonic() < deadline and self.playing == was:
             before = self.now
-            # Highs and lows are on whole multiples of the step, so no speed can skip one.
-            self._second = min((self._second // STEP + 1) * STEP, until)
+            # Highs and lows are on whole multiples of both steps, so no speed can skip one.
+            account = self.window.account
+            step = HELD_STEP if account.holding or account.waiting else STEP
+            self._second = min((self._second // step + 1) * step, until)
             self._show(before)
             # Signals take most of the work. They are decided when a minute ends, and a stop or
             # target matters only while something is held.
-            if self._second % 60 == 0 or self.desk.position or self.window.account.holding:
+            if self._second % 60 == 0 or (
+                self._second % STEP == 0 and (self.desk.position or self.window.account.holding)
+            ):
                 self._decide()
+            elif self.window.account.holding:
+                self._watch()
             elif self.trials and self.trials.holding:
                 self.trials.update(self.now)
         if self.playing == was:
