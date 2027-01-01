@@ -191,7 +191,7 @@ Open **Recommended today** on the signal screen to see every BUY and SELL it sho
 
 ### Choose the models
 
-Two lists at the top of both windows choose who decides. They count for the BUY and SELL on the screen, for auto mode and for the after-buy guide, on live prices and in a replay. They are for paper trades only.
+Three lists at the top of both windows choose who decides: the model that buys, the model that sells, and the stop loss. They count for the BUY and SELL on the screen, for auto mode and for the after-buy guide, on live prices and in a replay. They are for paper trades only.
 
 | Model that buys | When it buys |
 |---|---|
@@ -212,7 +212,15 @@ With either Mixed, the bars show the average of all the buy models except your o
 | [Your own rules](#make-your-own-rules) | By their own stop, target and other exits. These replace the numbers under `[display.paper_exits]`, and the stop and target still sell at once |
 | Mixed: any one model | As soon as one of them says sell. Your own rules are not asked |
 
-- **Always on, whatever you choose:** the stop and the target (under `[display.paper_exits]`, or of your own rule), the 10% day loss, and the sale before the close. Without a target, the simple sell rules act once a trade has been 20 points up, also when Mixed is chosen for selling. **On past days that cost most of what the big winners earned** ([numbers](#stop-target-and-exit-tests)). With model-after-buy-a or Simple trend chosen for selling, those rules are not asked.
+| Stop loss | What it does |
+|---|---|
+| Fixed points | Sells at once when the option has fallen the points under `[display.paper_exits]`: 6 on Nifty 50, 13 on Bank Nifty. This is how the app starts |
+| Keep Half | Sells at once when the trade has lost half of today's profit, charges included. While there is no profit, it may lose 2% of the money in the account, ₹400 of ₹20,000. There is no target |
+
+- **Keep Half, trade by trade:** after +₹300 the next trade may lose ₹150. If that one makes ₹150, the profit is ₹450 and the next may lose ₹225. If it loses them, ₹225 is left and the next may lose ₹112. It starts again each day. The list shows what the next trade may lose, and for an open trade the price of its stop.
+- **Half can be too little to trade with.** Charges for two lots are about ₹90, so after a small profit the next trade would be sold again at once. The screen says so, and auto mode then waits. You can still buy by hand.
+- **Half is not guaranteed.** The sale fills at the next price, so a fast fall can cost a little more. [How it did on past days](#stop-target-and-exit-tests).
+- **Always on, whatever you choose:** the stop and the target (your choice of stop loss, a target under `[display.paper_exits]`, or of your own rule), the 10% day loss, and the sale before the close. Without a target, the simple sell rules act once a trade has been 20 points up, also when Mixed is chosen for selling. **On past days that cost most of what the big winners earned** ([numbers](#stop-target-and-exit-tests)). With model-after-buy-a or Simple trend chosen for selling, those rules are not asked.
 - **What each model says now** is under the lists, and the trades and orders say who bought and who sold.
 - **Only Nifty 50.** For Bank Nifty there is only the simple trend.
 - **A newly trained model:** the newest one is in `models\NIFTY`. Save it as `pair.json` in `data\engine\NIFTY` in place of the old one, and move the old one out of that folder as a backup. The names in both lists then show when the new one was trained. A file from before times were kept shows a letter instead. To keep two at once, save the second as `pair-b.json`. Mixed does not ask that one, because a retrained copy would count one opinion twice. Another kind of model is added in `src\display\models.py`.
@@ -287,6 +295,17 @@ Without a target a few large winners make all of the profit, so none of this is 
 **With the simple sell rules on top,** which Mixed asks when it is chosen for selling, 6 points and no target went from +91,803 to −4,397, because the large winners were sold early.
 
 Seven signs for a trend that turned or stalled were tried on top of 6 and 18. Selling at every sign was about equal or worse in all of them. No better price for 10 minutes cost the least, so EXIT uses it. On top of a 12-point stop without a target, selling at every EXIT sign turned the profit into a loss. After a sign, the option was higher 10 minutes later about half of the time.
+
+**Keep Half** on 937 days, 3 March 2023 to 29 December 2026, with as many lots as ₹20,000 buys each day and Mixed buying at 35%. Results in rupees, with 0.25 and with 1 point lost on each side:
+
+| How winners are sold | Keep Half | 6 points | 12 points |
+|---|---|---|---|
+| Held to the close | +1,65,871 / +24,235 | +1,82,535 / +82,868 | +3,21,697 / +2,36,096 |
+| By model-after-buy | +1,70,499 / +27,285 | +1,96,986 / +93,812 | +2,94,794 / +2,19,910 |
+| By the simple sell rules | +72,091 / −67,943 | +24,400 / −67,823 | +1,53,709 / +21,636 |
+| By hand at +₹300 (a stand-in) | −70,579 / −1,18,986 | −1,25,195 / −2,05,519 | −93,132 / −1,71,203 |
+
+It did keep half: in the ₹300 row none of 140 trades after a profit broke the promise, against 127 of 296 with 6 points. But its stop is about 3 points wide with all lots, so most trades are stopped within a minute or so. With small profits taken by hand it lost less than the fixed stops, and still lost. A 12-point stop with winners held was best.
 
 These tests buy at the app's own signals. They say nothing about moments you choose yourself.
 

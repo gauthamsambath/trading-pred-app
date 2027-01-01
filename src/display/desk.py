@@ -37,6 +37,8 @@ from .models import (
     AVERAGE_LINE,
     BY_HAND,
     BY_HAND_EXITS,
+    FIRST_RISK,
+    HALF,
     MIXED,
     SAFETY,
     STRICT,
@@ -64,6 +66,7 @@ SAFETY_SALES = {
     "time": "the end of the day",
     "loss": "the day’s loss limit",
 }
+SMALLEST_ROOM = 0.05  # option points between the best offer and a stop that is worth buying with
 AT_ONCE = ("stop", "target")  # sold without asking, where `exits` says so
 RULES = [
     ("Three wins in a row, and in profit", "52%"),
@@ -133,6 +136,11 @@ class Live:
     judged: int = -1  # last finished bar that was used for a signal
     readings: dict | None = None
     shown: dict[str, str] = field(default_factory=lambda: dict.fromkeys(SIDES, "OFF"))
+
+
+def _part(trade: dict, held: Position) -> bool:
+    """Whether this finished sale was a part of the trade that is still open."""
+    return trade["bought_ms"] == held.bought_ms
 
 
 def when(milliseconds: int) -> str:
@@ -276,7 +284,9 @@ class Desk:
             self._clear_signals()
             for live in self.live.values():
                 live.votes = {side: {} for side in SIDES}
-        elif (held := self.books[PAPER].position) and not self._certain(held):
+        elif (held := self.books[PAPER].position) and (
+            not self._certain(held) or kind == "stop" and held.sell in AT_ONCE
+        ):
             held.sell = held.bad_since_ms = None  # the earlier model's reason no longer counts
 
     def model_choices(self, now: datetime) -> dict:
@@ -300,7 +310,7 @@ class Desk:
                 {"name": m.name, "text": m.holding_says(held, finished)}
                 for m in self._sellers(PAPER, held)
             ]
-        by_hand = BY_HAND_EXITS if self.index in self._exits else BY_HAND
+        by_hand = BY_HAND_EXITS if self._at_once(self.index) else BY_HAND
         result = {"safety": by_hand if self._by_hand else SAFETY}
         for kind, says in (("buy", buying), ("sell", selling)):
             if not (self.models.uses_trend(kind) or self.models.active(kind, board.index.id)):
@@ -309,6 +319,11 @@ class Desk:
                 says = [{"name": name, "text": f"This model does not know it, so {only}."}]
             chosen, options = self.models.chosen[kind], self.models.options(kind)
             result[kind] = {"chosen": chosen, "options": options, "says": says}
+        result["stop"] = {
+            "chosen": self.models.chosen["stop"],
+            "options": self.models.options("stop"),
+            "says": [self._stop_says(live, held)],
+        }
         if self._asked(live) and buying:
             result["buy"] |= self._each(live, buying[-self._asked(live) :])
         return result
@@ -599,7 +614,7 @@ class Desk:
         if quote and (held.best is None or quote.sell_at > held.best):
             held.best, held.best_ms = quote.sell_at, int(now.timestamp() * 1000)
         self._advise(name, held, now)
-        if name == PAPER and held.index in self._exits and quote and held.sell not in AT_ONCE:
+        if name == PAPER and self._at_once(held.index) and quote and held.sell not in AT_ONCE:
             stop, target = self._first_levels(held, name)
             if touched := (
                 "stop" if quote.sell_at <= stop
@@ -621,7 +636,7 @@ class Desk:
             bid, (stop, target) = quote.sell_at, self._first_levels(held, name)
             if bid <= stop:
                 reason = "stop"
-            elif target is None or held.index in self._exits and name == PAPER:
+            elif target is None or self._at_once(held.index) and name == PAPER:
                 pass  # let it run, or until it touches one of the two
             elif bid >= target:
                 reason = "target"
@@ -662,6 +677,14 @@ class Desk:
         return (held.entry if self._protected(name, held) else stop), target
 
     def _first_levels(self, held: Position, name: str) -> tuple[float, float | None]:
+        stop, target = self._fixed_levels(held, name)
+        if name != PAPER or not self._keeps_half:
+            return stop, target
+        # It has no target of its own. One of your own rules, chosen for selling, keeps its target.
+        own = any(hasattr(m, "levels") for m in self._sellers(name, held))
+        return self._half_stop(held), target if own else None
+
+    def _fixed_levels(self, held: Position, name: str) -> tuple[float, float | None]:
         # One of your own rules, chosen for selling, brings the stop and target it was tested with.
         own = [m for m in self._sellers(name, held) if hasattr(m, "levels")]
         if own:
@@ -673,6 +696,83 @@ class Desk:
         runs = self._rides(name) or not self._uses_trend("sell", name)
         target = None if runs else held.entry + s.target_points
         return max(held.entry - s.stop_points, 0.05), target
+
+    # Keep Half: what a trade may lose follows from what today's trades made before it
+
+    @property
+    def _keeps_half(self) -> bool:
+        return self.models.chosen["stop"] == HALF
+
+    def _at_once(self, index: str) -> bool:
+        """Whether the stop and target of a paper trade sell without asking."""
+        return self._keeps_half or index in self._exits
+
+    def _may_lose(self, held: Position | None = None) -> tuple[float, float]:
+        """Rupees the trade may lose after charges, and today's result before it."""
+        book = self.books[PAPER]
+        before = sum(t["rupees"] for t in book.trades if not held or not _part(t, held))
+        # Less than half a rupee is no profit, only the rest of a sum.
+        most = before / 2 if before >= 0.5 else FIRST_RISK * max(book.capital + before, 0)
+        return most, before
+
+    def _half_stop(self, held: Position) -> float:
+        """The price at which selling loses what the trade may lose. It can be above the price
+        paid, when half of the profit is less than the charges."""
+        most, _ = self._may_lose(held)
+        # What was already sold of this same trade counts towards it.
+        most += sum(t["rupees"] for t in self.books[PAPER].trades if _part(t, held))
+        units = held.lots * self.live[held.index].board.lot_size
+        price = held.entry
+        for _ in range(4):  # the charges depend on the price a little
+            costs = (price - held.entry) * units - self._rupees(held, price)
+            price = max(held.entry + (costs - most) / units, 0.05)
+        return price
+
+    def paper_no_room(self, index: str, side: str, strike: float, lots: int) -> str:
+        """Why Keep Half would sell this buy again at once, or an empty string. Only auto mode
+        waits for that. You can still buy by hand."""
+        board = self.live[index].board
+        quote = board.quote(SIDES[side], strike)
+        if not self._keeps_half or not quote:
+            return ""
+        fee = charges("buy", quote.buy_at, lots * board.lot_size)
+        held = Position(side, strike, lots, quote.buy_at, -1, -1, index=index, fees=fee)
+        if self._half_stop(held) <= quote.sell_at - SMALLEST_ROOM:
+            return ""
+        most, before = self._may_lose()
+        if before < 0.5:
+            return f"₹{most:,.0f} does not cover the charges and the gap between prices."
+        return (
+            f"Half of today’s ₹{before:,.0f} profit does not cover the charges and the gap "
+            "between prices, so a new trade would be sold at once."
+        )
+
+    def _stop_says(self, live: Live, held: Position | None) -> dict:
+        """The line under the list of stops: what it means for this trade, or for the next."""
+        name = "This trade" if held else "Next trade"
+        if not self._keeps_half:
+            if held:
+                stop = self._fixed_levels(held, PAPER)[0]
+                return {"name": name, "text": f"Stop at ₹{stop:,.2f}."}
+            index = live.board.index
+            fixed = self._exits.get(index.id)
+            points = fixed.stop if fixed else live.board.settings.stop_points
+            return {"name": name, "text": f"{points:g} points on {index.name}."}
+        most, before = self._may_lose(held)
+        why = f"half of the ₹{before:,.0f} made" if before >= 0.5 else "no profit to halve yet"
+        text = f"May lose ₹{most:,.0f} ({why})."
+        if held:
+            return {"name": name, "text": f"{text} Stop at ₹{self._half_stop(held):,.2f}."}
+        board = live.board
+        for side, number in SIDES.items():
+            strike = board.strike(number)
+            quote = board.quote(number, strike) if strike else None
+            lots = self._lots(live, quote.buy_at) if quote else 0
+            if lots and self.paper_no_room(board.index.id, side, strike, lots):
+                text += f" With {lots} lot{'s' if lots > 1 else ''} it would be sold at once."
+                text += " Auto mode waits."
+                break
+        return {"name": name, "text": text}
 
     # The after-buy guide
 
@@ -744,7 +844,7 @@ class Desk:
 
     def _certain(self, held: Position) -> bool:
         """Whether the reason to sell stands whatever model is chosen."""
-        return held.sell in SAFETY_SALES or (held.sell in AT_ONCE and held.index in self._exits)
+        return held.sell in SAFETY_SALES or (held.sell in AT_ONCE and self._at_once(held.index))
 
     @staticmethod
     def _waited(held: Position, now: datetime) -> int:
@@ -787,7 +887,7 @@ class Desk:
         waited = self._waited(held, now)
         if why := self._why_sell(PAPER, held):
             action, title, text = "sell", "Sell now", self._sell_text(PAPER, held, why)
-            if why in AT_ONCE and held.index in self._exits:
+            if why in AT_ONCE and self._at_once(held.index):
                 title = "Selling: the stop was hit" if why == "stop" else "Selling: target reached"
                 text = "The app is selling it at the market price."
         elif self._guides(PAPER) and held.advice:
@@ -808,7 +908,7 @@ class Desk:
             "bid": bid,
             "stop": stop,
             "target": target,
-            "at_once": held.index in self._exits,
+            "at_once": self._at_once(held.index),
             "rupees": self._rupees(held, bid),
             "percent": self._percent(held, bid),
         }
@@ -851,7 +951,7 @@ class Desk:
             "given_back": max(self._rupees(held, best) - self._rupees(held, bid), 0),
             "protected": protected,
             "protects_at": held.entry + board.settings.target_points if fixed else None,
-            "at_once": held.index in self._exits,
+            "at_once": self._at_once(held.index),
             "minutes": int(min(left, AHEAD)),
             "reach": {
                 key: {"price": bid + points, "rupees": self._rupees(held, bid + points)}
@@ -1036,11 +1136,11 @@ class Desk:
     def paper_must_sell(self) -> str:
         """The level that sells a paper trade at once, whoever bought it. Empty if none did."""
         held = self.books[PAPER].position
-        touched = held and held.index in self._exits and held.sell in AT_ONCE
+        touched = held and self._at_once(held.index) and held.sell in AT_ONCE
         return held.sell if touched else ""
 
     def paper_sells_at_once(self) -> bool:
-        return self.index in self._exits
+        return self._at_once(self.index)
 
     def paper_buyer(self, side: str) -> str:
         """Who says BUY. It is remembered until the order fills."""
@@ -1454,7 +1554,7 @@ class Desk:
         }
 
     def _hold_text(self, held: Position, now: datetime) -> str:
-        if self.following == PAPER and held.index in self._exits:
+        if self.following == PAPER and self._at_once(held.index):
             stop, target = self.levels(held)
             ends = f"₹{stop:,.2f}" + (f" or ₹{target:,.2f}" if target is not None else "")
             return f"The app sells it at once at {ends}. EXIT shows if the trend turns or stalls."

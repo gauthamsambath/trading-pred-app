@@ -29,6 +29,7 @@ class Auto:
         self._saver = Saver()
         self._tried = -1  # the minute of the last buy, so a failed one is not repeated at once
         self._problem = ""
+        self._waits = ""  # why it lets a BUY pass
         if file and file.exists():
             try:
                 self.on = json.loads(file.read_text(encoding="utf-8"))["on"] is True
@@ -42,7 +43,7 @@ class Auto:
         if on and self._desk.following != PAPER:
             self._desk.follow_app(PAPER)
         self.on = self._desk.hands_free = on
-        self._problem = ""
+        self._problem = self._waits = ""
         if self._file:
             self._saver.save(self._file, {"on": on})
 
@@ -66,6 +67,9 @@ class Auto:
 
     def _buy(self, now: datetime) -> None:
         wanted = self._desk.paper_buy()
+        self._waits = self._desk.paper_no_room(*wanted) if wanted else ""
+        if self._waits:
+            return
         if wanted is None:
             self._problem = ""
             return
@@ -97,6 +101,8 @@ class Auto:
             return f"On. Holding, and it sells by itself when {name} or a safety rule says so."
         if self._desk.following != PAPER:
             return "On, but not buying while the screen follows Zerodha. Switch to Paper."
+        if self._waits:
+            return f"On, but not buying. {self._waits}"
         name, blocked = self._desk.paper_outlook(now)
         if blocked:
             return f"On, but not buying {name} now. {blocked}"

@@ -11,7 +11,7 @@ from test_pair import line, pair
 from test_replay import DAY, run, shelf
 
 from collector.config import CollectorError
-from display.models import MIXED, STRICT, TREND, Models
+from display.models import MIXED, POINTS, STRICT, TREND, Models
 from display.pair import load_brains
 from display.record import Exits
 from display.server import PAPER, SIGNALS
@@ -282,7 +282,7 @@ def test_the_choice_stays_for_the_next_day_and_after_a_restart(tmp_path):
     made = replay(tmp_path)
     made.desk.choose_model("buy", MIXED)
     made.act({"do": "restart"})
-    assert made.desk.models.chosen == {"buy": MIXED, "sell": TREND}
+    assert made.desk.models.chosen == {"buy": MIXED, "sell": TREND, "stop": POINTS}
     file = tmp_path / "models.json"
     Models(file=file).choose("buy", "midday-1")
     assert Models(file=file).chosen["buy"] == "midday-1"
@@ -313,7 +313,7 @@ def test_watching_the_models_starts_with_them_chosen_and_auto_mode_on(tmp_path):
     (tmp_path / "config.toml").write_text("[display]\ntrial_rules_in_paper = true\n")
     made = replay(tmp_path, models=["trained"])
     assert made.speed == 75 and made.auto.on
-    assert made.desk.models.chosen == {"buy": "buy-a", "sell": "sell-a"}
+    assert made.desk.models.chosen == {"buy": "buy-a", "sell": "sell-a", "stop": POINTS}
     run(made, 33 * 60, 10)
     assert orders(made)[0][0] == "buy"
     # The same models trade a trial account beside it, and must do the same there.
@@ -327,7 +327,7 @@ def test_watching_the_models_starts_with_them_chosen_and_auto_mode_on(tmp_path):
 
 def test_a_day_can_be_played_with_one_choice_after_another(tmp_path):
     made = replay(tmp_path, models=["mixed", "trained"])
-    assert made.auto.on and made.desk.models.chosen == {"buy": MIXED, "sell": MIXED}
+    assert made.auto.on and made.desk.models.chosen == {"buy": MIXED, "sell": MIXED, "stop": POINTS}
     made.act({"do": "play"})
     made._second = made._length - 30
     run(made, made._length, 5)
@@ -336,7 +336,7 @@ def test_a_day_can_be_played_with_one_choice_after_another(tmp_path):
     assert [r["buy"] for r in state["rounds"]] == ["the average of all models"]
     made.act({"do": "next"})
     assert made.playing and made._second == 0 and not made.window.account.orders
-    assert made.desk.models.chosen == {"buy": "buy-a", "sell": "sell-a"}
+    assert made.desk.models.chosen == {"buy": "buy-a", "sell": "sell-a", "stop": POINTS}
     state = made.snapshot("NIFTY")
     assert state["next"] is None and len(state["rounds"]) == 1
     with pytest.raises(CollectorError):
@@ -386,7 +386,7 @@ def test_strict_mixed_needs_two_models_within_five_minutes(tmp_path, monkeypatch
 def test_by_hand_only_shows_signals_and_can_pause_at_a_new_one(tmp_path, monkeypatch):
     made, ways, live = strict(tmp_path, monkeypatch, models=["strict"], by_hand=True)
     assert not made.auto.on and made.speed == 10
-    assert made.desk.models.chosen == {"buy": STRICT, "sell": "sell-a"}
+    assert made.desk.models.chosen == {"buy": STRICT, "sell": "sell-a", "stop": POINTS}
     ways |= {"midday-1": 1, "steady-1": 1}
     run(made, 12 * 60, 30)
     made._told.clear()
