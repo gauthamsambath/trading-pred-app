@@ -49,6 +49,16 @@ SELL_TEXT = {
     TREND: "Fixed rules: the target if there is one, and the after-buy guide when that is on.",
     MIXED: "Asks every after-buy model except your own rules. One is enough to sell.",
 }
+POINTS, HALF = "points", "keep-half"
+FIRST_RISK = 0.02  # of the money in the account: what a trade may lose while there is no profit
+STOP_TEXT = {
+    POINTS: "Sells once the option has fallen a fixed number of points, or at the stop of your own "
+    "rule when that sells.",
+    HALF: "The next trade may lose half of today’s profit, or "
+    f"{FIRST_RISK * 100:.0f}% of your money while there is none, charges included. It has no "
+    "target. It starts again each day. In past tests it earned less than a 12-point stop.",
+}
+STOP_NAMES = {POINTS: "Fixed points", HALF: "Keep Half"}
 # How many past buys ended in profit after charges, and how many there were, with each model alone:
 # Nifty 50 on real option prices, 3 March 2023 to 28 December 2026, each held to a 12-point stop or
 # 3:29 pm. The rules were found on these same days. The trained model never saw the day it traded.
@@ -189,7 +199,7 @@ class SellRules:
 
 
 class Models:
-    """The two lists, and what is chosen in them. For paper trades only."""
+    """The three lists, and what is chosen in them. For paper trades only."""
 
     def __init__(
         self,
@@ -209,13 +219,15 @@ class Models:
         self._own = OwnModels(home, nifty[0]) if home and nifty else None
         if self._own:
             self._own.refresh()
-        self.chosen = {"buy": TREND, "sell": TREND}
+        self.chosen = {"buy": TREND, "sell": TREND, "stop": POINTS}
         self._file, self._saver = file, Saver()
         if file and file.exists():
             try:
                 saved = json.loads(file.read_text(encoding="utf-8"))
                 for kind in self.chosen:
-                    self.choose(kind, saved[kind], save=False)
+                    # Files from before there was a choice of stop do not name one.
+                    value = saved.get(kind, POINTS) if kind == "stop" else saved[kind]
+                    self.choose(kind, value, save=False)
             except (ValueError, KeyError, TypeError, CollectorError):
                 log.warning("The models in %s are not all here, so check the choice", file.name)
 
@@ -224,7 +236,7 @@ class Models:
         return [*(self._buyers if kind == "buy" else self._sellers), *own]
 
     def choose(self, kind, value, save: bool = True) -> None:
-        if kind not in ("buy", "sell") or value not in {o["id"] for o in self.options(kind)}:
+        if kind not in self.chosen or value not in {o["id"] for o in self.options(kind)}:
             raise CollectorError("That model is not on this computer.")
         self.chosen[kind] = value
         if self._file and save:
@@ -236,6 +248,8 @@ class Models:
         return PAST_TRAINED.get(model.trained) if hasattr(model, "trained") else PAST.get(id)
 
     def options(self, kind: str) -> list[dict]:
+        if kind == "stop":
+            return [{"id": i, "name": n, "text": STOP_TEXT[i]} for i, n in STOP_NAMES.items()]
         texts = BUY_TEXT if kind == "buy" else SELL_TEXT
         rows = [(TREND, TREND_NAME, texts[TREND])]
         for m in self._all(kind):

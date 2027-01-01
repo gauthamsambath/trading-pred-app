@@ -1,5 +1,5 @@
 "use strict";
-/* Which model says BUY and which one says SELL. Both windows show the same two lists. */
+/* Which model says BUY, which one says SELL, and which stop loss holds. Both windows show the same lists. */
 const Models = (() => {
   const box = document.getElementById("models");
   const make = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
@@ -10,7 +10,7 @@ const Models = (() => {
     const text = make("small"), says = make("ul");
     return { kind, list, text, says, node: make("div", {}, make("label", {}, make("b", { textContent: title }), list), text, says) };
   };
-  const parts = [part("buy", "Model that buys"), part("sell", "Model that sells after a buy")];
+  const parts = [part("buy", "Model that buys"), part("sell", "Model that sells after a buy"), part("stop", "Stop loss")];
   const safety = make("p"), own = make("p", {}, make("a", { href: "/rules", target: "_blank", textContent: "Make and test your own rule" }));
   box.append(...parts.map((p) => p.node), safety, own);
 
