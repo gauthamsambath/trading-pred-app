@@ -179,11 +179,14 @@ const View = (() => {
     if (box.dataset.text === text) return;
     box.dataset.text = text;
     const past = (p) => (p ? `${Math.round((100 * p[0]) / p[1])}% of ${number(p[1])}` : "Not tested");
+    const votes = !state.day.follows; // strict Mixed counts who wants each side
     const head = make("tr", {}, ...["Model", "Call", "Put", "What it says now", "Past buys in profit"].map((t) => make("th", { textContent: t })));
-    const rows = buy.each.map((m) => make("tr", { className: m.shares.call === 1 || m.shares.put === 1 ? "on" : "" },
-      make("td", { textContent: m.name }), ...SIDES.map((side) => make("td", { textContent: `${Math.round(m.shares[side] * 100)}%` })), make("td", { textContent: m.text }), make("td", { textContent: past(m.past) })));
+    const rows = buy.each.map((m) => make("tr", { className: (votes ? m.wants.length : SIDES.some((side) => m.shares[side] === 1)) ? "on" : "" },
+      make("td", { textContent: m.name }), ...SIDES.map((side) => make("td", { textContent: votes ? (m.wants.includes(side) ? "Yes" : "No") : `${Math.round(m.shares[side] * 100)}%` })), make("td", { textContent: m.text }), make("td", { textContent: past(m.past) })));
     $("eachRows").replaceChildren(head, ...rows);
-    put($("eachHow"), `The bars are the average of these ${asked}. Only Simple trend works in percentages. For the others, yes is 100% and no is 0%. They change when a minute ends. ${state.day.follows ? `Buy shows when the average reaches ${Math.round((state.day.line ?? 1) * 100)}% and is higher than the other side’s.` : "Buy does not follow the average: it takes two models saying buy, and none for the other side."}`);
+    put($("eachHow"), votes
+      ? `The bars count the models that said buy in the last few minutes. A buy takes 2 of ${asked}, at least one of them in the last minute, and none for the other side.`
+      : `The bars are the average of these ${asked}. Only Simple trend works in percentages. For the others, yes is 100% and no is 0%. They change when a minute ends. Buy shows when the average reaches ${Math.round((state.day.line ?? 1) * 100)}% and is higher than the other side’s.`);
     const all = buy.past ? ` All together, with this choice: ${past(buy.past)}.` : "";
     put($("eachPast"), `Past buys are test results on Nifty 50 from March 2023 to December 2026, after charges, held to a 12-point stop or 3:29 pm, not the app’s own stop. They are not the chance for this trade.${all} Most buys lost, and the few that won were larger.`);
   }
@@ -194,23 +197,20 @@ const View = (() => {
     $("ladder").hidden = !held;
     if (held) $("each").hidden = true;
     if (!held) {
-      const asked = state.day.asked;
+      const meter = state.meter;
       for (const side of SIDES) {
-        const s = state.sides[side], col = $(`${side}Col`), known = s.confidence != null;
-        col.dataset.status = s.status;
-        col.querySelector("i").style.height = `${known ? s.confidence * 100 : 0}%`;
-        put($(`${side}Share`), known ? `${Math.round(s.confidence * 100)}%` : "–");
+        const { level, text } = meter.sides[side], col = $(`${side}Col`);
+        col.dataset.status = state.sides[side].status;
+        col.querySelector("i").style.height = `${(level ?? 0) * 100}%`;
+        put($(`${side}Share`), text);
       }
-      drawEach(asked);
-      $("whose").hidden = !asked;
-      put($("whose"), `Average of ${asked} models`);
-      const line = state.day.line;
-      // In strict Mixed the bars are an average that a buy does not follow, so there is no line.
-      // Only the simple trend has a confidence. Without it the line would mean nothing.
-      $("line").hidden = line != null && !state.day.follows && (asked || SIDES.every((side) => state.sides[side].confidence == null) && SIDES.some((side) => state.sides[side].status !== "OFF"));
-      $("gauge").classList.toggle("shut", line == null);
-      $("line").style.bottom = `${(line ?? 1) * 100}%`;
-      put($("line").firstElementChild, line == null ? "No trades" : `Needs ${Math.round(line * 100)}%`);
+      drawEach(state.day.asked);
+      $("whose").hidden = !meter.note;
+      put($("whose"), meter.note);
+      $("line").hidden = !meter.needs;
+      $("gauge").classList.toggle("shut", state.day.line == null);
+      $("line").style.bottom = `${(meter.line ?? 1) * 100}%`;
+      put($("line").firstElementChild, meter.needs);
       return;
     }
     // Without a target, leave some room above the price paid.
