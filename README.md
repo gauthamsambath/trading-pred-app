@@ -165,7 +165,7 @@ Your capital and lots are in `config.toml` under `[engine]`. The target, stop an
 
 ## The signal screen
 
-Double-click `scripts\practice-app.bat` to try it on simulated prices at any hour. `scripts\open-app.bat` opens it on live Upstox prices during market hours. Closing the black window stops the app. Your trades and capital for the day are saved and come back when you open it again.
+Double-click `scripts\practice-app.bat` to try it on simulated prices at any hour. `scripts\open-app.bat` opens it on live Upstox prices during market hours. Closing the black window stops the app. The screens keep working while you use other tabs and windows. Your trades and capital for the day are saved and come back when you open it again.
 
 When the market is closed, `scripts\open-app.bat` opens a page with your past trades instead, one day at a time. You can only look there, not trade. It closes by itself at 8 am, so it is never in the way of the live app.
 

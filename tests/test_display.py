@@ -16,6 +16,7 @@ from collector.config import CollectorError, RecorderConfig
 from collector.indexes import BANKNIFTY, INDEXES, NIFTY, VIX_KEY
 from collector.upstox.api import UpstoxApi
 from collector.upstox.instruments import Instrument, Universe
+from display import server
 from display.board import Board
 from display.desk import Desk
 from display.feed import Feed, earlier_today
@@ -361,7 +362,15 @@ async def _from_the_feed_to_the_window(tmp_path):
         try:
             url = await ready
             async with httpx.AsyncClient() as client:
-                for path in ("/", "/view.js", "/view.css", "/live.js", "/chart", "/klinecharts.js"):
+                for path in (
+                    "/",
+                    "/view.js",
+                    "/view.css",
+                    "/link.js",
+                    "/live.js",
+                    "/chart",
+                    "/klinecharts.js",
+                ):
                     assert (await client.get(url + path)).status_code == 200
                 assert (await client.get(url + "/../desk.py")).status_code == 404
             live = f"ws://127.0.0.1:{port}/live"
@@ -390,3 +399,40 @@ async def _from_the_feed_to_the_window(tmp_path):
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def test_a_sleeping_page_keeps_its_line_and_gets_no_pile_of_old_prices(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "REFRESH_SECONDS", 0.001)
+    asyncio.run(_a_sleeping_page(tmp_path))
+
+
+async def _a_sleeping_page(tmp_path):
+    screen = Screen(Desk([Market(tmp_path).board], True, tmp_path / "day.json"), port=8798)
+    sent = 0
+
+    def state(path):
+        nonlocal sent
+        sent += 1
+        return json.dumps({"n": sent, "filling": "x" * 200_000})
+
+    screen._state = state
+    ready = asyncio.get_running_loop().create_future()
+    task = asyncio.create_task(screen.run(ready.set_result))
+    try:
+        url = await ready
+        live = "ws://127.0.0.1:8798/live"
+        line_open = websockets.connect(live, origin=url, compression=None)
+        async with asyncio.timeout(20), line_open as page:
+            page.transport.pause_reading()
+            await asyncio.sleep(1)
+            (line,) = screen._windows["/live"]
+            assert line.ping_interval is None  # so it is never cut off for being slow to answer
+            waiting = line.transport.get_write_buffer_size()
+            assert 0 < waiting < 1_000_000
+            asleep = sent
+            page.transport.resume_reading()
+            while json.loads(await page.recv())["n"] <= asleep:
+                pass
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
