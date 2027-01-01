@@ -126,7 +126,7 @@ class Screen:
         scanner: Scanner | None = None,
     ):
         """With a `home`, the pages for your own rules and strategies are there too."""
-        self._rules = RulesPage(home, self._use_rule) if home else None
+        self._rules = RulesPage(home, self._use_rule, scanner is not None) if home else None
         self._strategies = strategies
         self._strategies_page = (
             StrategiesPage(home, self._rules.tester, strategies, clock) if home else None

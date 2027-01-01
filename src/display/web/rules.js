@@ -462,6 +462,7 @@
         const first = !setup;
         setup = message;
         say(""); busy = false;
+        $("toScanner").hidden = !setup.can_scan;
         $("dayText").textContent = `Leave both empty for the usual test: everything before ${setup.limits.newest} first, and ${setup.limits.newest} for a second check. Trying dates until one set looks good proves nothing.`;
         drawSetup();
         if (first && (fromChart() || fromScan())) { /* opened from the price chart or the scanner */ }

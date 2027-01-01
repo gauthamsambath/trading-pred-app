@@ -295,6 +295,9 @@ def test_both_windows_show_and_change_the_same_choice(tmp_path):
     made = replay(tmp_path)
     run(made, 20 * 60, 30)
     screen = ReplayScreen(made)
+    # Both pages hide their link to the scanner, which shows today and is not in the replay.
+    assert json.loads(screen._state(PAPER))["replay"]
+    assert not screen._rules._opening()["can_scan"]
     screen._act(PAPER, {"type": "model", "kind": "buy", "value": "buy-a"})
     for path in (SIGNALS, PAPER):
         models = json.loads(screen._state(path))["models"]
