@@ -268,6 +268,8 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #patterns .title { font: 600 24px/1.2 var(--signs); }
 #patterns .words span, #patterns .others, #patterns figcaption { color: var(--soft); }
 #patterns .past { font-size: 15px; }
+#patterns p.past { color: var(--soft); }
+#patterns .past b { color: var(--ink); }
 #patterns .others { font-size: 15px; }
 #patterns .choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: var(--panel); }
 #patterns .choice small { flex: 1 1 100%; color: var(--soft); font-size: 14px; }
@@ -289,6 +291,7 @@ summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
 #patterns svg .tip.down, #patterns .body.down { fill: var(--loss); }
 #patterns svg .tip { stroke: none; }
 #patterns rect { stroke: none; opacity: .6; }
+#patterns .span { fill: var(--panel); opacity: 1; }
 #patterns .wick { opacity: .6; }
 #patterns .grid { stroke: var(--rule); }
 #patterns .bought { stroke: var(--hold); stroke-width: 2; }

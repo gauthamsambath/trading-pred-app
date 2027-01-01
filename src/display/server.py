@@ -47,6 +47,7 @@ PAGES = {
     "/exit.js": (WEB / "exit.js", "text/javascript"),
     "/patterns.js": (WEB / "patterns.js", "text/javascript"),
     "/signals.js": (WEB / "signals.js", "text/javascript"),
+    "/link.js": (WEB / "link.js", "text/javascript"),
     "/live.js": (WEB / "live.js", "text/javascript"),
     "/chart": (WEB / "chart.html", "text/html"),
     "/chart.css": (WEB / "chart.css", "text/css"),
@@ -211,8 +212,10 @@ class Screen:
 
     def _refresh(self) -> None:
         for path, windows in self._windows.items():
-            if windows:
-                broadcast(windows, self._state(path))
+            # A page that sleeps does not read. It gets new prices later, not a pile of old ones.
+            reading = [w for w in windows if not w.transport.get_write_buffer_size()]
+            if reading:
+                broadcast(reading, self._state(path))
 
     async def _window(self, socket: ServerConnection) -> None:
         path = socket.request.path
@@ -259,7 +262,16 @@ class Screen:
     async def run(self, ready=lambda url: None) -> None:
         # Only this app's own page may connect, not a website open in another tab.
         own = [f"http://{name}:{self._port}" for name in (HOST, "localhost")]
-        async with serve(self._window, HOST, self._port, process_request=self._page, origins=own):
+        # No keepalive: on one computer a closed page is noticed anyway, and a sleeping page must
+        # not be cut off for being slow to answer.
+        async with serve(
+            self._window,
+            HOST,
+            self._port,
+            process_request=self._page,
+            origins=own,
+            ping_interval=None,
+        ):
             ready(own[0])
             try:
                 while True:

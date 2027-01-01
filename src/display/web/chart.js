@@ -55,7 +55,7 @@
   let push = null; // gives the library one new or changed candle
   let shown = []; // candles as drawn
   let reloaded = 0;
-  let socket;
+  let link;
 
   const number = (value, digits = 2) => value.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
@@ -608,21 +608,18 @@
   }
 
   function connect() {
-    const mine = symbol, own = (socket = new WebSocket(`ws://${location.host}/chart/live?symbol=${encodeURIComponent(symbol)}${framed ? "" : "&big=1"}`));
-    let lost = false;
-    own.onmessage = (event) => { if (own === socket) render(JSON.parse(event.data)); };
-    own.onclose = () => {
-      if (own !== socket || lost) return;
-      lost = true;
-      say("The app has stopped, so this chart is frozen. Start the app again.");
-      setTimeout(() => { if (own === socket && mine === symbol) { connect(); socket.addEventListener("open", () => { say(""); reload(); }); } }, 2000);
-    };
+    link?.close();
+    link = Link(`/chart/live?symbol=${encodeURIComponent(symbol)}${framed ? "" : "&big=1"}`, {
+      message: render,
+      back: () => { say(""); reload(); },
+      stopped: () => say("The app has stopped, so this chart is frozen. Start the app again."),
+      silent: () => say("The app is not answering, so what you see may be old. Trying again."),
+    });
   }
   function choose() {
     const next = decodeURIComponent(location.hash.slice(1)) || "NIFTY";
     if (next === symbol) return;
     symbol = next;
-    const old = socket;
     base = {};
     more = {};
     shown = [];
@@ -632,7 +629,6 @@
     stopDrawing();
     chart.removeOverlay();
     connect();
-    old?.close();
     chart.setSymbol({ ticker: symbol, pricePrecision: 2, volumePrecision: 0 });
   }
 

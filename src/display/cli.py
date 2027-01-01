@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import os
 import subprocess
@@ -48,6 +49,32 @@ def open_window(url: str) -> None:
         if subprocess.run(command, capture_output=True).returncode == 0:
             return
     webbrowser.open(url)
+
+
+@contextlib.contextmanager
+def no_pause():
+    """A click in the black window on Windows selects text, and that pauses the whole app until a
+    key is pressed. Switch that off while the app runs."""
+    if os.name != "nt":
+        yield
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetStdHandle.restype = wintypes.HANDLE
+    kernel.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    keyboard, mode = kernel.GetStdHandle(-10), wintypes.DWORD()
+    if not kernel.GetConsoleMode(keyboard, ctypes.byref(mode)):  # there is no black window
+        yield
+        return
+    select_by_mouse, extended = 0x40, 0x80
+    kernel.SetConsoleMode(keyboard, mode.value & ~select_by_mouse | extended)
+    try:
+        yield
+    finally:
+        kernel.SetConsoleMode(keyboard, mode.value | extended)
 
 
 def known(boards: list[Board], index: str, side: str, strike: float, expiry: str):
@@ -153,7 +180,7 @@ def main(arguments: list[str] | None = None) -> int:
     code = 1
     try:
         config = collector_config.load()
-        with keep_awake(screen=True):
+        with no_pause(), keep_awake(screen=True):
             closed = asyncio.run(show(config, window=not options.no_window))
         if closed:  # outside keep_awake, so the laptop may sleep
             log.info("%s You can look back at your trades.", closed)

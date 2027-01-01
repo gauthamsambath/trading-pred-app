@@ -306,3 +306,23 @@ def test_the_switch_turns_it_off_and_is_remembered(tmp_path, monkeypatch):
     assert Patterns(m.desk, m.paper, file=file).on and m.see(made(-1))["on"]
     file.write_text("[]")
     assert Patterns(m.desk, m.paper, file=file).on
+
+
+def test_it_says_from_when_to_when_a_pattern_is_there(tmp_path, monkeypatch):
+    m = Watched(tmp_path, monkeypatch)
+    m.walk(26, 0, SPOT)
+    clock = m.desk.live[m.desk.index].board
+    first, done = (m.patterns._clock(clock, n) for n in (3, 25))
+    state = m.see(made(-1), made(1, 24, "yesterday_break", form="flat"), made(0, 24, "wedge", True))
+    assert state["when"] == f"{first} to {done}"
+    assert state["until"] == m.patterns._clock(clock, 55)
+    assert state["chart"]["span"] == [3, 25, first[:-3], done[:-3]]
+    assert [o["when"] for o in state["others"]] == [f"{first} to {done}", f"{first} to now"]
+    forming = m.see(made(-1, forming=True))
+    assert forming["when"] == f"{first} to now" and not forming["until"]
+    breaks = replace(made(1, kind="yesterday_break", form="flat"), points=())
+    state = m.see(breaks)
+    assert state["when"] == f"at {done}" and state["chart"]["span"] is None
+    opening = m.see(replace(breaks, kind="opening_break"))
+    assert opening["when"] == f"{m.patterns._clock(clock, 0)} to {done}"
+    assert [r["from_bar"] for r in m.saved()] == [3, 3, None, 0]

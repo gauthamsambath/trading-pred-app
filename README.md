@@ -165,7 +165,7 @@ Your capital and lots are in `config.toml` under `[engine]`. The target, stop an
 
 ## The signal screen
 
-Double-click `scripts\practice-app.bat` to try it on simulated prices at any hour. `scripts\open-app.bat` opens it on live Upstox prices during market hours. Closing the black window stops the app. Your trades and capital for the day are saved and come back when you open it again.
+Double-click `scripts\practice-app.bat` to try it on simulated prices at any hour. `scripts\open-app.bat` opens it on live Upstox prices during market hours. Closing the black window stops the app. The screens keep working while you use other tabs and windows. Your trades and capital for the day are saved and come back when you open it again.
 
 When the market is closed, `scripts\open-app.bat` opens a page with your past trades instead, one day at a time. You can only look there, not trade. It closes by itself at 8 am, so it is never in the way of the live app.
 
@@ -296,6 +296,7 @@ Right under the chart, the signal screen always says in words where the index ha
 
 - **While a paper trade is open, a pattern against it suggests selling.** Press **Follow it** to sell on paper, or **Ignore it** to keep it quiet until the pattern changes.
 - **A pattern that helps your trade suggests holding.** There is nothing to press.
+- **The times beside the name** say from when to when the pattern is there on the chart: from its first turn to the candle that completed it, or to now while it is forming. The picture shades the same stretch. A break of yesterday's high or low has only one time.
 - **Forming** means the price is still inside the pattern. The screen says which price would complete it.
 - **It never sells by itself.** Auto mode, the after-buy guide and Mixed do not use it.
 - **What it knows:** double and triple tops and bottoms, head and shoulders, triangles, rectangles, wedges, channels, flags, levels that broke or held, and breaks of yesterday's range and of the first half hour. It uses only finished candles, and a complete pattern counts for 30 minutes unless the price closes back over the broken line.

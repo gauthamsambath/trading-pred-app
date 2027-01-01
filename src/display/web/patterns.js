@@ -77,7 +77,17 @@ const Patterns = (() => {
     const y = (price) => top + (high - price) / (high - low) * (H - top - bottom);
     const picture = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${p.name} on ${p.index}, five-minute candles` });
     const text = (words, at, className, anchor = "start") => { const n = svg("text", { x: at[0], y: at[1], class: className, "text-anchor": anchor }); n.textContent = words; return n; };
-    for (const [minute, label] of c.times) picture.append(svg("line", { x1: x(minute), x2: x(minute), y1: top, y2: H - bottom, class: "grid" }), text(x(minute) < 22 ? "" : label, [x(minute), H - 7], "soft", "middle"));
+    // The times from which to which the pattern is there, shaded and written under the chart.
+    const ends = [];
+    if (c.span) {
+      const [begin, end, first, last] = c.span, a = Math.max(x(begin), left), b = x(end);
+      picture.append(svg("rect", { x: a, width: Math.max(b - a, 1), y: top, height: H - top - bottom, class: "span" }));
+      if (begin >= c.from) ends.push([a, first]);
+      if (!ends.length || b - a > 44) ends.push([b, last]);
+      for (const [place, label] of ends) picture.append(text(label, [Math.max(place, 20), H - 7], "strong", "middle"));
+    }
+    const free = (place) => ends.every(([other]) => Math.abs(Math.max(other, 20) - place) > 44);
+    for (const [minute, label] of c.times) picture.append(svg("line", { x1: x(minute), x2: x(minute), y1: top, y2: H - bottom, class: "grid" }), text(x(minute) < 22 || !free(x(minute)) ? "" : label, [x(minute), H - 7], "soft", "middle"));
     if (c.bought !== null) picture.append(svg("line", { x1: x(c.bought), x2: x(c.bought), y1: top, y2: H - bottom, class: "bought" }), text("You bought", [x(c.bought) + (x(c.bought) > W - 150 ? -5 : 5), top + 9], "strong", x(c.bought) > W - 150 ? "end" : "start"));
     const wide = Math.max(2, (W - left - right) / (span / 5) * 0.6);
     for (const [minute, first, most, least, last] of c.bars) {
@@ -98,7 +108,7 @@ const Patterns = (() => {
     return picture;
   }
 
-  const title = make("b", { className: "title" }), since = make("span"), story = make("p"), next = make("p");
+  const title = make("b", { className: "title" }), since = make("span"), story = make("p"), next = make("p"), stays = make("p", { className: "past" });
   const past = make("p", { className: "past" }), verdict = make("b"), counted = make("span");
   past.append(verdict, " ", counted);
   const advice = make("b"), act = (what) => send({ type: "pattern", do: what, id });
@@ -119,7 +129,7 @@ const Patterns = (() => {
   const bar = make("div", { className: "bar" }, toggle, make("p", {}, make("b", { textContent: "Trend and chart pattern" }), state));
   const trend = make("b"), why = make("span");
   const trendRow = make("p", { className: "trend" }, make("span", { textContent: "Trend now" }), " ", trend, " ", why);
-  const words = make("div", { className: "words" }, make("div", {}, title, " ", since), story, next, past, choice, others);
+  const words = make("div", { className: "words" }, make("div", {}, title, " ", since), story, next, past, stays, choice, others);
   const body = make("div", { className: "body" }, words, pictures);
   box.append(bar, trendRow, body);
   const SAYS = { sell: "says sell", hold: "says hold", watch: "wait", up: "points up", down: "points down" };
@@ -139,11 +149,13 @@ const Patterns = (() => {
     put(title, p.name);
     put(story, p.story);
     const clear = Boolean(p.id);
-    for (const node of [since, next, past, choice, pictures]) node.hidden = !clear;
+    for (const node of [since, next, past, stays, choice, pictures]) node.hidden = !clear;
     others.hidden = !p.others?.length;
     box.dataset.suggests = p.ignored ? "ignored" : p.suggests;
     if (!clear) return;
-    put(since, p.forming ? `forming since ${p.since}` : `complete at ${p.since}`);
+    put(since, `${p.when}${p.forming ? ", still forming" : ""}`);
+    put(stays, p.until ? `This stays here until ${p.until} at the latest. It goes earlier if the price closes back over the broken line.` : "");
+    stays.hidden = !p.until;
     put(next, p.expects);
     put(verdict, p.record.verdict);
     put(counted, p.record.text);
@@ -153,7 +165,7 @@ const Patterns = (() => {
     put(caution, p.caution);
     follow.disabled = ignore.disabled = Boolean(message.selling);
     put(follow, message.selling ? "Selling…" : "Follow it: sell now, on paper");
-    put(others, `Also there: ${p.others.map((o) => `${o.text} (${SAYS[o.suggests]})`).join(", ")}.`);
+    put(others, `Also there: ${p.others.map((o) => `${o.text}, ${o.when} (${SAYS[o.suggests]})`).join("; ")}.`);
     const look = JSON.stringify([p.id, p.chart]);
     if (pictures.dataset.look === look) return;
     pictures.dataset.look = look;
