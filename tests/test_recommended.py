@@ -69,7 +69,7 @@ def test_the_list_is_the_same_after_a_restart(tmp_path):
     again = Recommended.read(m.record)
     assert again.listed("BANKNIFTY", "paper") == listed(m.tick(m.time + 0.05, m.spot))
     desk = Desk(m.boards(), True, m.file, m.account, recommended=again)
-    assert desk._recommended.listed("BANKNIFTY")["acted"] == 1
+    assert desk.recommended.listed("BANKNIFTY")["acted"] == 1
     assert Recommended.read(tmp_path / "none.jsonl").all == []
 
 

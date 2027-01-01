@@ -137,7 +137,7 @@
       const done = `${t.trades} ${t.trades === 1 ? "trade" : "trades"} finished today.`;
       const total = t.days > 1 ? make("small", { textContent: `${rupees(t.total)} over ${t.days} days` }) : "";
       return make("div", { className: "trial" },
-        make("p", {}, make("b", { textContent: t.name }), make("small", { textContent: t.text }), make("small", { textContent: `${now} ${done}` })),
+        make("p", {}, make("b", { textContent: t.name }), make("small", { textContent: t.text }), make("small", { textContent: `${now} ${done}${t.stopping ? " You stopped this rule, so it only sells what it holds." : ""}` })),
         make("p", {}, make("b", { className: tone(t.today), textContent: rupees(t.today) }), make("small", { textContent: "today" }), make("small", { textContent: `Balance ₹${number(t.balance)}` }), total));
     }));
   }
@@ -226,6 +226,7 @@
       Replay.draw(message.replay, send);
       Models.draw(message.models, send);
       Auto.draw(message.auto, send);
+      Alerts.draw(message.alerts, send);
       Exit.draw(message.exit, message.selling, () => send({ type: "sell_held" }));
       if (asked) ask();
     },

@@ -13,6 +13,7 @@ import time
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
+from weakref import WeakKeyDictionary
 
 import numpy as np
 from websockets import ConnectionClosed
@@ -123,6 +124,35 @@ EXAMPLES = [
 SEARCHED = {read(example["rule"]).mark for example in EXAMPLES if example["seen"]}
 
 
+class Past:
+    """The days before and the candle line, shared by all your rules on one board, so that each
+    indicator is worked out once a minute however many rules ask for it."""
+
+    _all: WeakKeyDictionary = WeakKeyDictionary()
+
+    def __init__(self):
+        self._days: dict[tuple, dict[date, np.ndarray]] = {}
+        self._tracks: dict[int, tuple[tuple, Track]] = {}
+
+    @classmethod
+    def of(cls, board: Board) -> "Past":
+        return cls._all.setdefault(board, cls())
+
+    def days(self, history: Path, index: str, today: date, back: int) -> dict[date, np.ndarray]:
+        key = history, index, today, back
+        if key not in self._days:
+            self._days[key] = recent_index_days(history, index, today, back)
+        return self._days[key]
+
+    def track(self, key: tuple, days: dict, today: date, spot: np.ndarray) -> Track:
+        """`key` is the day, the minute and how many days back it starts."""
+        kept = self._tracks.get(key[-1])
+        if kept is None or kept[0] != key:
+            line = Track({d: t for d, t in days.items() if d < today} | {today: spot[:MINUTES]})
+            kept = self._tracks[key[-1]] = key, line
+        return kept[1]
+
+
 class OwnModel:
     """A saved rule in the model lists. One object does both the buying and the selling."""
 
@@ -144,7 +174,6 @@ class OwnModel:
             else 30
         )
         self._tracks = bool(sizes)
-        self._days: dict[date, np.ndarray] = {}
         self._earlier: Earlier | None = None
         self._seen: tuple[tuple, Market, np.ndarray] | None = None
 
@@ -153,16 +182,15 @@ class OwnModel:
         board = self._board
         key = board.session.day, finished
         if self._seen is None or self._seen[0] != key:
+            today, past = board.session.day, Past.of(board)
+            days = past.days(self._history, self.index, today, self._back)
             if self._earlier is None:
-                today = board.session.day
-                days = recent_index_days(self._history, self.index, today, self._back)
                 self._earlier = earlier_days(days, today)
-                self._days = {d: t for d, t in days.items() if d < today} if self._tracks else {}
             count, readings = finished + 1, board.readings()
             inputs = {name: readings[name][:count] for name in INPUTS}
             spot, track = board.minutes(count).copy(), None
             if self._tracks and np.isfinite(spot[:, 3]).any():
-                track = Track(self._days | {board.session.day: spot[:MINUTES]})
+                track = past.track((*key, self._back), days, today, spot)
             rows = len(track) - 1 if track else 0
             market = Market(spot, inputs, np.array(self._earlier), track, rows)
             self._seen = key, market, self.rule.signals(market)
@@ -300,6 +328,7 @@ class RulesPage:
         ]
         return {
             "rules": rules,
+            "running": self._shelf.running(),
             "tested": {kind: len(marks) for kind, marks in tested.items()},
             "earlier": EARLIER,
         }
@@ -378,6 +407,9 @@ class RulesPage:
             await send(saved=rule.id, **self._state())
         elif kind == "remove":
             self._shelf.remove(str(action.get("id")))
+            await send(**self._state())
+        elif kind == "run":
+            self._shelf.run(str(action.get("id")), action.get("on") is True)
             await send(**self._state())
         elif kind == "use" and self._choose:
             self._choose(str(action.get("id")))

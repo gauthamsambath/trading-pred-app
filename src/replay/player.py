@@ -22,9 +22,9 @@ from display.chart import Chart
 from display.desk import Desk
 from display.guide import Choice, Guide
 from display.models import MIXED, STRICT, TREND, Models, on_this_computer
-from display.pair import pair_trials
 from display.patterns import Patterns
-from display.record import let_winners_run, paper_exits, trial_rules
+from display.record import let_winners_run, paper_exits
+from display.running import fixed_trials, running_rules
 from display.server import Screen
 from display.trial import Trials
 from engine import settings as engine_settings
@@ -121,14 +121,13 @@ class Player:
         self.guide = Guide(desk, window, choice=choice)
         shown = self.patterns.on if self.patterns else True
         self.patterns = Patterns(desk, window, self._home / "data" / "history", on=shown)
-        self.trials = None
-        if trial_rules(self._home):
-            self.trials = Trials(
-                boards,
-                folder / "trials",
-                lambda c: depth_on(boards, c),
-                more=pair_trials(self._home),
-            )
+        self.trials = Trials(
+            boards,
+            folder / "trials",
+            lambda c: depth_on(boards, c),
+            own=running_rules(self._home),
+            **fixed_trials(self._home),
+        )
         about = {
             "day": str(past.day),
             "random": self._random,

@@ -216,7 +216,7 @@ def test_only_the_paper_window_shows_them(tmp_path):
 
 def test_the_switch_and_the_replay(tmp_path):
     assert trial_rules(tmp_path) is False
-    assert player(tmp_path).trials is None
+    assert player(tmp_path).trials.all == []
     (tmp_path / "config.toml").write_text("[display]\ntrial_rules_in_paper = true\n")
     made = player(tmp_path)
     run(made, 90 * 60, 30)
