@@ -149,6 +149,7 @@ class Window:
             "holding": held,
             "waiting": bool(account.waiting),
             "chain": self._chain(),
+            "interest": self._interest(),
             "orders": [
                 {
                     "time": f"{from_ms(o.placed_ms):%I:%M:%S}".lstrip("0"),
@@ -182,9 +183,44 @@ class Window:
             row = {"strike": strike, "middle": strike == board.strikes[middle]}
             for side, number in SIDES.items():
                 quote = board.quote(number, strike)
-                row[side] = {"bid": quote.bid, "ask": quote.ask} if quote else None
+                row[side] = quote and {
+                    "bid": quote.bid,
+                    "ask": quote.ask,
+                    "traded": quote.traded,
+                    "interest": quote.interest,
+                    "added": self._added(number, strike),
+                }
             rows.append(row)
         return rows
+
+    def _added(self, side: int, strike: float) -> float | None:
+        """How much the open interest has changed since yesterday's close."""
+        quote = self._board.quote(side, strike)
+        before = self._board.earlier_interest.get(self._board.key(side, strike))
+        if before is None or quote is None or quote.interest is None:
+            return None
+        return quote.interest - before
+
+    def _interest(self) -> dict | None:
+        """Where open interest is largest and has grown most, among all strikes with live prices.
+        None when it is not known, as in a replay."""
+        board, result = self._board, {}
+        strikes = board.quoted()
+        for name, side in SIDES.items():
+            held = {k: q.interest for k in strikes if (q := board.quote(side, k)) and q.interest}
+            if not held:
+                return None
+            most = max(held, key=held.get)
+            added = {k: a for k in held if (a := self._added(side, k)) is not None}
+            grown = max(added, key=added.get) if len(added) == len(held) else None
+            result[name] = {
+                "strike": most,
+                "units": held[most],
+                "added": {"strike": grown, "units": added[grown]}
+                if grown is not None and added[grown] > 0
+                else None,
+            }
+        return result | {"strikes": len(strikes)}
 
 
 def depth_on(boards: list[Board], contract: Contract) -> Depth | None:

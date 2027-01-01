@@ -2,7 +2,7 @@
 
 import gzip
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from urllib.parse import quote
 
 import httpx
@@ -63,6 +63,14 @@ class UpstoxApi:
         """The same for past days, by `minutes` or `days`. Upstox sends at most a month of
         minutes at a time."""
         return await self._candles(f"{quote(key, safe='')}/{unit}/1/{last}/{first}")
+
+    async def interest_before(self, key: str, day: date) -> float | None:
+        """Open interest at the end of the last trading day before `day`, in units. None if the
+        contract did not trade yet."""
+        first, last = day - timedelta(days=14), day - timedelta(days=1)
+        body = await self._get(f"/v3/historical-candle/{quote(key, safe='')}/days/1/{last}/{first}")
+        candles = (body.get("data") or {}).get("candles") or []
+        return float(max(candles, key=lambda row: row[0])[6]) if candles else None
 
     async def _candles(self, path: str) -> list[tuple]:
         path = f"/v3/historical-candle/{path}"

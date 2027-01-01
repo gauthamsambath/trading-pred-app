@@ -30,6 +30,7 @@ from .chart import Chart
 from .desk import Desk
 from .feed import Feed, earlier_today
 from .guide import Choice, Guide
+from .interest import follow
 from .models import Models, on_this_computer
 from .pair import pair_trials, saved_pairs
 from .patterns import Patterns
@@ -163,6 +164,7 @@ async def show(config: Config, window: bool) -> str | None:
     )
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universes, boards).run())
+        tasks.create_task(follow(api, boards))
         if zerodha:
             tasks.create_task(zerodha.run())
         tasks.create_task(screen.run(open_window if window else lambda url: None))
