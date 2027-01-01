@@ -66,6 +66,13 @@ def name_of(pattern: Pattern) -> str:
     return f"{form}{pattern.kind}".capitalize()
 
 
+def began(pattern: Pattern) -> int | None:
+    """The minute of its first turn, or None for a break that has no shape before it."""
+    if pattern.kind == "opening_break":
+        return 0
+    return min((minute for minute, _ in pattern.points), default=None)
+
+
 def number(price: float) -> str:
     return f"{price:,.0f}"
 
@@ -301,6 +308,8 @@ class Patterns:
                 "pattern": p.key,
                 "name": name_of(p),
                 "way": p.way,
+                "from_bar": began(p),
+                "to_bar": None if p.forming else p.minute,
                 "suggests": self._suggests(p, held),
             }
         )
@@ -383,7 +392,8 @@ class Patterns:
             "form": p.form,
             "way": p.way,
             "forming": p.forming,
-            "since": self._clock(board, p.minute + 1),
+            "when": self._when(board, p),
+            "until": "" if p.forming else self._clock(board, p.minute + 1 + LASTS),
             "story": story(p, board.index.name),
             "expects": expects(p, last),
             "record": record(p, board.index, self._records[board.index.id]),
@@ -394,12 +404,20 @@ class Patterns:
             "others": [
                 {
                     "text": f"{name_of(o)}{', forming' if o.forming else ''}",
+                    "when": self._when(board, o),
                     "suggests": self._suggests(o, held),
                 }
                 for o in others[:3]
             ],
             "chart": self._chart(board, p, held, last),
         }
+
+    def _when(self, board, p: Pattern) -> str:
+        """From what time to what time the pattern is there on the chart."""
+        begin, end = began(p), self._clock(board, p.minute + 1)
+        if begin is None:
+            return f"at {end}"
+        return f"{self._clock(board, begin)} to {'now' if p.forming else end}"
 
     @staticmethod
     def _clock(board, minute: int) -> str:
@@ -408,9 +426,7 @@ class Patterns:
 
     def _chart(self, board, p: Pattern, held: Position | None, last: int) -> dict:
         """The candles around the pattern, with its turns and lines, by minute of the session."""
-        begin = min([p.minute, *(minute for minute, _ in p.points)])
-        if p.kind == "opening_break":
-            begin = 0
+        begin = p.minute if (start := began(p)) is None else start
         first = max(0, min(begin // CANDLE - 3, (last + 1) // CANDLE - SHOWN))
         first = max(first, (last + 1) // CANDLE - MOST)
         bars = board.minutes(last + 1)[first * CANDLE :].reshape(-1, CANDLE, 4)
@@ -440,5 +456,13 @@ class Patterns:
             "broke": None if p.forming else [p.minute, float(board.closes[p.minute])],
             "aim": round(p.aim, 2) if p.aim else None,
             "bought": bought,
+            "span": None
+            if began(p) is None
+            else [
+                begin,
+                last + 1 if p.forming else p.minute + 1,
+                self._clock(board, begin)[:-3],
+                "now" if p.forming else self._clock(board, p.minute + 1)[:-3],
+            ],
             "times": [[n, self._clock(board, n)[:-3]] for n in times],
         }
