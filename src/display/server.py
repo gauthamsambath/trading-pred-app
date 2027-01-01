@@ -27,6 +27,8 @@ from .desk import Desk
 from .guide import Guide
 from .own import RULES_LIVE, RulesPage
 from .patterns import Patterns
+from .scanner import LIVE as SCANNER_LIVE
+from .scanner import Scanner, ScannerPage
 from .strategies import LIVE as STRATEGIES_LIVE
 from .strategies import Strategies, StrategiesPage
 from .trial import Trials
@@ -51,6 +53,10 @@ PAGES = {
     "/strategies": (WEB / "strategies.html", "text/html"),
     "/strategies.css": (WEB / "strategies.css", "text/css"),
     "/strategies.js": (WEB / "strategies.js", "text/javascript"),
+    "/parts.js": (WEB / "parts.js", "text/javascript"),
+    "/scanner": (WEB / "scanner.html", "text/html"),
+    "/scanner.css": (WEB / "scanner.css", "text/css"),
+    "/scanner.js": (WEB / "scanner.js", "text/javascript"),
     "/trade.js": (WEB / "trade.js", "text/javascript"),
     "/exit.js": (WEB / "exit.js", "text/javascript"),
     "/patterns.js": (WEB / "patterns.js", "text/javascript"),
@@ -77,7 +83,8 @@ REFRESH_SECONDS = 0.5
 
 
 def page(_: ServerConnection, request: Request) -> Response | None:
-    if urlsplit(request.path).path in (SIGNALS, PAPER, CHART, RULES_LIVE, STRATEGIES_LIVE):
+    live = (SIGNALS, PAPER, CHART, RULES_LIVE, STRATEGIES_LIVE, SCANNER_LIVE)
+    if urlsplit(request.path).path in live:
         return None  # carry on and open the live connection
     if request.path not in PAGES:
         return Response(http.HTTPStatus.NOT_FOUND, "Not Found", Headers(), b"")
@@ -116,6 +123,7 @@ class Screen:
         patterns: Patterns | None = None,
         alerts: Alerts | None = None,
         strategies: Strategies | None = None,
+        scanner: Scanner | None = None,
     ):
         """With a `home`, the pages for your own rules and strategies are there too."""
         self._rules = RulesPage(home, self._use_rule) if home else None
@@ -123,6 +131,7 @@ class Screen:
         self._strategies_page = (
             StrategiesPage(home, self._rules.tester, strategies, clock) if home else None
         )
+        self._scanner_page = ScannerPage(scanner, clock, can_alert=True) if scanner else None
         self._chart, self._own_auto = chart, auto
         self._own_guide, self._own_trials, self._own_desk = guide, trials, desk
         self._own_patterns, self._alerts = patterns, alerts
@@ -246,6 +255,9 @@ class Screen:
             return
         if path == STRATEGIES_LIVE and self._strategies_page:
             await self._strategies_page.serve(socket)
+            return
+        if path == SCANNER_LIVE and self._scanner_page:
+            await self._scanner_page.serve(socket)
             return
         is_chart = self._chart is not None and urlsplit(path).path == CHART
         if path not in self._parts and not is_chart:

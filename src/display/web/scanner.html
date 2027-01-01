@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scanner</title>
+<link rel="stylesheet" href="/view.css">
+<link rel="stylesheet" href="/rules.css">
+<link rel="stylesheet" href="/scanner.css">
+</head>
+<body>
+<header>
+  <div class="quote"><h1>Scanner and watchlists</h1></div>
+  <div class="facts"><span id="state" role="status"></span><a href="/rules">Make your own rules</a><strong class="tag" id="source"></strong></div>
+</header>
+<p id="notice" role="alert" hidden></p>
+<progress id="loading" hidden aria-label="Prices read"></progress>
+
+<div id="desk">
+  <nav id="pick" aria-label="What to show">
+    <h2>Lists</h2>
+    <div id="lists"></div>
+    <form id="newList"><label class="unseen" for="listName">Name of a new list</label><input id="listName" placeholder="New list" maxlength="30" autocomplete="off"><button>Add</button></form>
+    <div id="scans"></div>
+  </nav>
+
+  <section id="shown" aria-labelledby="title">
+    <div class="head"><div><h2 id="title"></h2><p id="scanAbout"></p></div>
+      <div class="tools"><select id="within" aria-label="Look only in"></select>
+        <div class="choice" role="group" aria-label="View"><button type="button" id="asTable" aria-pressed="true">Table</button><button type="button" id="asMap" aria-pressed="false">Heatmap</button></div></div></div>
+    <div id="scanTools" hidden></div>
+    <div id="adder" hidden><label for="find">Add a share or index</label><input id="find" autocomplete="off" placeholder="Type a name, for example Tata"><div id="matches"></div></div>
+    <div id="tableBox" class="wide"><table id="table"><thead></thead><tbody></tbody></table></div>
+    <div id="map" hidden></div>
+    <p id="empty" hidden></p>
+  </section>
+
+  <aside id="share" aria-label="The share you picked"><p class="soft">Pick a share in the list to see its chart, its indicators, and its support and resistance.</p></aside>
+</div>
+
+<section id="maker">
+  <h2>Make your own scan</h2>
+  <p>Every condition must be true now. Or open any ready-made scan above and press Change it.</p>
+  <div class="bench">
+    <div><div id="parts"></div><div id="add"></div>
+      <form id="save"><label for="name">Name</label><input id="name" maxlength="40" autocomplete="off"><button>Save the scan</button></form></div>
+    <div id="result" aria-live="polite"></div>
+  </div>
+</section>
+<p class="soft">A scan finds what fits its conditions. It is not advice to buy: on past years, none of the ready-made day scans did clearly better than buying on any day. Press Check the past to see it for yourself. Nothing is bought here.</p>
+<script src="/link.js"></script>
+<script src="/klinecharts.js"></script>
+<script src="/parts.js"></script>
+<script src="/scanner.js"></script>
+</body>
+</html>

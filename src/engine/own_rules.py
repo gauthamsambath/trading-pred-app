@@ -18,7 +18,8 @@ from collector.files import write_text
 from . import strikes
 from .conditions import Market, before, day_average
 from .day import OPEN_MINUTE
-from .parts import checked, directional, holds, mirrored, momentary, words
+from .parts import checked, directional, holds, mirrored, momentary, values_in, words
+from .values import VALUES
 
 log = logging.getLogger("engine")
 
@@ -219,7 +220,10 @@ def _conditions(parts) -> tuple[dict, ...]:
         raise CollectorError("Add at least one condition.")
     if len(parts) > MOST_CONDITIONS:
         raise CollectorError(f"Use at most {MOST_CONDITIONS} conditions.")
-    return tuple(checked(part) for part in parts)
+    found = tuple(checked(part) for part in parts)
+    if any(VALUES[value["id"]].shares for part in found for value in values_in(part)):
+        raise CollectorError("The index has no volume, so only the scanner can use volume.")
+    return found
 
 
 def _number(value, label: str, low: float, high: float) -> float:

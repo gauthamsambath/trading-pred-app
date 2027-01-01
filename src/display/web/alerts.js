@@ -4,7 +4,7 @@
 const Alerts = (() => {
   const box = document.getElementById("alerts");
   const make = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
-  const NAMES = { rules: "Rules trading by themselves", screen: "BUY and SELL on the signal screen" };
+  const NAMES = { rules: "Rules, strategies and scans", screen: "BUY and SELL on the signal screen" };
   const text = make("span", { role: "status" }), allow = make("button", { type: "button", textContent: "Allow on this computer" });
   const ticks = Object.fromEntries(Object.keys(NAMES).map((name) => [name, make("input", { type: "checkbox" })]));
   let send = () => {}, seen = null;

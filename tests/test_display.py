@@ -373,6 +373,10 @@ async def _from_the_feed_to_the_window(tmp_path):
                     "/scalp.js",
                     "/scalp.css",
                     "/scalp-chart",
+                    "/parts.js",
+                    "/scanner",
+                    "/scanner.js",
+                    "/scanner.css",
                     "/klinecharts.js",
                 ):
                     assert (await client.get(url + path)).status_code == 200
