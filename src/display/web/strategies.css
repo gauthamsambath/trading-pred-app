@@ -1,0 +1,53 @@
+/* The page for strategies of several options. Adds to view.css and rules.css. */
+:root { --at-expiry: light-dark(#1f5cc4, #4a86e0); --at-close: light-dark(#d9601a, #d9702f); }
+#money { display: flex; flex-wrap: wrap; gap: 12px 40px; align-items: end; margin: 14px 0; padding: 14px 0; border-block: 1px solid var(--rule); }
+#money > div span, #money label { color: var(--soft); font-size: 15px; display: block; }
+#money b { font: 600 28px/1.15 var(--signs); }
+#reset { margin-left: auto; width: 250px; }
+#reset span { display: flex; gap: 6px; }
+#reset button { flex: none; }
+#note { margin: 12px 0 0; padding: 10px 14px; border-radius: 6px; background: var(--panel); }
+.held { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 12px 16px; margin-top: 8px; border-radius: 10px; background: var(--panel); }
+.held > div:first-child { flex: 1 1 320px; }
+.held small { display: block; color: var(--soft); font-size: 15px; }
+.held .pnl { font: 600 26px/1.1 var(--signs); }
+.wide { overflow-x: auto; }
+#legs { width: 100%; }
+#legs th { text-align: left; font-size: 14px; color: var(--soft); font-weight: 500; }
+#legs td, #legs th { padding: 4px 8px 4px 0; vertical-align: middle; }
+#examples { margin-top: 8px; }
+#legs select { width: auto; min-width: 76px; }
+#legs input { width: 60px; text-align: center; }
+#legs td:nth-child(5) { white-space: nowrap; }
+#legs td button { padding: 0 12px; }
+#addLeg { margin-top: 8px; }
+#strategy .save { display: flex; gap: 10px; align-items: end; }
+#strategy .save label { width: 90px; flex: none; color: var(--soft); font-size: 15px; }
+#strategy .save button { flex: none; }
+#trade { background: var(--buy); color: #fff; border-color: var(--buy); min-height: 44px; }
+#unfinished { color: var(--loss); font-weight: 600; }
+#strategy #test { margin-top: 12px; }
+#saved input { width: 60px; text-align: center; }
+#saved label { color: var(--soft); font-size: 15px; display: flex; align-items: center; gap: 6px; }
+#graph { padding: 18px 20px; border-radius: 10px; background: var(--panel); }
+#graph h2 { font: 600 22px/1.2 var(--signs); }
+#graph p { margin: 6px 0 0; }
+#graph .soft { color: var(--soft); font-size: 15px; }
+#graph .plot svg { height: 280px; margin-top: 8px; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 10px; font-size: 15px; }
+.key i { display: inline-block; width: 22px; height: 0; border-top: 3px solid var(--at-expiry); margin-right: 8px; vertical-align: middle; }
+.key .close i { border-top-color: var(--at-close); border-top-style: dashed; }
+#graph .path.close { stroke: var(--at-close); stroke-dasharray: 7 5; }
+#graph .path.expiry { stroke: var(--at-expiry); }
+#graph .dot.close { fill: var(--at-close); }
+#graph .dot.expiry { fill: var(--at-expiry); }
+#graph .tip { white-space: pre; }
+.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 20px; margin: 16px 0 4px; }
+.numbers span { display: block; color: var(--soft); font-size: 14px; }
+.numbers b { font: 600 20px/1.25 var(--signs); }
+#graph details { margin-top: 12px; }
+#graph summary { font-weight: 600; cursor: pointer; padding: 6px 0; }
+#result { position: static; max-height: none; margin-top: 16px; }
+#closed { margin-top: 20px; }
+#closed td { padding-right: 12px; }
+@media (max-width: 760px) { #reset { margin-left: 0; } }

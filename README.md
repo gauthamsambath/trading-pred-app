@@ -420,6 +420,25 @@ Under auto mode, tick what you want to hear about: **Rules trading by themselves
 
 **On your phone:** tick **Also on my phone** and follow the three steps. Install the free app ntfy, give it the name shown on the screen, and send a test. The name is random and made on your computer. Keep it to yourself, because anyone who knows it can read along. The messages pass through ntfy's server (ntfy.sh) and have the rule, the option and the price, but not your name, the number of lots or what a trade made. Its free limit is 250 messages a day. The laptop has to be on, with the app open and connected to the internet.
 
+### Strategies of several options
+
+The link "Strategies of several options" in the paper window (or on the page of `scripts\my-rules.bat`)
+opens a page for spreads, straddles, condors and your own mix of up to eight Nifty 50 options.
+
+- **The graph** shows what it makes at every price of Nifty, at expiry and when closed the same day,
+  with the most it can make and lose, and the Greeks of the whole strategy in rupees.
+- **The test** opens one set every past day at your time and closes it the same day, at real option
+  prices after charges. Days on which one of its options has no price are left out and counted.
+  Before May 2026 the history has only the four strikes on each side of Nifty.
+- **On paper** all options are bought and sold together, in an account of their own that starts
+  with ₹3,00,000, because selling options needs far more money than buying them. A stop and a target
+  look at the whole strategy. A saved one can open by itself every day, and that stops for the day
+  when the account has lost 10%. Nothing is held overnight.
+- **Money blocked** is an estimate: what a 9.3% move of Nifty would cost, plus 2% of what each sold
+  option stands for, and 2% more on expiry day. The exchange sets the real amount every day.
+
+The option table in the paper window has a button for the Greeks and the volatility of each strike.
+
 ### What is saved for training
 
 Every minute, signal and trade goes into `data\live\signals`, one file per day with one JSON row per line. Signals you did not act on are saved too, because learning only from the trades you picked would teach the engine your choices, not the market. The training engine does not read these files yet. Practice market data goes to `data\mock\live\signals`.

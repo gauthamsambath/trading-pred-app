@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strategies of several options</title>
+<link rel="stylesheet" href="/view.css">
+<link rel="stylesheet" href="/rules.css">
+<link rel="stylesheet" href="/strategies.css">
+</head>
+<body>
+<header>
+  <div class="quote"><h1>Strategies of several options</h1><b id="spot" hidden></b><span id="expiry"></span></div>
+  <div class="facts"><a href="/rules">My rules</a><span id="clock">Nifty 50</span><strong class="tag" id="source">Paper trades only</strong></div>
+</header>
+<p id="notice" role="alert" hidden></p>
+<p id="note" hidden></p>
+
+<section id="money" aria-label="Paper account for strategies" hidden>
+  <div><span>Account value</span><b id="value">–</b></div>
+  <div><span>Today, after charges</span><b id="today">–</b></div>
+  <div><span>Free to trade with</span><b id="free">–</b></div>
+  <form id="reset"><label for="startMoney">Start again with, ₹</label><span><input id="startMoney" inputmode="numeric" autocomplete="off" value="3,00,000"><button>Reset</button></span></form>
+</section>
+<section id="open" aria-label="Open now" hidden><h2>Open now</h2><div id="held"></div></section>
+
+<section id="start" aria-label="Where to start">
+  <div>
+    <h2>Start from a ready-made strategy</h2>
+    <div id="examples"></div>
+  </div>
+  <div id="mine" hidden>
+    <h2>Your saved strategies</h2>
+    <ul id="saved"></ul>
+  </div>
+</section>
+
+<div id="bench">
+  <form id="strategy" novalidate>
+    <p id="about" hidden></p>
+    <fieldset>
+      <legend>1. The options</legend>
+      <div class="wide"><table id="legs"><thead><tr><th>Buy or sell</th><th>Type</th><th>Strike</th><th>Lots</th><th>Price</th><th></th></tr></thead><tbody></tbody></table></div>
+      <button type="button" id="addLeg">Add an option</button>
+      <p>Strikes are counted from the one nearest to Nifty, so the same strategy fits every day.</p>
+    </fieldset>
+    <fieldset>
+      <legend>2. When</legend>
+      <div class="fields">
+        <label>Open at <input id="from" type="time" min="09:16" max="15:28"></label>
+        <label>Close at <input id="until" type="time" min="09:17" max="15:29"></label>
+        <label>Days <select id="days"></select></label>
+      </div>
+      <p>These times are for the test and for trading by itself. Everything is closed the same day.</p>
+    </fieldset>
+    <fieldset>
+      <legend>3. Stop and target for the whole strategy</legend>
+      <div class="fields">
+        <label>Close at a loss of, ₹ <input id="stop" inputmode="decimal" placeholder="No stop"></label>
+        <label>Close at a gain of, ₹ <input id="target" inputmode="decimal" placeholder="No target"></label>
+      </div>
+      <p>For one set, after charges.</p>
+    </fieldset>
+    <p id="unfinished" role="alert" hidden></p>
+    <fieldset id="paper" hidden>
+      <legend>Trade it on paper now</legend>
+      <div class="save"><label>Sets <input id="sets" inputmode="numeric" value="1"></label><button type="button" id="trade">Open on paper</button></div>
+      <p>All options are bought and sold together, two seconds after you press.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Test it on past days</legend>
+      <div class="fields">
+        <label>From, if you want <input id="since" type="date"></label>
+        <label>To <input id="upto" type="date"></label>
+      </div>
+      <button id="test">Test on past days</button>
+    </fieldset>
+    <fieldset>
+      <legend>Keep it</legend>
+      <div class="save"><input id="name" maxlength="40" placeholder="Name of the strategy" aria-label="Name of the strategy"><button type="button" id="save">Save</button></div>
+    </fieldset>
+  </form>
+  <div>
+    <section id="graph" aria-label="What it can make and lose"></section>
+    <section id="result" aria-live="polite" hidden></section>
+    <section id="closed" hidden><h2>Closed today</h2><div id="done" class="wide"></div></section>
+  </div>
+</div>
+<script src="/link.js"></script>
+<script src="/strategies.js"></script>
+</body>
+</html>

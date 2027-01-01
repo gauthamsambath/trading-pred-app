@@ -41,6 +41,7 @@ from .recommended import Recommended
 from .record import Recorder, let_winners_run, paper_exits, trial_rules, untested_signals
 from .running import fixed_trials, running_rules
 from .server import PORT, Screen
+from .strategies import Saved, Strategies
 from .trial import Trials
 
 log = logging.getLogger("display")
@@ -160,6 +161,12 @@ async def show(config: Config, window: bool) -> str | None:
         own=running_rules(config.home),
         **fixed_trials(config.home),
     )
+    strategies = Strategies(
+        boards[0],
+        config.live_dir / "strategies" / "account.json",
+        Saved(config.home),
+        "Simulated prices" if config.mock else "Live Upstox prices",
+    )
     phone = Phone(folder / "phone.json")
     screen = Screen(
         desk,
@@ -171,7 +178,8 @@ async def show(config: Config, window: bool) -> str | None:
         trials=trials,
         home=config.home,
         patterns=patterns,
-        alerts=Alerts(desk, trials, folder / "alerts.json", phone),
+        alerts=Alerts(desk, trials, folder / "alerts.json", phone, strategies),
+        strategies=strategies,
     )
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universes, boards).run())

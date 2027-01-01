@@ -20,9 +20,12 @@
 #chain td.oi.most span { font-weight: 700; }
 #chain td.oi.most i { background: var(--rule); }
 #chain.short .oi { display: none; }
-#interest { margin-top: 12px; }
-#interest p { margin: 0 0 4px; }
-#interest .how { color: var(--soft); font-size: 14px; margin-top: 8px; }
+#chain td.strike small { display: block; font-weight: 400; font-size: 13px; }
+#more { width: 300px; margin-bottom: 10px; }
+#more button { min-height: 38px; }
+.under { margin-top: 12px; }
+.under p { margin: 0 0 4px; }
+.under .how { color: var(--soft); font-size: 14px; margin-top: 8px; }
 #order, #holding { background: var(--panel); border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; display: grid; gap: 12px; }
 #holding p { margin: 0; }
 #holding { background: var(--hold); color: #fff; }

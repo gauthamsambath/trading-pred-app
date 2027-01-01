@@ -2,9 +2,12 @@
 
 from datetime import datetime
 
+import numpy as np
+
 from collector.config import CollectorError
 from collector.market import from_ms
 from display.board import Board
+from display.greeks import chain
 from engine.pricing import CALL, PUT
 
 from .account import BUY, SELL, Account, Depth, charges, walk
@@ -150,6 +153,7 @@ class Window:
             "waiting": bool(account.waiting),
             "chain": self._chain(),
             "interest": self._interest(),
+            "volatility": self._volatility(now),
             "orders": [
                 {
                     "time": f"{from_ms(o.placed_ms):%I:%M:%S}".lstrip("0"),
@@ -193,6 +197,24 @@ class Window:
             rows.append(row)
         return rows
 
+    def _volatility(self, now: datetime) -> dict | None:
+        """The Greeks of each strike in the table, and the call and put at the middle strike
+        together. None until there are prices."""
+        found = chain(self._board, now)
+        if found is None:
+            return None
+        sides = {name: found.greeks(number) for name, number in SIDES.items()}
+        rows = {}
+        for n, strike in enumerate(found.strikes):
+            if np.isfinite(found.vols[n]) and abs(n - found.middle) <= ROWS:
+                each = {
+                    name: {greek: round(float(values[n]), 6) for greek, values in side.items()}
+                    for name, side in sides.items()
+                }
+                rows[f"{strike:g}"] = {"vol": float(found.vols[n])} | each
+        middle = float(found.strikes[found.middle])
+        return {"rows": rows, "strike": middle, "straddle": found.straddle}
+
     def _added(self, side: int, strike: float) -> float | None:
         """How much the open interest has changed since yesterday's close."""
         quote = self._board.quote(side, strike)
@@ -220,7 +242,11 @@ class Window:
                 if grown is not None and added[grown] > 0
                 else None,
             }
-        return result | {"strikes": len(strikes)}
+        totals = [
+            sum(q.interest for k in strikes if (q := board.quote(side, k)) and q.interest)
+            for side in (CALL, PUT)
+        ]
+        return result | {"strikes": len(strikes), "ratio": totals[1] / totals[0]}
 
 
 def depth_on(boards: list[Board], contract: Contract) -> Depth | None:

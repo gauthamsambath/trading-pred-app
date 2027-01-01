@@ -9,7 +9,7 @@
 </head>
 <body>
 <header>
-  <div class="quote"><h1>Paper trading</h1><label for="index" class="unseen">Index</label><select id="index"></select><b id="spot">–</b><span id="expiry"></span></div>
+  <div class="quote"><h1>Paper trading</h1><label for="index" class="unseen">Index</label><select id="index"></select><b id="spot">–</b><span id="expiry"></span> <a href="/strategies" target="_blank">Strategies of several options</a></div>
   <div class="facts"><span id="clock"></span><strong class="tag">Pretend money</strong><strong class="tag" id="source"></strong></div>
 </header>
 <section id="exit" aria-label="Your open paper trade" hidden></section>
@@ -29,11 +29,19 @@
 
 <div id="desk">
   <section id="prices" aria-label="Option prices">
+    <div class="pair" id="more" role="group" aria-label="What the outer columns show">
+      <button type="button" data-more="interest" aria-pressed="true">Open interest</button><button type="button" data-more="greeks" aria-pressed="false">Greeks</button>
+    </div>
     <table id="chain"><thead><tr><th class="oi" colspan="2"></th><th colspan="2">Call</th><th>Strike</th><th colspan="2">Put</th><th class="oi" colspan="2"></th></tr>
-      <tr><th class="oi">Open interest</th><th class="oi">Traded today</th><th>Sell at</th><th>Buy at</th><th></th><th>Buy at</th><th>Sell at</th><th class="oi">Traded today</th><th class="oi">Open interest</th></tr></thead><tbody></tbody></table>
-    <div id="interest" hidden>
+      <tr><th class="oi" data-interest="Open interest" data-greeks="Theta, vega">Open interest</th><th class="oi" data-interest="Traded today" data-greeks="Delta, gamma">Traded today</th><th>Sell at</th><th>Buy at</th><th></th><th>Buy at</th><th>Sell at</th><th class="oi" data-interest="Traded today" data-greeks="Delta, gamma">Traded today</th><th class="oi" data-interest="Open interest" data-greeks="Theta, vega">Open interest</th></tr></thead><tbody></tbody></table>
+    <div id="greeks" class="under" hidden>
+      <p id="straddle"></p>
+      <p class="how">In points of the option’s price. Delta is how much it changes when the index rises 1 point, and the small gamma is how much delta itself then changes. Theta is what a day takes off, and the small vega what 1% more volatility adds. Under each strike is its volatility for a year. All are worked out from the live prices by formula, so they are estimates, and on expiry day they change fast.</p>
+    </div>
+    <div id="interest" class="under" hidden>
       <p id="interestMost"></p>
       <p id="interestAdded"></p>
+      <p id="ratio"></p>
       <p class="how">Open interest and traded are in lakh units (1 lakh = 1,00,000). The small number is the change in open interest since yesterday. Longer bars are larger, and the largest in each column is bold. Many traders expect the index to slow down near the strikes with the most open interest. That is a common reading, not a buy or sell signal, and our tests have not proven that it helps.</p>
     </div>
   </section>
