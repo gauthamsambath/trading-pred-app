@@ -244,6 +244,7 @@
       state = message;
       draw();
       Replay.draw(message.replay, send);
+      document.getElementById("toScanner").hidden = Boolean(message.replay); // it shows today, not a past day
       Models.draw(message.models, send);
       Auto.draw(message.auto, send);
       Alerts.draw(message.alerts, send);

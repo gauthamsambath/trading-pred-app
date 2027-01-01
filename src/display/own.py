@@ -319,9 +319,11 @@ class Tester:
 
 
 class RulesPage:
-    """One browser window talks to `serve`. `choose` puts a rule in both model lists."""
+    """One browser window talks to `serve`. `choose` puts a rule in both model lists. The page
+    only links to the scanner where there is one, with `can_scan`."""
 
-    def __init__(self, home: Path, choose=None):
+    def __init__(self, home: Path, choose=None, can_scan: bool = False):
+        self._can_scan = can_scan
         self._shelf, self._choose = Shelf(home), choose
         self.tester = Tester(home)  # the page for strategies of several options uses it too
 
@@ -350,6 +352,7 @@ class RulesPage:
                 **{key: [low, high] for key, (_, low, high) in CHOICES.items()},
             },
             "can_use": self._choose is not None,
+            "can_scan": self._can_scan,
         }
 
     async def serve(self, socket: ServerConnection) -> None:
@@ -445,7 +448,7 @@ async def alone(home: Path, ready, port: int = PORT, config=None) -> None:
     from .server import page
     from .strategies import LIVE, StrategiesPage
 
-    rules = RulesPage(home)
+    rules = RulesPage(home, can_scan=config is not None)
     strategies = StrategiesPage(home, rules.tester)
     scanner = own_scanner(config) if config else None
     pages = {LIVE: strategies} | ({SCANNER_LIVE: ScannerPage(scanner)} if scanner else {})
