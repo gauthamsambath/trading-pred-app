@@ -449,6 +449,7 @@ def test_the_bars_show_what_each_kind_of_model_needs_and_how_close_it_is(tmp_pat
     least, asks = model.points(live.judged, made.desk.risk(live))
     for side, points in zip(("call", "put"), least, strict=True):
         assert (meter["sides"][side]["level"] >= meter["line"]) == (points >= asks)
+        assert (meter["sides"][side]["text"] == "Reached") == (points >= asks)
     made.desk.books["paper"].trades.append({"rupees": -0.04 * made.desk.capital, "why": "you"})
     assert made.desk._meter(live, made.now)["needs"] != needs  # it asks for more after a loss
     made.desk.models.chosen["buy"] = TREND

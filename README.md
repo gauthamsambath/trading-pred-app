@@ -209,7 +209,7 @@ The two bars always show what the chosen model needs to buy, as a line, and how 
 | Simple trend | Its confidence | 55%, more after losses |
 | Mixed | The average of the models: Simple trend's own percentage, and 100% for yes or 0% for no from the others | 35%, more after losses |
 | Strict Mixed | How many models said buy in the last 5 minutes | 2 of 5 |
-| A trained model | The points it expects, the lower of the last two minutes | The points it needs, more after losses. This can be below zero |
+| A trained model | How many points its score is short of its buying mark. This is not a chance of winning | Its buying mark, in points, higher after losses. This can be below zero |
 | A fixed rule, or your own | Yes or No, because it has no percentage | A yes |
 
 With either Mixed, your own rules are not asked, and "See each model’s own view" under the bars opens a table with each model's part, what it says, and how often its past buys ended in profit.

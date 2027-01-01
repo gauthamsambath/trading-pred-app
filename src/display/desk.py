@@ -159,6 +159,11 @@ def _points(value: float) -> str:
     return f"{value:+.2f}".replace("-", "−")
 
 
+def _short(value: float, needs: float) -> str:
+    """How far a promise is from the points it needs. Never nothing while it is still short."""
+    return "Reached" if value >= needs else f"{max(needs - value, 0.01):.2f}"
+
+
 def _bars(line: float | None, needs: str, note: str, shown: dict[str, tuple]) -> dict:
     sides = {side: shown.get(side, (None, "–")) for side in SIDES}
     return {
@@ -332,12 +337,12 @@ class Desk:
         if hasattr(model, "points"):
             least, needs = model.points(live.judged, self.risk(live))
             shown = {
-                side: (min(max(POINTS_LINE + PER_POINT * (v - needs), 0.0), 1.0), _points(v))
+                side: (min(max(POINTS_LINE + PER_POINT * (v - needs), 0.0), 1.0), _short(v, needs))
                 for side, v in zip(SIDES, () if least is None else least, strict=False)
                 if isfinite(v)
             }
-            note = "Points it expects to make"
-            return _bars(POINTS_LINE, f"Needs {_points(needs)} points", note, shown)
+            note = "Points short of its buying mark"
+            return _bars(POINTS_LINE, f"Buys at {_points(needs)} points", note, shown)
         off = all(self._closed(live, side, now) for side in SIDES)
         says = {side: bool(live.said[side]) for side in SIDES}
         shown = {} if off else {k: (float(v), "Yes" if v else "No") for k, v in says.items()}
@@ -1614,6 +1619,18 @@ class Desk:
                 why = f"Only {self.models.names(recent)} wants this {side}. It takes two."
         elif not self._uses_trend("buy"):
             status, why = "WAIT", f"{self.models.name('buy')} does not say buy now."
+            (model,) = self._buyers(live)
+            least, needs = (
+                model.points(live.judged, self.risk(live))
+                if hasattr(model, "points")
+                else (None, 0)
+            )
+            value = None if least is None else float(least[SIDES[side]])
+            if value is not None and isfinite(value) and value < needs:
+                why = (
+                    f"It is {_short(value, needs)} points short of where this model buys. "
+                    "That is not a chance of winning."
+                )
         elif asked and combined is None:
             status, why = "WAIT", "Waiting for enough prices."
         elif asked and combined >= line:
