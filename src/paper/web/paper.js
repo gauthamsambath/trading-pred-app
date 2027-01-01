@@ -9,11 +9,11 @@
   const title = (side, strike) => `${side === "call" ? "Call" : "Put"} ${number(strike)}`;
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
   const make = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
-  let state, socket, picked = null, held = false, limit = false, problemUntil = 0;
+  let state, link, picked = null, held = false, limit = false, problemUntil = 0;
 
   const say = (text) => { put($("notice"), text); $("notice").hidden = false; problemUntil = Date.now() + 6000; };
   function send(action) {
-    if (socket.readyState === WebSocket.OPEN) { problemUntil = 0; socket.send(JSON.stringify(action)); }
+    if (link.send(action)) problemUntil = 0;
     else say("Not sent, because the app is not running. Start it and try again.");
   }
 
@@ -187,10 +187,9 @@
   }
   window.addEventListener("hashchange", fromAddress);
 
-  function connect() {
-    socket = new WebSocket(`ws://${location.host}/paper/live`);
-    socket.onmessage = (event) => {
-      const message = JSON.parse(event.data);
+  fromAddress();
+  link = Link("/paper/live", {
+    message(message) {
       if (message.problem) return say(message.problem);
       state = message;
       draw();
@@ -199,10 +198,9 @@
       Auto.draw(message.auto, send);
       Exit.draw(message.exit, message.selling, () => send({ type: "sell_held" }));
       if (asked) ask();
-    };
-    socket.onclose = () => { say("The app has stopped, so this window is frozen. Start the app again."); problemUntil = Infinity; setTimeout(connect, 2000); };
-    socket.onopen = () => { problemUntil = 0; };
-  }
-  fromAddress();
-  connect();
+    },
+    back: () => { problemUntil = 0; },
+    stopped: () => { say("The app has stopped, so this window is frozen. Start the app again."); problemUntil = Infinity; },
+    silent: () => { say("The app is not answering, so what you see may be old. Trying again."); problemUntil = Infinity; },
+  });
 }
