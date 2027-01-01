@@ -15,7 +15,7 @@
   const title = (side, strike) => `${side === "call" ? "Call" : "Put"} ${number(strike)}`;
   const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
   const make = (tag, props = {}, ...children) => { const n = Object.assign(document.createElement(tag), props); n.append(...children); return n; };
-  let state, link, picked = null, held = false, limit = false, problemUntil = 0, more = "interest";
+  let state, link, picked = null, held = false, limit = false, problemUntil = 0, more = "interest", sent = "", unsure = null;
 
   const say = (text) => { put($("notice"), text); $("notice").hidden = false; problemUntil = Date.now() + 6000; };
   function send(action) {
@@ -43,12 +43,17 @@
   $("lots").oninput = $("price").oninput = () => draw();
   const typed = (id) => Number($(id).value.replace(/[,₹\s]/g, ""));
 
+  /* What a warning is about. It goes away when any of this changes. */
+  const order = () => JSON.stringify([picked, typed("lots"), limit && typed("price"), state.models?.stop?.chosen, state.account.result, Boolean(state.holding || state.waiting)]);
+
   $("order").onsubmit = (event) => {
     event.preventDefault();
     const lots = typed("lots"), price = typed("price");
     if (!Number.isInteger(lots) || lots < 1) return say("Lots must be a whole number, 1 or more.");
     if (limit && !(price > 0)) return say("Enter a limit price above zero.");
-    if (picked) send({ type: "buy", side: picked.side, strike: picked.strike, lots, limit: limit ? price : null });
+    if (!picked || (unsure && Date.now() - unsure.at < 700)) return; // a double click is not a second answer
+    sent = order();
+    send({ type: "buy", side: picked.side, strike: picked.strike, lots, limit: limit ? price : null, sure: Boolean(unsure) });
   };
   $("sellAll").onclick = () => {
     const h = state.holding;
@@ -211,7 +216,10 @@
     const price = limit ? typed("price") : q?.ask, cost = price * typed("lots") * state.lot_size;
     put($("cost"), !picked ? "" : cost > 0 ? `About ₹${number(cost)} plus charges for ${number(typed("lots") * state.lot_size)} units.` : "No price right now.");
     $("buy").disabled = !picked || !(cost > 0) || state.waiting;
-    put($("buy"), state.waiting ? "An order is waiting" : picked ? `Buy ${title(picked.side, picked.strike)} on paper` : "Buy on paper");
+    if (unsure && unsure.order !== order()) unsure = null;
+    $("unsure").hidden = !unsure;
+    put($("unsure"), unsure ? `Keep Half: ${unsure.why} Press Buy again if you still want it.` : "");
+    put($("buy"), state.waiting ? "An order is waiting" : unsure ? `Buy ${title(picked.side, picked.strike)} anyway` : picked ? `Buy ${title(picked.side, picked.strike)} on paper` : "Buy on paper");
     hint();
     orders();
     trials();
@@ -241,6 +249,7 @@
   link = Link("/paper/live", {
     message(message) {
       if (message.problem) return say(message.problem);
+      if (message.unsure) { unsure = { why: message.unsure, order: sent, at: Date.now() }; return draw(); }
       state = message;
       draw();
       Replay.draw(message.replay, send);

@@ -44,6 +44,7 @@ input:disabled { opacity: .5; }
 #order #hint p { color: inherit; }
 #hint button { margin-top: 8px; width: 100%; }
 #hint.against { background: var(--sell); border-color: var(--sell); color: #fff; font-weight: 600; }
+#order #unsure { padding: 10px 14px; border-radius: 6px; background: var(--sell); color: #fff; font-weight: 600; }
 #hint.against button { background: #fff; color: #15171a; border-color: #fff; }
 #orders small { color: var(--soft); display: block; }
 #trials > p { margin: 0 0 8px; color: var(--soft); }
