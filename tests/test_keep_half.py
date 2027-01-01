@@ -6,10 +6,14 @@ import pytest
 from test_auto import Hands
 from test_display import SPOT
 from test_guide import STOP, Guided
+from test_models import hand_buy, replay
+from test_replay import run
 
 from collector.config import CollectorError
 from display.models import HALF, POINTS, Models
 from display.record import Exits
+from display.server import PAPER, SIGNALS
+from replay.player import ReplayScreen
 
 STRIKE = 63_300.0
 
@@ -142,3 +146,23 @@ def test_the_choice_is_kept_and_an_older_file_still_works(tmp_path):
     assert Models(file=file).chosen["stop"] == HALF
     with pytest.raises(CollectorError):
         models.choose("stop", "mixed")
+
+
+def test_it_works_for_trades_by_hand_in_a_replay(tmp_path):
+    made = replay(tmp_path, by_hand=True)
+    screen = ReplayScreen(made)
+    for path in (SIGNALS, PAPER):
+        assert json.loads(screen._state(path))["models"]["stop"]["chosen"] == POINTS
+    screen._act(PAPER, {"type": "model", "kind": "stop", "value": HALF})
+    made.start(made.past)  # the choice stays when a day is opened again
+    assert made.desk.models.chosen["stop"] == HALF and not made.auto.on
+    run(made, 12 * 60, 30)
+    hand_buy(made)
+    held = made.desk.position
+    stop, target = made.desk.levels(held)
+    assert target is None
+    assert made.desk._rupees(held, stop) == pytest.approx(-400, abs=0.01)
+    held.entry += 50  # far below the stop
+    made.move(10)
+    assert made.window.account.holding is None
+    assert made.desk.trades[-1]["why"] == "stop" and made.desk.trades[-1]["buyer"] == "you"
