@@ -9,8 +9,9 @@ import numpy as np
 from collector.indexes import VIX_KEY
 from collector.market import Session, option_close, trading_expiry
 from collector.upstox.instruments import Instrument
-from engine.day import MINUTES, Day, Past, empty_options, strike_grid
-from engine.features import NAMES, choose_strikes, features
+from engine import strikes as chosen
+from engine.day import MINUTES, Day, Past, empty_options, fill_forward, strike_grid
+from engine.features import NAMES, STALE, choose_strikes, features
 from engine.pricing import CALL, PUT
 from engine.settings import Settings
 
@@ -78,6 +79,9 @@ class Board:
         self._options = empty_options(len(self._grid), self._minutes)
         self._traded: dict[str, tuple[int, float, float]] = {}  # bar, total before it, total now
         self._choice: dict[int, tuple[float, bool]] | None = None
+        # How one of your own rules wants its strike, while it is the chosen buy model. It changes
+        # `strike`, which the screen shows and buys. The models and rules on trial ask for `usual`.
+        self.wanted: dict | None = None
 
     def bar(self, now: datetime) -> int:
         return int((now - self.session.start).total_seconds() // 60)
@@ -159,13 +163,29 @@ class Board:
 
     def strike(self, side: int) -> float | None:
         """The strike to buy right now, by the same rule as the backtest."""
-        choice = self._choose()
-        return choice[side][0] if choice else None
+        if self.wanted:
+            return self._own_strike(side) or self.usual(side)[0]
+        return self.usual(side)[0]
 
     def suits(self, side: int) -> bool:
-        """Whether that strike is within the premium limit and moves enough with the index."""
+        """Whether that strike may be bought: within the premium limit and moving enough with the
+        index, or simply there when a rule of yours chose it."""
+        return bool(self._own_strike(side)) if self.wanted else self.usual(side)[1]
+
+    def usual(self, side: int) -> tuple[float | None, bool]:
+        """The app's own choice, and whether it suits."""
         choice = self._choose()
-        return bool(choice and choice[side][1])
+        return choice[side] if choice else (None, False)
+
+    def _own_strike(self, side: int) -> float | None:
+        known = np.flatnonzero(np.isfinite(self._spot[:, 3]))
+        if not len(known):
+            return None
+        end = known[-1] + 1
+        close = fill_forward(self._options["close"][side, max(end - STALE - 1, 0) : end], STALE)
+        spot = self._spot[end - 1 : end, 3]
+        found = chosen.wanted(self.wanted, side, spot, self._grid, close[-1:], self.index.step)
+        return float(found[0]) if np.isfinite(found[0]) else None
 
     def _choose(self) -> dict[int, tuple[float, bool]] | None:
         known = np.flatnonzero(np.isfinite(self._spot[:, 3]))

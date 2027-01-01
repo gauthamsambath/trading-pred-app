@@ -15,18 +15,23 @@ import numpy as np
 from collector.config import CollectorError
 from collector.files import write_text
 
-from .conditions import CONDITIONS, Market, before, checked, day_average, holds, words
+from . import strikes
+from .conditions import Market, before, day_average
 from .day import OPEN_MINUTE
+from .parts import checked, directional, holds, mirrored, momentary, words
 
 log = logging.getLogger("engine")
 
 FIRST_BAR, LAST_BAR = 4, 370  # minutes that end at 9:20 am and 3:26 pm
 SELL_BAR = 374  # whatever is still held is sold at 3:29 pm
 MOST_CONDITIONS = 8
+POINTS, PERCENT = "points", "percent"
+LARGEST_STOP = {POINTS: 250, PERCENT: 99}
 # What the page may leave empty, with the lowest and highest number it takes.
 CHOICES = {
     "target": ("The profit target", 1, 1000),
     "trail": ("The trailing stop", 1, 500),
+    "trail_after": ("The gain before the trailing stop starts", 1, 1000),
     "hold": ("The longest time to hold", 1, 370),
     "most": ("The most trades in a day", 1, 100),
 }
@@ -48,32 +53,57 @@ class OwnRule:
     average: bool = False  # sell when the index crosses the day's average
     most: int | None = None
     id: str = ""
+    # Added later. At these values they are left out of the mark, so that older rules keep theirs.
+    unit: str = POINTS  # of the stop, the target and the trailing stop
+    trail_after: float | None = None  # the trailing stop starts once the trade is up by this
+    sell: tuple[dict, ...] = ()  # sell when all of these are true, written for the same side
+    strike: dict | None = None  # which one to buy. The app chooses when it is None
 
     @property
     def mark(self) -> str:
         """The same for two rules that trade the same, whatever they are called."""
         plain = asdict(self)
         plain["when"] = sorted(json.dumps(part, sort_keys=True) for part in self.when)
+        plain["sell"] = sorted(json.dumps(part, sort_keys=True) for part in self.sell)
         del plain["name"], plain["id"]
+        for key, usual in (("unit", POINTS), ("trail_after", None), ("sell", []), ("strike", None)):
+            if plain[key] == usual:
+                del plain[key]
         return hashlib.sha256(json.dumps(plain, sort_keys=True).encode()).hexdigest()[:16]
 
     def signals(self, market: Market) -> np.ndarray:
         """1 to buy a call, -1 for a put and 0 for nothing, at the end of every minute."""
-        turned = [CONDITIONS[part["what"]].mirrored(part) for part in self.when]
         call = put = np.zeros(market.close.shape, bool)
         if self.side in ("call", "both"):
             call = np.logical_and.reduce([holds(market, part) for part in self.when])
         if self.side in ("put", "both"):
-            parts = self.when if self.side == "put" else turned
-            put = np.logical_and.reduce([holds(market, part) for part in parts])
+            put = np.logical_and.reduce([holds(market, p) for p in self._for_side(self.when, 1)])
         way = call.astype(int) - put
         steady = np.logical_and.reduce([before(way, n) == way for n in range(1, self.confirm)])
         bar = np.arange(way.shape[-1])
         return np.where(steady & (bar >= self.first) & (bar <= self.last), way, 0)
 
-    def leaves(self, market: Market, way: np.ndarray, side: int, first: int) -> np.ndarray:
-        """Minutes whose end says to sell an option bought in minute `first`. Side 0 is a call."""
+    def _for_side(self, parts: tuple[dict, ...], side: int) -> list[dict]:
+        """The conditions as the call (0) or the put (1) needs them."""
+        return [mirrored(p) for p in parts] if side == 1 and self.side == "both" else [*parts]
+
+    def sells(self, market: Market) -> list[np.ndarray] | None:
+        """For the call and for the put, the minutes in which all sell conditions are true."""
+        if not self.sell:
+            return None
+        return [
+            np.logical_and.reduce([holds(market, p) for p in self._for_side(self.sell, side)])
+            for side in (0, 1)
+        ]
+
+    def leaves(
+        self, market: Market, way: np.ndarray, side: int, first: int, sells=None
+    ) -> np.ndarray:
+        """Minutes whose end says to sell an option bought in minute `first`. Side 0 is a call.
+        `sells` is what `sells` gave for this market, when that is known already."""
         out = np.zeros(way.shape, bool)
+        if sells := sells or self.sells(market):
+            out |= sells[side]
         if self.flip:
             out |= way == (-1 if side == 0 else 1)
         if self.average:
@@ -82,30 +112,51 @@ class OwnRule:
         out[..., :first] = False
         return out
 
+    def _points(self, amount: float, paid: float) -> float:
+        return amount * paid / 100 if self.unit == PERCENT else amount
+
+    def stop_at(self, paid: float, best):
+        """The price to sell at, when `best` is the best price since. That may be an array."""
+        stop = np.full(np.shape(best), paid - self._points(self.stop, paid))
+        if self.trail:
+            starts = paid + self._points(self.trail_after or 0, paid)
+            follows = best - self._points(self.trail, paid)
+            stop = np.where(best >= starts, np.maximum(stop, follows), stop)
+        return np.maximum(stop, 0.05)
+
+    def target_at(self, paid: float) -> float | None:
+        return paid + self._points(self.target, paid) if self.target else None
+
     def text(self) -> dict[str, str]:
         """The whole rule in words."""
-        parts = {"call": self.when, "put": self.when}
-        if self.side == "both":
-            parts["put"] = [CONDITIONS[part["what"]].mirrored(part) for part in self.when]
-        result = {}
-        for side in ("call", "put") if self.side == "both" else (self.side,):
-            result[side] = "; and ".join(words(part) for part in parts[side])
+        result, sides = {}, ("call", "put") if self.side == "both" else (self.side,)
+        for side in sides:
+            parts = self._for_side(self.when, side == "put")
+            result[side] = "; and ".join(words(part) for part in parts)
+        if self.strike:
+            result["strike"] = f"{strikes.words(self.strike)}."
         time = f"Between {clock(self.first)} and {clock(self.last)}"
         if self.confirm > 1:
             time += f", when it stays true for {self.confirm} minutes in a row"
         if self.most:
             time += f". At most {self.most} trade{'s' if self.most > 1 else ''} a day"
-        sells = [f"{self.stop:g} points below the price paid"]
+        unit = "%" if self.unit == PERCENT else " points"
+        sells = [f"{self.stop:g}{unit} below the price paid"]
         if self.trail:
-            sells.append(f"{self.trail:g} points below the best price since")
+            after = f", once it is up {self.trail_after:g}{unit}" if self.trail_after else ""
+            of = " of the price paid" if self.unit == PERCENT else ""
+            sells.append(f"{self.trail:g}{unit}{of} below the best price since{after}")
         if self.target:
-            sells.append(f"{self.target:g} points above the price paid")
+            sells.append(f"{self.target:g}{unit} above the price paid")
         if self.hold:
             sells.append(f"after {self.hold} minutes")
         if self.flip:
             sells.append("when the rule says the opposite")
         if self.average:
             sells.append("when Nifty crosses the day’s average")
+        for side in sides if self.sell else ():
+            text = " and ".join(words(part) for part in self._for_side(self.sell, side == "put"))
+            sells.append(f"{f'for a {side}, ' if len(sides) > 1 else ''}when {text}")
         return result | {"time": f"{time}.", "sell": f"{', or '.join(sells)}, or at 3:29 pm."}
 
 
@@ -124,31 +175,50 @@ def read(values, name: str | None = None) -> OwnRule:
         raise CollectorError("Keep the name to 40 letters or fewer.")
     if values.get("side") not in ("call", "put", "both"):
         raise CollectorError("Choose whether the rule buys calls, puts or both.")
-    parts = values.get("when")
-    if not isinstance(parts, list | tuple) or not parts:
+    when = _conditions(values.get("when"))
+    if not when:
         raise CollectorError("Add at least one condition.")
-    if len(parts) > MOST_CONDITIONS:
-        raise CollectorError(f"Use at most {MOST_CONDITIONS} conditions.")
-    when = tuple(checked(part) for part in parts)
-    if values["side"] == "both" and not any(CONDITIONS[p["what"]].directional for p in when):
-        raise CollectorError(
-            "Nothing here says up or down, so the rule can’t choose between a call and a put. "
-            "Add a condition from Price and trend, or buy only calls or only puts."
-        )
+    sell = _conditions(values.get("sell") or ())
+    if values["side"] == "both":
+        if not any(directional(part) for part in when):
+            raise CollectorError(
+                "Nothing here says up or down, so the rule can’t choose between a call and a put. "
+                "Add a condition from Price and trend, or buy only calls or only puts."
+            )
+        for part in sell:
+            mirrored(part)  # refuses what has no opposite
     first = _whole(values.get("first"), "The first time", FIRST_BAR, LAST_BAR)
     last = _whole(values.get("last"), "The last time", FIRST_BAR, LAST_BAR)
     if first > last:
         raise CollectorError("The first time must be before the last time.")
     confirm = _whole(values.get("confirm", 1), "Minutes in a row", 1, 15)
-    stop = _number(values.get("stop"), "The stop", 1, 250)
-    more = {}
+    if confirm > 1 and any(part["what"] != "crossing" and momentary(part) for part in when):
+        raise CollectorError(
+            "A crossing or a candlestick pattern is true for one minute only, so set the minutes "
+            "in a row to 1."
+        )
+    unit = values.get("unit", POINTS)
+    if unit not in LARGEST_STOP:
+        raise CollectorError("Choose points or percent.")
+    stop = _number(values.get("stop"), "The stop", 1, LARGEST_STOP[unit])
+    more = {"unit": unit, "sell": sell, "strike": strikes.checked(values.get("strike"))}
     for key, (label, low, high) in CHOICES.items():
         given = values.get(key)
         check = _whole if key in ("hold", "most") else _number
         more[key] = None if given is None else check(given, label, low, high)
     for key in ("flip", "average"):
         more[key] = values.get(key) is True
+    if not more["trail"]:
+        more["trail_after"] = None
     return OwnRule(name, values["side"], when, first, last, confirm, stop, **more)
+
+
+def _conditions(parts) -> tuple[dict, ...]:
+    if not isinstance(parts, list | tuple):
+        raise CollectorError("Add at least one condition.")
+    if len(parts) > MOST_CONDITIONS:
+        raise CollectorError(f"Use at most {MOST_CONDITIONS} conditions.")
+    return tuple(checked(part) for part in parts)
 
 
 def _number(value, label: str, low: float, high: float) -> float:

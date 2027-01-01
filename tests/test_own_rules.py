@@ -316,14 +316,14 @@ def test_the_page_tests_counts_and_saves(tmp_path):
     used, sent = [], []
     page = RulesPage(tmp_path, used.append)
 
-    async def ask(tested, newest, tried, tell):
+    async def ask(tested, newest, tried, tell, period=None):
         await tell({"done": 1, "count": 2})
         return {"newest": newest, "tried": tried}
 
     async def send(**message):
         sent.append(message)
 
-    page._tester.ask = ask
+    page._tester.test = ask
 
     async def play():
         mine = asdict(rule())
@@ -353,7 +353,7 @@ def test_a_computer_without_past_prices_says_so(tmp_path):
             pass
 
         try:
-            await page._tester.ask(rule(), False, 1, tell)
+            await page._tester.test(rule(), False, 1, tell)
         finally:
             page.close()
 

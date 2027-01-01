@@ -100,9 +100,11 @@ class IndexBars:
         return stamp(*(folder / n / file for folder in self._folders for n in (name, VIX)))
 
 
-def recent_index_days(history: Path, name: str, today: date) -> dict[date, np.ndarray]:
-    """The days of about a month before `today`, without reading all the years."""
-    months = {f"{today - timedelta(days=back):%Y-%m}" for back in (0, 15, 30)}
+def recent_index_days(
+    history: Path, name: str, today: date, back: int = 30
+) -> dict[date, np.ndarray]:
+    """The days of about a month before `today`, or of `back` days, without reading all years."""
+    months = {f"{today - timedelta(days=n):%Y-%m}" for n in (*range(0, back, 15), back)}
     bars, found = IndexBars(history), {}
     for path in bars.files(name):
         if path.stem in months:

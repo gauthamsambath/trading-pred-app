@@ -35,12 +35,27 @@
         <button type="button" data-side="both">Call or put</button><button type="button" data-side="call">Only calls</button><button type="button" data-side="put">Only puts</button>
       </div>
       <p id="sideText"></p>
+      <div class="fields">
+        <label>Which strike
+          <select id="strike">
+            <option value="app">The app chooses</option>
+            <option value="3">Third in the money</option>
+            <option value="2">Second in the money</option>
+            <option value="1">First in the money</option>
+            <option value="0">Nearest to Nifty</option>
+            <option value="-1">First out of the money</option>
+            <option value="-2">Second out of the money</option>
+            <option value="-3">Third out of the money</option>
+            <option value="price">Nearest to a price</option>
+          </select>
+        </label>
+        <label id="strikePrice" hidden>Price of the option, ₹ <input id="price" inputmode="decimal"></label>
+      </div>
     </fieldset>
     <fieldset>
       <legend>2. When all of these are true</legend>
       <div id="when"></div>
-      <label for="add" class="unseen">Add a condition</label>
-      <select id="add"></select>
+      <div id="add"></div>
     </fieldset>
     <fieldset>
       <legend>3. At what time</legend>
@@ -53,15 +68,30 @@
     </fieldset>
     <fieldset>
       <legend>4. When to sell</legend>
+      <div id="unit" class="choice" role="group" aria-label="Stops and targets in">
+        <button type="button" data-unit="points">Points</button><button type="button" data-unit="percent">Percent</button>
+      </div>
       <div class="fields">
-        <label>Stop, points below the price paid <input id="stop" inputmode="decimal"></label>
-        <label>Target, points above it <input id="target" inputmode="decimal" placeholder="None"></label>
-        <label>Trailing stop, points below the best price <input id="trail" inputmode="decimal" placeholder="None"></label>
+        <label>Stop, <span class="unit">points</span> below the price paid <input id="stop" inputmode="decimal"></label>
+        <label>Target, <span class="unit">points</span> above it <input id="target" inputmode="decimal" placeholder="None"></label>
+        <label>Trailing stop, <span class="unit">points</span> below the best price <input id="trail" inputmode="decimal" placeholder="None"></label>
+        <label>Trailing starts once it is up by, <span class="unit">points</span> <input id="trail_after" inputmode="decimal" placeholder="At once"></label>
         <label>Longest time to hold, minutes <input id="hold" inputmode="numeric" placeholder="Until 3:29"></label>
       </div>
       <label class="tick"><input id="flip" type="checkbox"> Sell when the rule says the opposite</label>
       <label class="tick"><input id="average" type="checkbox"> Sell when Nifty crosses the day’s average</label>
+      <p id="sellText" hidden>And when all of these are true:</p>
+      <div id="sell"></div>
+      <div id="addSell"></div>
       <p>Whichever comes first. What is still held at 3:29 pm is always sold.</p>
+    </fieldset>
+    <fieldset>
+      <legend>5. On which days</legend>
+      <div class="fields">
+        <label>First day <input id="since" type="date"></label>
+        <label>Last day <input id="until" type="date"></label>
+      </div>
+      <p id="dayText"></p>
     </fieldset>
     <section id="words" aria-label="The rule in words" aria-live="polite"></section>
     <button id="test">Test on past years</button>
@@ -70,6 +100,14 @@
   <section id="result" aria-label="Result" aria-live="polite"></section>
 </div>
 <script src="/link.js"></script>
+<dialog id="look" aria-labelledby="lookTitle">
+  <header><h2 id="lookTitle"></h2><button type="button" id="lookClose">Close</button></header>
+  <p id="lookText"></p>
+  <h3>Nifty 50</h3><div id="lookIndex"></div>
+  <h3 id="lookName"></h3><div id="lookOption"></div>
+</dialog>
+<script src="/klinecharts.js"></script>
+<script src="/trade.js"></script>
 <script src="/rules.js"></script>
 </body>
 </html>

@@ -196,8 +196,8 @@ class Trial:
         if not way[finished] or not self._board.index_fresh(now):
             return
         number, side = (0, "call") if way[finished] > 0 else (1, "put")
-        strike = self._board.strike(number)
-        if strike is None or not self._board.suits(number):
+        strike, suits = self._board.usual(number)
+        if strike is None or not suits:
             return
         self._setup, self._bought_bar = int(setups[finished]), bar
         self._save()

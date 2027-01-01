@@ -17,6 +17,7 @@ from collector.config import CollectorError
 
 from .features import MINUTES_A_YEAR
 from .rules import BASE, STRENGTH, WEIGHTS
+from .track import Track
 
 # The engine's inputs that conditions use, by their names in `features`.
 INPUTS = ("implied_vol", "vix", "vix_change_15m", "vol_burst", "put_call_oi", "days_to_expiry",
@@ -70,18 +71,23 @@ class Market:
         spot: np.ndarray,
         inputs: dict[str, np.ndarray],
         earlier: np.ndarray | None = None,
+        track: Track | None = None,
+        rows: np.ndarray | int = 0,
     ):
         """`spot` is (..., minutes, 4): open, high, low and close. `earlier` is (..., 4), see
-        `Earlier`. Without it, a condition about the days before never holds."""
+        `Earlier`. Without it, a condition about the days before never holds. `track` has every
+        stored day, and `rows` says which of them these are. Only comparisons need it."""
         self.close = carried(spot[..., 3].astype(float))
-        rows = (np.where(np.isfinite(spot[..., n]), spot[..., n], self.close) for n in range(3))
-        self.open, self.high, self.low = rows
+        self.open, self.high, self.low = (
+            np.where(np.isfinite(spot[..., n]), spot[..., n], self.close) for n in range(3)
+        )
         self.known = np.isfinite(self.close)
         self.inputs = {name: np.asarray(inputs[name], float) for name in INPUTS}
         none = np.full((*self.close.shape[:-1], len(Earlier._fields)), np.nan)
         self.table = none if earlier is None else np.asarray(earlier, float)
         self.earlier = Earlier(*(self.table[..., n, None] for n in range(len(Earlier._fields))))
         self._candles: dict[int, tuple[np.ndarray, ...]] = {1: self._minutes()}
+        self.track, self.rows = track, rows
 
     def _minutes(self) -> tuple[np.ndarray, ...]:
         return self.open, self.high, self.low, self.close
@@ -94,6 +100,13 @@ class Market:
             o, h, low, c = (v[..., : count * size].reshape(shape) for v in self._minutes())
             self._candles[size] = o[..., 0], h.max(-1), low.min(-1), c[..., -1]
         return self._candles[size]
+
+    def of_these_days(self, values: np.ndarray) -> np.ndarray:
+        """The rows of a (day, minute) table of the track that belong to this market."""
+        out = np.zeros(self.close.shape, values.dtype)
+        count = min(out.shape[-1], values.shape[-1])
+        out[..., :count] = values[self.rows][..., :count]
+        return out
 
     def by_minute(self, values: np.ndarray, size: int) -> np.ndarray:
         """What the last finished candle said, at the end of every minute."""

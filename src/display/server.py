@@ -44,6 +44,7 @@ PAGES = {
     "/rules": (WEB / "rules.html", "text/html"),
     "/rules.css": (WEB / "rules.css", "text/css"),
     "/rules.js": (WEB / "rules.js", "text/javascript"),
+    "/trade.js": (WEB / "trade.js", "text/javascript"),
     "/exit.js": (WEB / "exit.js", "text/javascript"),
     "/patterns.js": (WEB / "patterns.js", "text/javascript"),
     "/signals.js": (WEB / "signals.js", "text/javascript"),

@@ -8,6 +8,7 @@ import json
 import logging
 import sys
 import traceback
+from datetime import date
 from pathlib import Path
 
 from collector.config import CollectorError
@@ -31,24 +32,36 @@ def main() -> None:
     def say(**message) -> None:
         print(json.dumps(message, allow_nan=False), flush=True)
 
-    days = None
+    kept = {}  # the usual days, and the ones with more strikes
     for line in sys.stdin:
         try:
             asked = json.loads(line)
             chosen = settings.load(home, NIFTY)
-            if days is None:
+            look = asked.get("look")  # one trade, to draw on a chart
+            rule = None if look else own_rules.read(asked["rule"])
+            wide = bool(look["wide"]) if look else rule.strike is not None
+            if kept.get(wide) is None:
+                kept.clear()  # both together would take a lot of memory
                 data = home / "data"
-                days = rule_days.load(
+                kept[wide] = rule_days.load(
                     RealSource(data, NIFTY),
                     IndexBars(data / "history").days(NIFTY.id),
-                    data / "engine" / NIFTY.id / "rule-days",
+                    data / "engine" / NIFTY.id / ("rule-days-wide" if wide else "rule-days"),
                     chosen,
                     lambda done, count: say(done=done, count=count),
+                    wide,
                 )
-            if days is None:
+            if kept[wide] is None:
                 raise CollectorError(NO_PRICES)
-            rule = own_rules.read(asked["rule"])
-            say(report=rule_test.run(rule, days, chosen, asked["newest"], asked["tried"]))
+            if look:
+                day = date.fromisoformat(look["day"])
+                say(chart=rule_test.one_day(kept[wide], day, look["side"], look["option"]))
+                continue
+            period = asked.get("period")
+            if period:
+                period = [date.fromisoformat(day) if day else None for day in period]
+            tried = asked["tried"]
+            say(report=rule_test.run(rule, kept[wide], chosen, asked["newest"], tried, period))
         except CollectorError as error:
             say(problem=str(error))
         except Exception:

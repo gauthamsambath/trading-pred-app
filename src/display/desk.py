@@ -427,6 +427,8 @@ class Desk:
         if quote is None:
             return "No price for this option yet."
         if not board.suits(SIDES[side]):
+            if board.wanted:
+                return "The strike your rule wants has no price right now."
             return f"No option up to ₹{settings.max_premium:,.0f} moves enough with the index."
         if quote.bid and quote.ask and quote.ask - quote.bid > 4 * settings.slippage_points:
             return "Buyers and sellers are too far apart right now."
@@ -475,6 +477,8 @@ class Desk:
     def _judge(self, live: Live, now: datetime) -> bool:
         """Decide what may be bought in one index. True if a minute has just ended."""
         bar = live.board.bar(now)
+        wishes = [m.strike for m in self._buyers(live) if getattr(m, "strike", None)]
+        live.board.wanted = wishes[0] if wishes else None
         live.readings = live.board.readings() if live.board.spot else None
         allowed, new = self.permission(live), bar - 1 > live.judged
         closed = {side: bool(self._closed(live, side, now)) for side in SIDES}

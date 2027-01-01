@@ -564,6 +564,7 @@
     fill($("index"), Object.fromEntries([...state.indexes.map((i) => [i.id, i.name]), ["INDIAVIX", "India VIX"]]), name);
     const index = state.indexes.find((i) => i.id === name);
     $("option").hidden = !index;
+    $("rule").hidden = name !== "NIFTY";
     if (!index) return;
     const option = (kind, value) => make("option", { value: `${name}-${kind}-${value}`, textContent: `${number(value, 0)} ${kind}` });
     const part = (label, ...options) => Object.assign(make("optgroup"), { label }).appendChild(options[0] || make("option")).parentNode;
@@ -577,6 +578,12 @@
     }
     $("option").value = side ? `${name}-${side}-${Number(strike)}` : name;
   }
+  // The rules page starts from the indicators that are switched on here. It knows Nifty 50 only.
+  $("rule").onclick = () => {
+    const size = INTERVALS[settings.interval];
+    const chart = { minutes: typeof size === "number" ? size : 375, heikin: settings.type === "heikin", indicators: Object.fromEntries(Object.entries(settings.indicators).filter(([name]) => fits(INDICATORS.find((i) => i[0] === name)?.[4]))) };
+    window.open(`/rules#chart=${encodeURIComponent(JSON.stringify(chart))}`, "_blank");
+  };
   for (const id of ["index", "option"]) $(id).onchange = (event) => { event.target.blur(); choices = ""; location.hash = event.target.value; };
 
   function say(text) { $("problem").hidden = !text; put($("problem"), text || ""); loadProblem = text || ""; }
