@@ -236,6 +236,9 @@ Double-click `scripts\my-rules.bat`, at any hour, or press **Make and test your 
 - **Not there yet:** volume indicators such as VWAP (the Nifty index has no volume), open interest and Greeks as values, and Renko candles.
 - **Your money rules are in the test:** ₹20,000 at the start of each year (`capital` in `config.toml`), as many lots as the money buys, everything sold at a 10% day loss, and no limit on profit. Charges and 0.25 points a side for the spread are taken off.
 - **One lot of every trade** is shown too, because with all the money in each trade one lucky or unlucky day changes a whole year.
+- **Your own dates:** leave **On which days** empty for the usual test, or choose a first and last day. Dates that reach into 2026 count as the second check.
+- **Every trade:** under the result you find the average and biggest win and loss, the longest rows of wins and losses, and the list of all trades. Download the list for Excel, or press **Chart** to see where a trade was bought and sold on Nifty and on the option.
+- **From the price chart:** **Test as a rule**, at the bottom of the large chart, opens this page with the indicators of your chart filled in.
 - **It counts how many rules you test.** With enough tries a useless rule looks good by luck, so each new try asks for a steadier gain. Examples that came out of a big search on these days are held to the size of that search.
 - **A saved rule never changes.** Save a change under a new name. Rules are small files in `data\engine\NIFTY\own-rules`, and removed ones go to its folder `removed`.
 - **Comparisons carry on from day to day,** so a slow average is ready at 9:15. A day's candle counts from the next morning. The ready conditions in the list start new each morning.

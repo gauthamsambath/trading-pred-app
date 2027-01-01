@@ -245,7 +245,15 @@ class Tester:
         self._home, self._process = home, None
         self._turn = asyncio.Lock()
 
-    async def ask(self, rule: OwnRule, newest: bool, tried: int, tell) -> dict:
+    async def test(self, rule: OwnRule, newest: bool, tried: int, tell, period=None) -> dict:
+        asked = {"rule": asdict(rule), "newest": newest, "tried": tried, "period": period}
+        return await self._ask(asked, "report", tell)
+
+    async def look(self, trade: dict, tell) -> dict:
+        """The prices of the day of one trade."""
+        return await self._ask({"look": trade}, "chart", tell)
+
+    async def _ask(self, asked: dict, wanted: str, tell) -> dict:
         async with self._turn:
             if self._process is None or self._process.returncode is not None:
                 self._process = await asyncio.create_subprocess_exec(
@@ -253,14 +261,14 @@ class Tester:
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=2**24,
                 )  # fmt: skip
             process = self._process
-            line = json.dumps({"rule": asdict(rule), "newest": newest, "tried": tried})
+            line = json.dumps(asked)
             try:
                 process.stdin.write(f"{line}\n".encode())
                 await process.stdin.drain()
                 while text := await process.stdout.readline():
                     answer = json.loads(text)
-                    if "report" in answer:
-                        return answer["report"]
+                    if wanted in answer:
+                        return answer[wanted]
                     if "problem" in answer:
                         raise CollectorError(answer["problem"])
                     await tell(answer)
@@ -336,9 +344,13 @@ class RulesPage:
                 await send(unfinished=str(error))
         elif kind == "test":
             rule, newest = read(action.get("rule")), action.get("newest") is True
+            period = _period(action.get("period"))
+            if period:  # a look at the newest days counts as one, however they were chosen
+                newest = not period[1] or date.fromisoformat(period[1]) >= NEWEST
             tested = self._shelf.tested()
             if newest and rule.mark not in tested["older"]:
-                raise CollectorError("Test it on the older days first.")
+                about = f"Those dates reach into {NEWEST.year}, which is kept for a second check. "
+                raise CollectorError(f"{about if period else ''}Test it on the older days first.")
             # An example that was found by a search has to beat the luck of that whole search.
             tried = EARLIER if rule.mark in SEARCHED else len({*tested["older"], rule.mark})
 
@@ -346,9 +358,21 @@ class RulesPage:
                 await send(progress=progress)
 
             await tell({})
-            report = await self._tester.ask(rule, newest, tried, tell)
+            report = await self._tester.test(rule, newest, tried, tell, period)
             self._shelf.count(rule, "newest" if newest else "older")
             await send(report=report, words=rule.text(), **self._state())
+        elif kind == "look":
+            trade = {
+                "day": str(date.fromisoformat(str(action.get("day")))),
+                "side": int(action.get("side") == "put"),
+                "option": int(action.get("option")),
+                "wide": action.get("wide") is True,
+            }
+
+            async def quiet(_) -> None:
+                pass
+
+            await send(chart=await self._tester.look(trade, quiet))
         elif kind == "save":
             rule = self._shelf.save(read(action.get("rule")))
             await send(saved=rule.id, **self._state())
@@ -361,6 +385,20 @@ class RulesPage:
 
     def close(self) -> None:
         self._tester.close()
+
+
+def _period(given) -> list[str | None] | None:
+    """The first and last day to test, or None for the usual days."""
+    if not given or not any(given):
+        return None
+    try:
+        days = [date.fromisoformat(day) if day else None for day in given]
+        first, last = days
+    except (TypeError, ValueError):
+        raise CollectorError("Write both dates in full, or leave them empty.") from None
+    if first and last and first > last:
+        raise CollectorError("The first date is after the last one.")
+    return [str(day) if day else None for day in days]
 
 
 async def alone(home: Path, ready, port: int = PORT) -> None:

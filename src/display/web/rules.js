@@ -269,11 +269,16 @@
   for (const key of NUMBERS) $(key).oninput = () => { rule[key] = typed($(key)); changed(); };
   for (const key of TICKS) $(key).onchange = () => { rule[key] = $(key).checked; changed(); };
   for (const key of ["first", "last"]) $(key).oninput = () => { rule[key] = toBar($(key).value); changed(); };
+  for (const key of ["since", "until"]) $(key).oninput = () => { if (report) drawResult(); };
+  // No dates is the usual test: the older days first, and the newest ones kept for a second look.
+  const period = () => { const days = [$("since").value || null, $("until").value || null]; return days[0] || days[1] ? days : null; };
+  const asked = () => same() + JSON.stringify(period());
   $("rule").onsubmit = (event) => { event.preventDefault(); if (words) test(false); };
 
   function test(newest) {
-    if (busy || !send({ type: "test", rule, newest })) return;
-    busy = true; tested = same();
+    if (newest) $("since").value = $("until").value = "";
+    if (busy || !send({ type: "test", rule, newest, period: period() })) return;
+    busy = true; tested = asked();
     say("");
     drawProgress({});
     $("test").disabled = true;
@@ -303,11 +308,11 @@
       box.querySelector("ol").style.paddingLeft = "20px";
       return;
     }
-    const r = report, old = same() !== tested;
+    const r = report, old = asked() !== tested, t = r.trade;
     const tries = `You have tested ${state.tested.older} different rule${state.tested.older === 1 ? "" : "s"} here. Before this page, about ${state.earlier.toLocaleString("en-IN")} were tried on the same days in this project. The more you try, the more easily a useless one looks good.`;
     const nodes = [
-      old ? make("p", { className: "old", textContent: "You have changed the rule since this test." }) : "",
-      make("div", {}, make("p", { className: "soft", textContent: r.from ? `${r.newest ? "The newest days" : "The older days"}, ${date(r.from)} to ${date(r.to)}` : "No days" }), make("h2", { textContent: r.verdict.title }), make("p", { textContent: r.verdict.text })),
+      old ? make("p", { className: "old", textContent: "You have changed the rule or the dates since this test." }) : "",
+      make("div", {}, make("p", { className: "soft", textContent: r.from ? `${r.own_dates ? "Your dates" : r.newest ? "The newest days" : "The older days"}, ${date(r.from)} to ${date(r.to)}` : "No days" }), make("h2", { textContent: r.verdict.title }), make("p", { textContent: r.verdict.text })),
       make("ul", {}, ...r.checks.map((c) => make("li", {}, make("b", { className: c.passed ? "gain" : "loss", textContent: c.passed ? "✓" : "✕", ariaLabel: c.passed ? "Passed:" : "Missed:" }), c.text))),
     ];
     if (r.trades) {
@@ -323,15 +328,70 @@
           ["Year", "Trades", "One lot made", `₹${number(r.capital)} became`, "Biggest fall", "Most lots"],
           r.years.map((y) => [y.year, y.trades, money(y.one_lot), make("b", { className: tone(y.end - r.capital), textContent: `₹${number(y.end)}` }), percent(y.fall), y.lots]),
         )), make("p", { className: "soft", textContent: `As many lots as the money buys. ${r.years.reduce((sum, y) => sum + y.limits, 0)} days ended at the 10% loss limit.${r.years.some((y) => y.broke) ? " In at least one year it was left with too little for the option it wanted." : ""}` })),
-        make("details", {}, make("summary", { textContent: "The latest trades" }), make("div", { className: "wide" }, table(
-          ["Day", "Time", "Option", "Paid, sold", "Why", "One lot"],
-          r.latest.map((t) => [date(t.day), `${t.from}–${t.to}`, `${t.side === "call" ? "Call" : "Put"} ${number(t.strike)}`, `${t.paid.toFixed(1)}, ${t.got.toFixed(1)}`, WHY[t.why], money(t.rupees)]),
-        ))),
+        make("details", { open: details.average, ontoggle: (e) => { details.average = e.target.open; } }, make("summary", { textContent: "What a trade is like" }), make("div", { className: "wide" }, table(["", "One lot, after charges"], [
+          ["Average of all trades", money(t.usual)],
+          ["Average win", maybe(t.win, money)],
+          ["Average loss", maybe(t.loss, money)],
+          ["Biggest win", maybe(t.best, money)],
+          ["Biggest loss", maybe(t.worst, money)],
+          ["Won for every ₹1 lost", maybe(t.per_rupee_lost, (v) => `₹${v.toFixed(2)}`)],
+          ["Most wins in a row", t.wins_in_a_row],
+          ["Most losses in a row", t.losses_in_a_row],
+          ["Biggest fall from a high", money(-t.fall)],
+          ["Winners held, on average", maybe(t.minutes_won, minutes)],
+          ["Losers held, on average", maybe(t.minutes_lost, minutes)],
+        ])), make("div", { className: "wide" }, table(["", "Trades", "One lot made"], [
+          ...t.sides.map(([count, total], side) => [side ? "Puts" : "Calls", number(count), money(total)]),
+          ...Object.entries(t.why).map(([why, [count, total]]) => [`Sold: ${WHY[why]}`, number(count), money(total)]),
+        ]))),
+        make("details", { open: details.trades, ontoggle: (e) => { details.trades = e.target.open; } }, make("summary", { textContent: `All ${number(r.trades)} trades` }), list(r)),
       );
     }
     nodes.push(make("p", { className: "soft", textContent: tries }), next(old));
     box.replaceChildren(...nodes);
   }
+
+  const details = { average: false, trades: false }; // which parts of the result are open
+  const maybe = (v, write) => (v == null ? "–" : write(v));
+  const minutes = (v) => `${Math.round(v)} min`;
+  const option = (t) => `${t.side === "call" ? "Call" : "Put"} ${number(t.strike)}`;
+
+  /* Every trade, newest first. Long lists are shown in parts, because they can have thousands. */
+  function list(r) {
+    const rows = r.all.slice().reverse(), box = make("div", { className: "wide" });
+    const more = small("Show more", "Show 100 more trades", () => { count += 100; draw(); });
+    let count = 12;
+    const draw = () => {
+      more.hidden = count >= rows.length;
+      box.replaceChildren(table(["Day", "Time", "Option", "Paid, sold", "Why", "One lot", ""], rows.slice(0, count).map((t) => [
+        date(t.day), `${t.from}–${t.to}`, option(t), `${t.paid.toFixed(1)}, ${t.got.toFixed(1)}`, WHY[t.why], money(t.rupees),
+        small("Chart", "See this trade on the chart", () => look(t, Boolean(r.wide_strikes))),
+      ])));
+    };
+    draw();
+    return make("div", {}, make("div", { className: "next" }, small("Download the list", "A file that opens in Excel", () => download(r.all))), box, more);
+  }
+
+  function download(rows) {
+    let total = 0;
+    const heads = ["Day", "Signal at", "Sold at", "Option", "Strike", "Paid", "Sold for", "Why sold", "One lot after charges (Rs)", "Added up (Rs)"];
+    const lines = rows.map((t) => { total += t.rupees; return [t.day, t.from, t.to, t.side, t.strike, t.paid.toFixed(2), t.got.toFixed(2), WHY[t.why], t.rupees.toFixed(2), total.toFixed(2)]; });
+    const link = make("a", { href: URL.createObjectURL(new Blob([[heads, ...lines].map((line) => line.join(",")).join("\r\n")], { type: "text/csv" })), download: `trades ${rows[0].day} to ${rows.at(-1).day}.csv` });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+  }
+
+  let looking = null;
+  function look(trade, wide) {
+    looking = trade;
+    if (!send({ type: "look", day: trade.day, side: trade.side, option: trade.option, wide })) return;
+    $("lookTitle").textContent = `${date(trade.day)}, ${option(trade)}`;
+    $("lookText").replaceChildren(`Signal at ${trade.from}, bought at ₹${trade.paid.toFixed(1)}. Sold at ${trade.to} for ₹${trade.got.toFixed(1)}: ${WHY[trade.why]}. One lot made `, money(trade.rupees), ".");
+    $("lookName").textContent = option(trade);
+    if (!$("look").open) $("look").showModal();
+  }
+  $("lookClose").onclick = () => $("look").close();
+  $("look").onclose = () => { looking = null; TradeChart.clear(); };
 
   function next(old) {
     const box = make("div", { className: "next" });
@@ -423,6 +483,50 @@
     $("examples").replaceChildren(...setup.examples.map((e) => make("button", { type: "button", textContent: e.rule.name, onclick: () => { if (busy) return; press(e.rule.name); open(e.rule, e.about, e.seen); } })));
   }
 
+  // A rule from the indicators on the price chart
+
+  const two = (id) => ([a, b]) => ({ id, settings: { length: a }, with: b && { id, length: b } });
+  const ON_CHART = {
+    MA: two("sma"), EMA: two("ema"),
+    BOLL: ([length, times]) => ({ id: "bollinger", settings: { length, times } }),
+    SUPERTREND: ([length, times]) => ({ id: "supertrend", settings: { length, times } }),
+    SAR: ([, step, most]) => ({ id: "sar", settings: { step, most } }),
+    PIVOTS: () => ({ id: "pivots", settings: {} }),
+    RSI: ([length]) => ({ id: "rsi", settings: { length } }),
+    MACD: ([fast, slow, signal]) => ({ id: "macd", settings: { fast, slow, signal } }),
+    STOCH: ([length, smooth, signal]) => ({ id: "stochastic", settings: { length, smooth, signal } }),
+    ADX: ([length]) => ({ id: "adx", settings: { length } }),
+    ATR: ([length]) => ({ id: "atr", settings: { length } }),
+    CCI: ([length]) => ({ id: "cci", settings: { length } }),
+  };
+  function fromChart() {
+    if (!location.hash.startsWith("#chart=")) return false;
+    let chart;
+    try { chart = JSON.parse(decodeURIComponent(location.hash.slice(7))); } catch { return false; }
+    history.replaceState(null, "", location.pathname); // so that a reload does not undo your changes
+    const sizes = setup.parts.sizes.map((s) => s.id);
+    const candle = sizes.reduce((best, size) => (Math.abs(size - chart.minutes) < Math.abs(best - chart.minutes) ? size : best));
+    const when = [], skipped = [];
+    for (const [name, numbers] of Object.entries(chart.indicators || {})) {
+      const found = ON_CHART[name]?.(numbers);
+      if (!found || when.length === 8) { if (name !== "VOL") skipped.push(name); continue; }
+      const part = comparison(found.id);
+      if (found.with) { part.is = "crosses_above"; part.right = only(fresh(found.with, part.left.of[0])); }
+      for (const value of [...part.left.of, ...part.right.of]) {
+        if (value.id === found.id && !(found.with && value === part.right.of[0])) Object.assign(value, found.settings);
+        if (value.candle) { value.candle = candle; value.style = chart.heikin ? "heikin" : "usual"; }
+      }
+      // Two crossings hardly ever come in the same minute, so only the first one has to cross.
+      if (when.some((p) => p.is.startsWith("crosses"))) part.is = part.is.replace("crosses_", "");
+      when.push(part);
+    }
+    if (!when.length) { say("None of the indicators on the chart can be used in a rule. Here is an example instead."); return false; }
+    const about = `Made from the indicators on your chart, on ${setup.parts.sizes.find((s) => s.id === candle).name} candles. Each one starts with its usual meaning, so change what you meant differently.${candle === chart.minutes ? "" : " Rules do not have the size of your chart’s candles, so this is the nearest."}${skipped.length ? ` Left out: ${skipped.join(", ")}.` : ""}`;
+    press("");
+    open({ ...structuredClone(setup.examples[0].rule), when, first: 15, last: 330 }, about);
+    return true;
+  }
+
   function connect() {
     socket = new WebSocket(`ws://${location.host}/rules/live`);
     socket.onmessage = (event) => {
@@ -432,12 +536,16 @@
         const first = !setup;
         setup = message;
         say(""); busy = false;
+        $("dayText").textContent = `Leave both empty for the usual test: everything before ${setup.limits.newest} first, and ${setup.limits.newest} for a second check. Trying dates until one set looks good proves nothing.`;
         drawSetup();
-        if (first) { press(setup.examples[0].rule.name); open(setup.examples[0].rule, setup.examples[0].about, setup.examples[0].seen); }
+        if (first && fromChart()) { /* opened from the price chart */ }
+        else if (first) { press(setup.examples[0].rule.name); open(setup.examples[0].rule, setup.examples[0].about, setup.examples[0].seen); }
         else { press(picked); drawResult(); $("test").disabled = !words; }
       }
       if (message.rules) drawSaved();
+      if (message.chart && looking) TradeChart.draw(message.chart, looking);
       if (message.problem) {
+        $("look").close();
         say(message.problem);
         if (busy) { busy = false; drawResult(); $("test").disabled = !words; }
       }

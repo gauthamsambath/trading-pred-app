@@ -85,6 +85,14 @@
       <div id="addSell"></div>
       <p>Whichever comes first. What is still held at 3:29 pm is always sold.</p>
     </fieldset>
+    <fieldset>
+      <legend>5. On which days</legend>
+      <div class="fields">
+        <label>First day <input id="since" type="date"></label>
+        <label>Last day <input id="until" type="date"></label>
+      </div>
+      <p id="dayText"></p>
+    </fieldset>
     <section id="words" aria-label="The rule in words" aria-live="polite"></section>
     <button id="test">Test on past years</button>
   </form>
@@ -92,6 +100,14 @@
   <section id="result" aria-label="Result" aria-live="polite"></section>
 </div>
 <script src="/link.js"></script>
+<dialog id="look" aria-labelledby="lookTitle">
+  <header><h2 id="lookTitle"></h2><button type="button" id="lookClose">Close</button></header>
+  <p id="lookText"></p>
+  <h3>Nifty 50</h3><div id="lookIndex"></div>
+  <h3 id="lookName"></h3><div id="lookOption"></div>
+</dialog>
+<script src="/klinecharts.js"></script>
+<script src="/trade.js"></script>
 <script src="/rules.js"></script>
 </body>
 </html>

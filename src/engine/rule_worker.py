@@ -8,6 +8,7 @@ import json
 import logging
 import sys
 import traceback
+from datetime import date
 from pathlib import Path
 
 from collector.config import CollectorError
@@ -36,8 +37,9 @@ def main() -> None:
         try:
             asked = json.loads(line)
             chosen = settings.load(home, NIFTY)
-            rule = own_rules.read(asked["rule"])
-            wide = rule.strike is not None
+            look = asked.get("look")  # one trade, to draw on a chart
+            rule = None if look else own_rules.read(asked["rule"])
+            wide = bool(look["wide"]) if look else rule.strike is not None
             if kept.get(wide) is None:
                 kept.clear()  # both together would take a lot of memory
                 data = home / "data"
@@ -51,7 +53,15 @@ def main() -> None:
                 )
             if kept[wide] is None:
                 raise CollectorError(NO_PRICES)
-            say(report=rule_test.run(rule, kept[wide], chosen, asked["newest"], asked["tried"]))
+            if look:
+                day = date.fromisoformat(look["day"])
+                say(chart=rule_test.one_day(kept[wide], day, look["side"], look["option"]))
+                continue
+            period = asked.get("period")
+            if period:
+                period = [date.fromisoformat(day) if day else None for day in period]
+            tried = asked["tried"]
+            say(report=rule_test.run(rule, kept[wide], chosen, asked["newest"], tried, period))
         except CollectorError as error:
             say(problem=str(error))
         except Exception:

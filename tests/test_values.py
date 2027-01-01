@@ -1,6 +1,8 @@
 """Comparisons and candlestick patterns in your own rules, and what a rule can do with them."""
 
+import asyncio
 import json
+from dataclasses import asdict
 from datetime import date, timedelta
 
 import numpy as np
@@ -10,7 +12,7 @@ from test_own_rules import ALWAYS, NEVER, SETTINGS, days, only, option, rule
 from test_replay import run, walk
 
 from collector.config import CollectorError
-from display.own import EXAMPLES, OwnModel
+from display.own import EXAMPLES, OwnModel, RulesPage
 from engine import candlesticks, formulas, parts, rule_test, strikes, values
 from engine.conditions import INPUTS, Market
 from engine.own_rules import Shelf, read
@@ -348,7 +350,7 @@ def test_it_sells_on_your_own_conditions():
     (trade,) = only(made, found)
     assert (trade.sold, trade.why) == (91, "rule")
     report = rule_test.run(made, found, SETTINGS, False, 1)
-    assert report["latest"][0]["why"] == "rule"
+    assert report["all"][-1]["why"] == "rule"
     both = rule(side="both", sell=made.sell)
     words = both.text()["sell"]
     assert "for a call, when" in words and "for a put, when" in words
@@ -395,7 +397,7 @@ def test_a_test_buys_the_strike_the_rule_wants():
     report = rule_test.run(
         rule(most=1, strike={"by": "place", "place": 0}), found, SETTINGS, False, 1
     )
-    assert report["latest"][0]["strike"] == 25_000
+    assert report["all"][-1]["strike"] == 25_000
 
 
 # On the screen
@@ -460,3 +462,89 @@ def test_the_page_gets_everything_it_needs():
         right = number(other["value"]) if other["id"] == "number" else value(**other)
         part = compare(value(kind["id"]), kind["start"]["is"], right)
         parts.mirrored(part)
+
+
+# The report
+
+
+def test_the_report_on_dates_of_your_own():
+    dates = (date(2024, 5, 2), date(2025, 6, 2), date(2026, 1, 5))
+    found = days(option({50: 80}), dates)
+    made = rule(most=1)
+
+    def test(*period):
+        return rule_test.run(made, found, SETTINGS, False, 1, period)
+
+    report = test(date(2025, 1, 1), None)
+    assert [trade["day"] for trade in report["all"]] == ["2025-06-02", "2026-01-05"]
+    assert report["own_dates"] and [year["year"] for year in report["years"]] == [2025, 2026]
+    assert [trade["day"] for trade in test(None, date(2024, 5, 2))["all"]] == ["2024-05-02"]
+    with pytest.raises(CollectorError, match="02 May 2024 to 05 Jan 2026"):
+        test(date(2023, 1, 1), date(2023, 2, 1))
+    assert not rule_test.run(made, found, SETTINGS, False, 1)["own_dates"]
+
+
+def test_what_a_trade_is_like():
+    def trade(side, minutes, why):
+        return rule_test.Trade(0, side, 0, 20, 21, 21 + minutes, 100.0, 100.0, why)
+
+    found = [trade(0, 5, "stop"), trade(1, 10, "stop"), trade(0, 60, "close"), trade(0, 1, "stop")]
+    said = rule_test.averages(found, np.array([-100.0, -200, 450, -50]))
+    assert said["usual"] == 25 and said["win"] == said["best"] == 450
+    assert said["loss"] == pytest.approx(-350 / 3) and said["worst"] == -200
+    assert (said["wins_in_a_row"], said["losses_in_a_row"]) == (1, 2)
+    assert said["fall"] == 300 and said["per_rupee_lost"] == pytest.approx(450 / 350)
+    assert said["minutes_won"] == 60 and said["sides"] == [[3, 300.0], [1, -200.0]]
+    assert said["why"] == {"stop": [3, -350.0], "close": [1, 450.0]}
+    lost = rule_test.averages(found[:1], np.array([-100.0]))
+    assert lost["win"] is None and lost["per_rupee_lost"] == 0 and lost["wins_in_a_row"] == 0
+    assert rule_test.averages([], np.zeros(0)) == {}
+    json.dumps([said, lost], allow_nan=False)
+
+
+def test_a_trade_can_be_drawn_on_its_day():
+    found = days(option({50: 80}))
+    (trade,) = rule_test.run(rule(most=1), found, SETTINGS, False, 1)["all"]
+    prices = rule_test.one_day(found, date(2025, 6, 2), 0, trade["option"])
+    assert prices["option"][trade["sold"]][3] == 80 and len(prices["index"]) == 375
+    json.dumps(prices, allow_nan=False)
+    for wrong in ((date(2025, 6, 3), 0, 0), (date(2025, 6, 2), 2, 0), (date(2025, 6, 2), 0, 9)):
+        with pytest.raises(CollectorError):
+            rule_test.one_day(found, *wrong)
+
+
+def test_the_page_checks_the_dates_and_counts_a_look_at_the_newest_days(tmp_path):
+    page, asked, sent = RulesPage(tmp_path), [], []
+
+    async def test(tested, newest, tried, tell, period=None):
+        asked.append((newest, period))
+        return {}
+
+    async def look(trade, tell):
+        return trade
+
+    async def send(**message):
+        sent.append(message)
+
+    page._tester.test, page._tester.look = test, look
+    mine = asdict(rule())
+
+    def ask(period):
+        asyncio.run(page._act({"type": "test", "rule": mine, "period": period}, send))
+
+    with pytest.raises(CollectorError, match="second check"):
+        ask(["2025-01-01", None])
+    ask(["2024-01-01", "2024-12-31"])
+    ask(["2025-01-01", None])
+    ask([None, None])
+    assert asked == [
+        (False, ["2024-01-01", "2024-12-31"]), (True, ["2025-01-01", None]), (False, None),
+    ]  # fmt: skip
+    assert Shelf(tmp_path).tested()["newest"] == [rule().mark]
+    with pytest.raises(CollectorError, match="after the last"):
+        ask(["2024-02-01", "2024-01-01"])
+    with pytest.raises(CollectorError, match="in full"):
+        ask(["tomorrow", None])
+    look_at = {"type": "look", "day": "2024-01-01", "side": "put", "option": 3}
+    asyncio.run(page._act(look_at, send))
+    assert sent[-1]["chart"] == {"day": "2024-01-01", "side": 1, "option": 3, "wide": False}
