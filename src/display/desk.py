@@ -58,6 +58,7 @@ CLEARS_BELOW = 0.05  # BUY goes away once confidence is this far under the line
 ZERODHA_FIRST = 9 * 60 + 30 - OPEN_MINUTE
 ZERODHA_LAST = 14 * 60 + 30 - OPEN_MINUTE
 ZERODHA_EXIT = 15 * 60 + 10 - OPEN_MINUTE
+POINTS_LINE, PER_POINT = 0.6, 0.15  # where a needed number of points is drawn at the bars
 FIRST_BAR = 5  # the trend rule needs five minutes of prices before it can say anything
 QUIET = 5  # minutes without a better price before the band says so
 EXIT_NOTE = "A suggestion only. In past tests, following it earned less than holding on."
@@ -146,6 +147,26 @@ def _part(trade: dict, held: Position) -> bool:
 
 def when(milliseconds: int) -> str:
     return from_ms(milliseconds).strftime("%I:%M").lstrip("0")
+
+
+def _percent(value: float, line: float) -> str:
+    """Rounded, but never so that it seems to reach a line that it is just below."""
+    shown, needed = round(value * 100), round(line * 100)
+    return f"{min(shown, needed - 1) if value < line - 1e-9 else shown}%"
+
+
+def _points(value: float) -> str:
+    return f"{value:+.2f}".replace("-", "−")
+
+
+def _bars(line: float | None, needs: str, note: str, shown: dict[str, tuple]) -> dict:
+    sides = {side: shown.get(side, (None, "–")) for side in SIDES}
+    return {
+        "line": line,
+        "needs": needs,
+        "note": note,
+        "sides": {side: {"level": level, "text": text} for side, (level, text) in sides.items()},
+    }
 
 
 class Desk:
@@ -271,6 +292,57 @@ class Desk:
         shares = self._shares(live, side)
         return sum(shares.values()) / len(shares)
 
+    def _counted(self, live: Live, side: str) -> list[str]:
+        """The models whose votes count for this side in strict Mixed. Two or more always mean
+        BUY, unless another model wants the other side."""
+        recent = self._recent(live, side)
+        if live.buy[side] or len(recent) < 2:
+            return recent
+        # Two wanted it lately, but it is no BUY: only those that still want it count.
+        return [name for name in recent if live.votes[side][name] == live.judged]
+
+    def _meter(self, live: Live, now: datetime) -> dict:
+        """The two bars: what the chosen model needs to buy, and how close each side is now.
+
+        Every kind of model is shown in what it really works with: percent, votes, points, or
+        just yes and no. `line` and `level` are heights, from 0 to 1.
+        """
+        allowed, line, asked = self.permission(live), self._line(live), self._asked(live)
+        bar, models = live.board.bar(now), self._buyers(live)
+        if not self._signals(self.following):
+            return _bars(None, "", "", {})
+        if not (self._uses_trend("buy") or models):
+            return _bars(None, "", f"It does not know {self._name(live.board.index.id)}", {})
+        if allowed is None or line is None:
+            return _bars(1, "No trades", "", {})
+        if self._strict and asked:
+            count = {side: len(self._counted(live, side)) for side in SIDES}
+            shown = {side: (n / asked, f"{n} of {asked}") for side, n in count.items()}
+            note = f"Said buy in the last {AGREE_MINUTES} minutes"
+            return _bars(2 / asked, f"Needs 2 of {asked}", note, shown)
+        if self._uses_trend("buy"):
+            share = {
+                side: self._average(live, side) if asked else self._confidence(live, side, bar)
+                for side in SIDES
+            }
+            shown = {k: (v, _percent(v, line)) for k, v in share.items() if v is not None}
+            note = f"Average of {asked} models" if asked else f"{TREND_NAME}’s confidence"
+            return _bars(line, f"Needs {line * 100:.0f}%", note, shown)
+        (model,) = models
+        if hasattr(model, "points"):
+            least, needs = model.points(live.judged, self.risk(live))
+            shown = {
+                side: (min(max(POINTS_LINE + PER_POINT * (v - needs), 0.0), 1.0), _points(v))
+                for side, v in zip(SIDES, () if least is None else least, strict=False)
+                if isfinite(v)
+            }
+            note = "Points it expects to make"
+            return _bars(POINTS_LINE, f"Needs {_points(needs)} points", note, shown)
+        off = all(self._closed(live, side, now) for side in SIDES)
+        says = {side: bool(live.said[side]) for side in SIDES}
+        shown = {} if off else {k: (float(v), "Yes" if v else "No") for k, v in says.items()}
+        return _bars(1, "Needs a yes", "This model only says yes or no", shown)
+
     def _sellers(self, name: str, held: Position) -> list:
         return self.models.active("sell", held.index) if name == PAPER else []
 
@@ -333,12 +405,14 @@ class Desk:
         """What every model asked says, for the part under the bars that opens."""
         ids = [TREND, *(m.id for m in self._buyers(live))]
         shares = {side: self._shares(live, side) for side in SIDES}
+        counted = {side: self._counted(live, side) if self._strict else [] for side in SIDES}
         return {
             "past": self.models.past(self.models.chosen["buy"]),
             "each": [
                 line
                 | {
                     "shares": {side: shares[side][name] for side in SIDES},
+                    "wants": [side for side in SIDES if name in counted[side]],
                     "past": self.models.past(name),
                 }
                 for name, line in zip(ids, says, strict=True)
@@ -1404,6 +1478,7 @@ class Desk:
                 **self._rule(live, risk, allowed),
             },
             "sides": {side: self._side(live, side, line, now) for side in SIDES},
+            "meter": self._meter(live, now),
             "position": self._held(self.position, now) if self.position else None,
             "recommended": self.recommended.listed(self.index, self.following),
             "trades": [
@@ -1522,7 +1597,9 @@ class Desk:
             if self._strict:
                 why += f" That is {many} of {asked} models, and two are enough."
             else:
-                why += f" The average is {combined * 100:.0f}%, and it needs {line * 100:.0f}%."
+                why += (
+                    f" The average is {_percent(combined, line)}, and it needs {line * 100:.0f}%."
+                )
         elif live.buy[side] and live.said[side] != [TREND]:
             status, why = "BUY", f"{self.models.names(live.said[side])} says buy this {side}."
         elif live.buy[side]:
@@ -1530,7 +1607,7 @@ class Desk:
             why += early
         elif self._strict:
             recent = self._recent(live, side)
-            status, why = "WAIT", f"Fewer than two models want this {side}."
+            status, why = "WAIT", f"None of the {asked} models wants this {side}. It takes two."
             if len(recent) > 1:
                 why = "Two models wanted it lately, but not now, or another wants the other side."
             elif recent:
@@ -1542,7 +1619,7 @@ class Desk:
         elif asked and combined >= line:
             status, why = "WAIT", "The other side’s average is as high, or higher."
         elif asked:
-            why = f"The average of the {asked} models is {combined * 100:.0f}%. "
+            why = f"The average of the {asked} models is {_percent(combined, line)}. "
             status, why = "WAIT", why + f"It needs {line * 100:.0f}%."
         elif confidence is None:
             status, why = "WAIT", "Waiting for enough prices."

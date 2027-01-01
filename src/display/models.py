@@ -134,6 +134,10 @@ class TrainedBuy:
     def says(self, board: Board, readings: dict, finished: int, risk: DayRisk) -> str:
         return self._brain.buying_says(finished, risk)
 
+    def points(self, finished: int, risk: DayRisk) -> tuple[np.ndarray | None, float]:
+        """The points it expects from a call and a put, and how many it needs to buy."""
+        return self._brain.least(finished), self._brain.asks(risk)
+
 
 class TrainedSell:
     def __init__(self, letter: str, brain: Brain):

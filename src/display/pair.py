@@ -54,13 +54,16 @@ class Brain:
         extra = (allowed.line - NORMAL) * POINTS_FOR_CONFIDENCE if allowed else np.inf
         return self.pair.margin + extra
 
+    def least(self, finished: int) -> np.ndarray | None:
+        """What it compares with `asks`: the weaker of two promises in a row, for each side."""
+        if not FIRST_SIGNAL < finished <= LAST_SIGNAL:
+            return None
+        return np.nan_to_num(self._seen(finished)[1][:, -2:].min(1), nan=-np.inf)
+
     def way(self, finished: int, risk: DayRisk) -> int:
         """1 to buy a call, -1 for a put, 0 for nothing."""
-        if not FIRST_SIGNAL < finished <= LAST_SIGNAL:
-            return 0
-        # The weaker of two readings in a row, for each side.
-        least = np.nan_to_num(self._seen(finished)[1][:, -2:].min(1), nan=-np.inf)
-        if least.max() < self.asks(risk):
+        least = self.least(finished)
+        if least is None or least.max() < self.asks(risk):
             return 0
         return 1 if least[0] >= least[1] else -1
 

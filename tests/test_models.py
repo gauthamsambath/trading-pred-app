@@ -11,6 +11,7 @@ from test_pair import line, pair
 from test_replay import DAY, run, shelf
 
 from collector.config import CollectorError
+from display.desk import _percent
 from display.models import MIXED, POINTS, STRICT, TREND, Models
 from display.pair import load_brains
 from display.record import Exits
@@ -418,3 +419,41 @@ def test_by_hand_says_so_when_the_stop_and_target_sell_by_themselves(tmp_path, m
     assert "only says SELL" in made.desk.model_choices(made.now)["safety"]
     monkeypatch.setitem(made.desk._exits, "NIFTY", Exits(6, 18))
     assert "sell at once by themselves" in made.desk.model_choices(made.now)["safety"]
+
+
+def test_the_bars_show_what_each_kind_of_model_needs_and_how_close_it_is(tmp_path, monkeypatch):
+    made, ways, live = strict(tmp_path, monkeypatch)
+
+    def bars(choice=None):
+        if choice:
+            made.desk.choose_model("buy", choice)
+            run(made, made._second + 60, 30)
+        meter = made.desk.snapshot(made.now)["meter"]
+        return meter["needs"], *(meter["sides"][side]["text"] for side in ("call", "put"))
+
+    ways["midday-1"] = -1
+    run(made, 20 * 60, 30)
+    assert bars() == ("Needs 2 of 5", "0 of 5", "1 of 5")
+    ways["steady-1"] = -1
+    run(made, 21 * 60, 30)
+    assert bars() == ("Needs 2 of 5", "0 of 5", "2 of 5") and live.buy["put"]
+    each = made.desk.model_choices(made.now)["buy"]["each"]
+    assert [m["name"] for m in each if m["wants"] == ["put"]] == ["Steady rule", "Midday rule"]
+    assert bars(MIXED) == ("Needs 35%", "2%", "42%")
+    assert bars("midday-1") == ("Needs a yes", "No", "Yes")
+    assert bars(TREND) == ("Needs 55%", "10%", "10%")
+    needs, call, put = bars("buy-a")
+    meter = made.desk.snapshot(made.now)["meter"]
+    assert needs.endswith("points") and "–" not in (call, put)
+    (model,) = made.desk.models.active("buy", "NIFTY")
+    least, asks = model.points(live.judged, made.desk.risk(live))
+    for side, points in zip(("call", "put"), least, strict=True):
+        assert (meter["sides"][side]["level"] >= meter["line"]) == (points >= asks)
+    made.desk.books["paper"].trades.append({"rupees": -0.04 * made.desk.capital, "why": "you"})
+    assert made.desk._meter(live, made.now)["needs"] != needs  # it asks for more after a loss
+    made.desk.models.chosen["buy"] = TREND
+    assert made.desk._meter(live, made.now)["needs"] == "Needs 63%"
+
+
+def test_a_share_just_below_the_line_does_not_read_as_if_it_reached_it():
+    assert _percent(0.3499, 0.35) == "34%" and _percent(0.35, 0.35) == "35%"
