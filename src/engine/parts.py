@@ -238,6 +238,15 @@ def candles_in(part: dict) -> set[int]:
     return set()
 
 
+def values_in(part: dict) -> list[dict]:
+    """Everything it compares, except plain numbers."""
+    if part["what"] == ANY:
+        return [v for p in part["of"] for v in values_in(p)]
+    if part["what"] != COMPARE:
+        return []
+    return [v for side in ("left", "right") for v in part[side]["of"] if v["id"] != NUMBER]
+
+
 # Words
 
 
@@ -319,10 +328,10 @@ def holds(market: Market, part: dict) -> np.ndarray:
     return market.of_these_days(table) & market.known
 
 
-def catalogue() -> dict:
-    """For the page."""
+def catalogue(shares: bool = False) -> dict:
+    """For the page. With `shares`, for the page of the scanner."""
     return {
-        "values": values.catalogue(),
+        "values": values.catalogue(shares),
         "is": [{"id": i, "name": name} for i, name in IS.items()],
         "signs": [{"id": "+", "name": "+"}, {"id": "-", "name": "−"},
                   {"id": "*", "name": "×"}, {"id": "/", "name": "÷"}],

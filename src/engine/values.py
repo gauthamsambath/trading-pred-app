@@ -47,6 +47,7 @@ class Value:
     daily: bool = False  # made from whole days, so it has no candle size
     start: tuple[str, dict] = ("above", {"id": NUMBER, "value": 0})  # a usual comparison
     help: str = ""
+    shares: bool = False  # only for the scanner, because the index has no volume
 
 
 def _n(usual, low=2, high=200, name="candles", id="length") -> Setting:
@@ -163,7 +164,7 @@ def _number(way: str, value: float) -> tuple[str, dict]:
 
 VALUES = {v.id: v for v in (
     Value("price", PRICES, "Nifty’s price", PRICE,
-          lambda k, p: dict(zip(("open", "high", "low", "close"), k, strict=True))
+          lambda k, p: dict(zip(("open", "high", "low", "close"), k[:4], strict=True))
           | {"middle": (k[1] + k[2]) / 2, "typical": (k[1] + k[2] + k[3]) / 3},
           lines=(*OHLC, ("middle", "middle of high and low", "middle"),
                  ("typical", "average of high, low and close", "typical")),
@@ -188,8 +189,9 @@ VALUES = {v.id: v for v in (
 
     Value("bollinger", BANDS, "Bollinger Bands", PRICE, _close(f.bollinger), (_n(20), _times(2)),
           EDGES, start=("below", CLOSE)),
-    Value("donchian", BANDS, "Donchian channel", PRICE, _high_low(f.donchian), (_n(20),), EDGES,
-          start=("below", CLOSE), help="The highest high and lowest low of the candles before."),
+    Value("donchian", BANDS, "Donchian channel", PRICE, _high_low(f.donchian), (_n(20, high=250),),
+          EDGES, start=("below", CLOSE),
+          help="The highest high and lowest low of the candles before."),
     Value("fractal", BANDS, "Fractal bands", PRICE, _high_low(f.fractal_bands), (),
           (("upper", "upper band", "lower"), ("lower", "lower band", "upper")),
           start=("below", CLOSE)),
@@ -277,7 +279,7 @@ VALUES = {v.id: v for v in (
 
     Value("range", SIZE, "Candle range", PLAIN, lambda k, p: k[1] - k[2],
           start=("above", {"id": "atr"}), help="High minus low, in points."),
-    Value("true_range", SIZE, "True range", PLAIN, lambda k, p: f.true_range(*k[1:]),
+    Value("true_range", SIZE, "True range", PLAIN, lambda k, p: f.true_range(*k[1:4]),
           start=("above", {"id": "atr"})),
     Value("atr", SIZE, "Average true range", PLAIN, _three(f.atr), (_n(14),),
           start=_number("above", 10), help="In points."),
@@ -294,6 +296,12 @@ VALUES = {v.id: v for v in (
     Value("choppiness_average", SIZE, "Average of choppiness", PLAIN,
           _average_of(_three(f.choppiness)), (_n(14), _n(9, name="average", id="average")),
           start=_number("below", 50)),
+
+    Value("volume", SIZE, "Volume", PLAIN, lambda k, p: k[4], shares=True,
+          start=("above", {"id": "volume_average"}), help="Shares traded in the candle."),
+    Value("volume_average", SIZE, "Average volume of the candles before", PLAIN,
+          lambda k, p: f.shift(f.sma(k[4], *p)), (_n(20),), shares=True,
+          start=("below", {"id": "volume"})),
 )}  # fmt: skip
 
 
@@ -391,8 +399,8 @@ def words(value: dict) -> str:
     return text
 
 
-def catalogue() -> list[dict]:
-    """For the page."""
+def catalogue(shares: bool = False) -> list[dict]:
+    """For the page. With `shares`, also what only the scanner can use."""
     return [
         {
             "id": v.id, "group": v.group, "name": v.name, "help": v.help, "daily": v.daily,
@@ -401,4 +409,5 @@ def catalogue() -> list[dict]:
             "start": {"is": v.start[0], "with": {"id": v.id} | v.start[1]},
         }
         for v in VALUES.values()
+        if shares or not v.shares
     ]  # fmt: skip

@@ -40,6 +40,7 @@ from .phone import Phone
 from .recommended import Recommended
 from .record import Recorder, let_winners_run, paper_exits, trial_rules, untested_signals
 from .running import fixed_trials, running_rules
+from .scanner import own_scanner
 from .server import PORT, Screen
 from .strategies import Saved, Strategies
 from .trial import Trials
@@ -168,6 +169,7 @@ async def show(config: Config, window: bool) -> str | None:
         "Simulated prices" if config.mock else "Live Upstox prices",
     )
     phone = Phone(folder / "phone.json")
+    scanner = own_scanner(config)
     screen = Screen(
         desk,
         paper,
@@ -178,13 +180,15 @@ async def show(config: Config, window: bool) -> str | None:
         trials=trials,
         home=config.home,
         patterns=patterns,
-        alerts=Alerts(desk, trials, folder / "alerts.json", phone, strategies),
+        alerts=Alerts(desk, trials, folder / "alerts.json", phone, strategies, scanner),
         strategies=strategies,
+        scanner=scanner,
     )
     async with asyncio.TaskGroup() as tasks:
-        tasks.create_task(Feed(api, universes, boards).run())
+        tasks.create_task(Feed(api, universes, boards, scanner).run())
         tasks.create_task(follow(api, boards))
         tasks.create_task(phone.run())
+        tasks.create_task(scanner.run())
         if zerodha:
             tasks.create_task(zerodha.run())
         tasks.create_task(screen.run(open_window if window else lambda url: None))

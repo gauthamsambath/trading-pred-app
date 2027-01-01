@@ -17,6 +17,7 @@ from paper.fills import BUY
 
 from .desk import Desk
 from .phone import Phone
+from .scanner import Scanner
 from .strategies import Strategies
 from .trial import Trial, Trials, results
 
@@ -43,9 +44,10 @@ class Alerts:
         file: Path | None = None,
         phone: Phone | None = None,
         strategies: Strategies | None = None,
+        scanner: Scanner | None = None,
     ):
         """With a `file`, what you want to hear about is remembered when the app is closed."""
-        self._phone, self._strategies = phone, strategies
+        self._phone, self._tellers = phone, [t for t in (strategies, scanner) if t]
         self._desk, self._trials, self._file = desk, trials, file
         self._saver = Saver()
         self.wants = {"rules": True, "screen": False}
@@ -79,8 +81,8 @@ class Alerts:
         self._saver.retry()
         for trial in self._trials.all:
             self._trial(trial, now)
-        if self._strategies:
-            told, self._strategies.news = self._strategies.news, []
+        for teller in self._tellers:
+            told, teller.news = teller.news, []
             for news in told:
                 self._tell("rules", news.title, news.text, now, news.more)
         self._screen(now)

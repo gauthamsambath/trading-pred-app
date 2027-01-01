@@ -27,8 +27,12 @@ QUIET_SECONDS = 20
 
 
 class Feed:
-    def __init__(self, api: UpstoxApi, universes: list[Universe], boards: list[Board]):
-        """The two lists go together: one universe and one board for each index."""
+    def __init__(
+        self, api: UpstoxApi, universes: list[Universe], boards: list[Board], scanner=None
+    ):
+        """The two lists go together: one universe and one board for each index. A `scanner` also
+        gets the shares it asks for, while its page is open."""
+        self._scanner = scanner
         self._api, self._pairs = api, list(zip(universes, boards, strict=True))
         self._session = boards[0].session
         wanted = {VIX_KEY, *(board.index.key for board in boards)}
@@ -74,6 +78,9 @@ class Feed:
                 now = market.now()
                 rows = list(tick_rows(message, int(now.timestamp() * 1000), self._known))
                 keys = {row["key"] for row in rows}
+                if self._scanner:
+                    self._scanner.feed(rows, now)
+                    await self._subscribe(socket, self._scanner.feed_wants(), subscribed)
                 for universe, board in self._pairs:
                     board.update(rows, now)
                     if board.index.key in keys and board.spot:

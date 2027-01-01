@@ -438,19 +438,23 @@ def period_from(given) -> list[str | None] | None:
     return [str(day) if day else None for day in days]
 
 
-async def alone(home: Path, ready, port: int = PORT) -> None:
-    """The page without the rest of the app."""
+async def alone(home: Path, ready, port: int = PORT, config=None) -> None:
+    """The page without the rest of the app. With a `config`, the scanner is there too."""
+    from .scanner import LIVE as SCANNER_LIVE
+    from .scanner import ScannerPage, own_scanner
     from .server import page
     from .strategies import LIVE, StrategiesPage
 
     rules = RulesPage(home)
     strategies = StrategiesPage(home, rules.tester)
+    scanner = own_scanner(config) if config else None
+    pages = {LIVE: strategies} | ({SCANNER_LIVE: ScannerPage(scanner)} if scanner else {})
 
     async def talk(socket: ServerConnection) -> None:
-        await (strategies if socket.request.path == LIVE else rules).serve(socket)
+        await pages.get(socket.request.path, rules).serve(socket)
 
     def answer(socket: ServerConnection, request: Request) -> Response | None:
-        if request.path in (RULES_LIVE, LIVE):
+        if request.path in (RULES_LIVE, LIVE, SCANNER_LIVE):
             return None
         if request.path == "/":
             request.path = "/rules"
@@ -460,7 +464,7 @@ async def alone(home: Path, ready, port: int = PORT) -> None:
     try:
         async with serve(talk, HOST, port, process_request=answer, origins=own):
             ready(own[0])
-            await asyncio.Event().wait()
+            await (scanner.run() if scanner else asyncio.Event().wait())
     finally:
         rules.close()
 
@@ -474,8 +478,9 @@ def main(arguments: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("websockets").setLevel(logging.WARNING)
     try:
-        home = collector_config.load().home
-        asyncio.run(alone(home, (lambda url: None) if options.no_window else open_window))
+        config = collector_config.load()
+        ready = (lambda url: None) if options.no_window else open_window
+        asyncio.run(alone(config.home, ready, config=config))
     except CollectorError as error:
         print(f"\nStopped: {error}", file=sys.stderr)
     except OSError as error:

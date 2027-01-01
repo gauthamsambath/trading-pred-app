@@ -451,6 +451,22 @@ The link "Scalping screen" in the paper window opens the index, a call and a put
 
 It is for practice only. It never sends an order to Zerodha.
 
+### Scanner and watchlists
+
+The link "Scanner and watchlists" in the paper window opens a page with the Nifty 50 shares, the bank shares and the sector indexes. It is also there when you start only the rules page with `scripts\my-rules.bat`. It uses Upstox's public candles, which need no token.
+
+- **Lists:** the price, today's change, the volume against its usual size, and where the price is in its year, as a table or a heatmap. Make up to 10 lists of your own and add any share on the NSE.
+- **Ready-made scans:** 18 of them, such as a new 52-week high, a busy break of the 20-day high, or RSI below 30. The number beside each is how many shares fit now.
+- **Your own scan:** press **Change it** on a ready-made one, or add conditions below. They are the same comparisons and candlestick patterns as in your own rules, and volume as well.
+- **Alert me** tells you, in the same way as the other alerts, when a share is new in a scan. This needs the app itself, not only the rules page.
+- **Check the past** shows what the 50 shares did 1, 5 and 20 trading days after the scan was true, next to buying on any day. It works for scans on day candles.
+- **Test as a rule on Nifty** opens the conditions on the page for your own rules.
+- **Click a share** for its chart, a count of indicators on four candle sizes, and support and resistance.
+
+All shares together take two to three minutes the first time each day. After that one share is read every 1.5 seconds, so each is at most about two minutes old. In the app the prices themselves also follow the live feed while the page is open.
+
+A scan says what fits its conditions, not what to buy. In the years 2019 to 2026 none of the ready-made day scans did clearly better than buying on any day. The page never buys anything.
+
 ### What is saved for training
 
 Every minute, signal and trade goes into `data\live\signals`, one file per day with one JSON row per line. Signals you did not act on are saved too, because learning only from the trades you picked would teach the engine your choices, not the market. The training engine does not read these files yet. Practice market data goes to `data\mock\live\signals`.

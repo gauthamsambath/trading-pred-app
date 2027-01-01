@@ -126,7 +126,10 @@ def test_indicators_match_ta_lib():
     )
 
 
-@pytest.mark.parametrize("name", values.VALUES)
+ON_INDEX = [name for name, kind in values.VALUES.items() if not kind.shares]  # has no volume
+
+
+@pytest.mark.parametrize("name", ON_INDEX)
 def test_every_value_works_and_never_looks_ahead(name):
     kind = values.VALUES[name]
     for line in [row[0] for row in kind.lines] or [None]:
@@ -139,7 +142,7 @@ def test_every_value_works_and_never_looks_ahead(name):
         assert "{" not in values.words(asked)
 
 
-@pytest.mark.parametrize("name", values.VALUES)
+@pytest.mark.parametrize("name", ON_INDEX)
 def test_every_value_turns_round_as_its_kind_says(name):
     kind = values.VALUES[name]
     usual, turned = Track(table()), Track(table(flipped=True))
@@ -456,7 +459,7 @@ def test_the_screen_shows_and_buys_the_strike_the_rule_wants(tmp_path):
 
 def test_the_page_gets_everything_it_needs():
     page = json.loads(json.dumps(parts.catalogue(), allow_nan=False))
-    assert len(page["values"]) == len(values.VALUES) and len(page["sizes"]) == len(SIZES)
+    assert len(page["values"]) == len(ON_INDEX) and len(page["sizes"]) == len(SIZES)
     for kind in page["values"]:  # the comparison the page starts from makes sense for both sides
         other = kind["start"]["with"]
         right = number(other["value"]) if other["id"] == "number" else value(**other)

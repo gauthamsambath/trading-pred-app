@@ -21,7 +21,6 @@
   const OPEN = 9 * 60 + 15;
   const toTime = (bar) => { const m = OPEN + bar + 1; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
   const toBar = (text) => { const [h, m] = text.split(":").map(Number); return text ? h * 60 + m - OPEN - 1 : null; };
-  const typed = (node) => { const text = node.value.trim().replace(/,/g, ""); return text === "" ? null : Number.isFinite(Number(text)) ? Number(text) : text; };
 
   function say(text) { $("notice").textContent = text; $("notice").hidden = !text; }
   function send(action) {
@@ -61,20 +60,7 @@
   // The conditions. Each card changes its own part of the rule and then draws the list again.
 
   const redraw = () => { drawParts(); changed(); };
-  const typedBox = (label, title, get, set, after) => {
-    const box = make("input", { inputMode: "decimal", ariaLabel: label, title });
-    box.value = get() ?? "";
-    box.oninput = () => { set(typed(box)); changed(); };
-    if (after) box.onchange = after;
-    return box;
-  };
-  const chooser = (label, options, value, set) => {
-    const box = make("select", { ariaLabel: label }, ...options.map((o) => make("option", { value: o.id, textContent: o.name })));
-    box.value = value;
-    box.onchange = () => { set(options.find((o) => String(o.id) === box.value).id); redraw(); };
-    return box;
-  };
-  const small = (textContent, title, onclick) => make("button", { type: "button", textContent, title, onclick });
+  const { typed, typedBox, chooser, small, valueOf, fresh, only, comparison, compareBox, patternBox } = PartsEditor({ parts: () => setup.parts, redraw, changed, draw: () => drawParts() });
 
   function ready(part, kind) {
     const line = make("p", { className: "line" });
@@ -88,83 +74,6 @@
         : typedBox(label, `${field.low} to ${field.high}`, () => part[field.id], set));
     }
     return line;
-  }
-
-  // Comparing any two values
-
-  const valueOf = (id) => setup.parts.values.find((v) => v.id === id);
-  function fresh(given, like) {
-    if (given.id === "number") return { id: "number", value: given.value ?? 0 };
-    const kind = valueOf(given.id), value = { id: kind.id };
-    if (kind.lines.length) value.line = given.line || kind.lines[0].id;
-    for (const s of kind.settings) value[s.id] = given[s.id] ?? s.usual;
-    return kind.daily ? value : { ...value, candle: like?.candle ?? 5, style: like?.style ?? "usual", back: 0 };
-  }
-  const opened = new WeakSet(); // the values whose less usual settings are shown
-  const only = (value) => ({ of: [value], signs: [] });
-  function comparison(id) {
-    const { start } = valueOf(id), left = fresh({ id });
-    return { what: "compare", left: only(left), is: start.is, right: only(fresh(start.with, left)) };
-  }
-
-  /* MACD against its own signal line means the same MACD on both sides, so they change together. */
-  function setAll(part, value, key, v) {
-    const old = value[key];
-    for (const other of [...part.left.of, ...part.right.of]) {
-      if (other[key] === old && (other.id === value.id || key === "candle" || key === "style")) other[key] = v;
-    }
-  }
-
-  function valueBox(part, side, place, title) {
-    const value = part[side].of[place], put = (v) => { part[side].of[place] = v; };
-    const pick = make("select", { ariaLabel: title }, make("option", { value: "number", textContent: "A number" }));
-    for (const group of new Set(setup.parts.values.map((v) => v.group))) {
-      pick.append(make("optgroup", { label: group }, ...setup.parts.values.filter((v) => v.group === group).map((v) => make("option", { value: v.id, textContent: v.name }))));
-    }
-    pick.value = value.id;
-    pick.onchange = () => { put(fresh({ id: pick.value }, value.candle ? value : part.left.of[0])); redraw(); };
-    const box = make("span", { className: "value" }, pick);
-    if (value.id === "number") { box.append(typedBox(`${title}: number`, "", () => value.value, (v) => { value.value = v; })); return box; }
-    const kind = valueOf(value.id);
-    if (kind.lines.length) box.append(chooser(`${kind.name}: which line`, kind.lines, value.line, (v) => { value.line = v; }));
-    for (const s of kind.settings) box.append(make("label", {}, `${s.name} `, typedBox(`${kind.name}: ${s.name}`, `${s.low} to ${s.high}`, () => value[s.id], (v) => setAll(part, value, s.id, v), () => redraw())));
-    if (!kind.daily) {
-      const sizes = setup.parts.sizes.map((o) => ({ ...o, name: `${o.name} candles` }));
-      box.append(chooser(`${kind.name}: candle size`, sizes, value.candle, (v) => setAll(part, value, "candle", v)));
-      if (value.style === "usual" && value.back === 0 && !opened.has(value)) {
-        box.append(small("More", "Heikin Ashi candles, or an earlier candle", () => { opened.add(value); drawParts(); }));
-      } else {
-        box.append(chooser(`${kind.name}: kind of candle`, setup.parts.styles, value.style, (v) => setAll(part, value, "style", v)));
-        box.append(make("label", {}, typedBox(`${kind.name}: candles earlier`, "0 is the newest finished candle", () => value.back, (v) => { value.back = v; }), " candles earlier"));
-      }
-    }
-    return box;
-  }
-
-  function compareBox(part) {
-    const box = make("div", { className: "compare" });
-    for (const side of ["left", "right"]) {
-      if (side === "right") box.append(chooser("How they compare", setup.parts.is, part.is, (v) => { part.is = v; }));
-      const sum = part[side], group = make("div", { className: "sum" });
-      sum.of.forEach((_, place) => {
-        const row = make("div", { className: "term" });
-        if (place) row.append(chooser("Sum", setup.parts.signs, sum.signs[place - 1], (v) => { sum.signs[place - 1] = v; }));
-        row.append(valueBox(part, side, place, `${side === "left" ? "First" : "Second"} side, value ${place + 1}`));
-        if (place) row.append(small("✕", "Take this value out", () => { sum.of.splice(place, 1); sum.signs.splice(place - 1, 1); redraw(); }));
-        group.append(row);
-      });
-      if (sum.of.length < setup.parts.most_values) group.append(small("Add + − × ÷", "Add, subtract, multiply or divide by another value. Worked out from top to bottom.", () => { sum.of.push({ id: "number", value: 1 }); sum.signs.push("*"); redraw(); }));
-      box.append(group);
-    }
-    return box;
-  }
-
-  function patternBox(part) {
-    const names = setup.parts.patterns.flatMap((p) => [{ id: `${p.id} up`, name: p.up }, ...(p.down ? [{ id: `${p.id} down`, name: p.down }] : [])]);
-    return make("p", { className: "line" }, "A ",
-      chooser("Pattern", names, `${part.pattern} ${part.way}`, (v) => { [part.pattern, part.way] = v.split(" "); }), " has just formed on ",
-      chooser("Candle size", setup.parts.sizes.map((o) => ({ ...o, name: `${o.name} candles` })), part.candle, (v) => { part.candle = v; }), " ",
-      chooser("Kind of candle", setup.parts.styles, part.style, (v) => { part.style = v; }));
   }
 
   /* The same part the other way round, or null when it has no other way. */
@@ -532,6 +441,18 @@
     return true;
   }
 
+  // The conditions of a scan. They are about shares there, and about Nifty here.
+  function fromScan() {
+    if (!location.hash.startsWith("#scan=")) return false;
+    let scan;
+    try { scan = JSON.parse(decodeURIComponent(location.hash.slice(6))); } catch { return false; }
+    history.replaceState(null, "", location.pathname);
+    if (!Array.isArray(scan.parts) || !scan.parts.length) return false;
+    press("");
+    open({ ...structuredClone(setup.examples[0].rule), when: scan.parts, side: "call", first: 15, last: 330 }, `The conditions of ${scan.name ? `the scan “${scan.name}”` : "your scan"}. Here they look at Nifty 50, and the rule buys a call when all are true. Choose puts instead for a scan of falling prices.`);
+    return true;
+  }
+
   function connect() {
     socket = new WebSocket(`ws://${location.host}/rules/live`);
     socket.onmessage = (event) => {
@@ -543,7 +464,7 @@
         say(""); busy = false;
         $("dayText").textContent = `Leave both empty for the usual test: everything before ${setup.limits.newest} first, and ${setup.limits.newest} for a second check. Trying dates until one set looks good proves nothing.`;
         drawSetup();
-        if (first && fromChart()) { /* opened from the price chart */ }
+        if (first && (fromChart() || fromScan())) { /* opened from the price chart or the scanner */ }
         else if (first) { press(setup.examples[0].rule.name); open(setup.examples[0].rule, setup.examples[0].about, setup.examples[0].seen); }
         else { press(picked); drawResult(); $("test").disabled = !words; }
       }
