@@ -179,14 +179,14 @@ class Desk:
         self.hands_free = False  # whether auto mode acts on what the screen says
         self._buyer = ""  # who asked for the paper order that is on its way
         self.guide = Choice()  # for paper trades only, because its rules are not proven
-        self._recommended = recommended or Recommended()
+        self.recommended = recommended or Recommended()
         self._saver = Saver()
         self.books = {name: self._load(self._path(name)) for name in (PAPER, ZERODHA)}
         self._finish_earlier()
         self.following = PAPER if paper and not self.books[ZERODHA].position else ZERODHA
 
     def _record(self, row: dict) -> None:
-        self._recommended.add(row)
+        self.recommended.add(row)
         self._keep(row)
 
     @property
@@ -1393,7 +1393,7 @@ class Desk:
             },
             "sides": {side: self._side(live, side, line, now) for side in SIDES},
             "position": self._held(self.position, now) if self.position else None,
-            "recommended": self._recommended.listed(self.index, self.following),
+            "recommended": self.recommended.listed(self.index, self.following),
             "trades": [
                 {
                     **t,

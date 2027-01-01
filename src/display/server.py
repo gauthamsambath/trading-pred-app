@@ -20,6 +20,7 @@ from collector.config import CollectorError
 from paper.window import Window
 from zerodha.reader import Reader
 
+from .alerts import Alerts
 from .auto import Auto
 from .chart import Chart
 from .desk import Desk
@@ -39,6 +40,7 @@ PAGES = {
     "/view.js": (WEB / "view.js", "text/javascript"),
     "/replay.js": (WEB / "replay.js", "text/javascript"),
     "/auto.js": (WEB / "auto.js", "text/javascript"),
+    "/alerts.js": (WEB / "alerts.js", "text/javascript"),
     "/models.js": (WEB / "models.js", "text/javascript"),
     "/guide.js": (WEB / "guide.js", "text/javascript"),
     "/rules": (WEB / "rules.html", "text/html"),
@@ -103,12 +105,13 @@ class Screen:
         trials: Trials | None = None,
         home: Path | None = None,
         patterns: Patterns | None = None,
+        alerts: Alerts | None = None,
     ):
         """With a `home`, the page for making your own rules is there too."""
         self._rules = RulesPage(home, self._use_rule) if home else None
         self._chart, self._own_auto = chart, auto
         self._own_guide, self._own_trials, self._own_desk = guide, trials, desk
-        self._own_patterns = patterns
+        self._own_patterns, self._alerts = patterns, alerts
         self._zerodha, self._clock = zerodha, clock
         self._parts = {SIGNALS: desk} | ({PAPER: paper} if paper else {})
         self._port = port
@@ -187,6 +190,8 @@ class Screen:
                 state["models"] = self._desk.model_choices(now)
             if path == PAPER:
                 state["signal"] = self._desk.paper_signal()
+            if self._alerts:
+                state["alerts"] = self._alerts.snapshot()
             if self._trials and path == PAPER:
                 state["trials"] = self._trials.snapshot(now)
         return json.dumps(state, allow_nan=False)
@@ -198,6 +203,8 @@ class Screen:
             self._desk.choose_model(action.get("kind"), action.get("value"))
         elif action.get("type") == "guide" and self._guide:
             self._guide.switch(action.get("name"), action.get("value"))
+        elif action.get("type") == "alerts" and self._alerts:
+            self._alerts.switch(action.get("name"), action.get("value"))
         elif action.get("type") == "pattern" and self._patterns:
             self._patterns.act(action, self._clock())
         elif action.get("type") == "sell_paper" and PAPER in self._parts:
@@ -259,6 +266,8 @@ class Screen:
             self._patterns.update(self._clock())
         if self._trials:
             self._trials.update(self._clock())
+        if self._alerts:
+            self._alerts.update(self._clock())
 
     async def run(self, ready=lambda url: None) -> None:
         # Only this app's own page may connect, not a website open in another tab.

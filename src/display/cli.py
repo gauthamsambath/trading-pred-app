@@ -18,12 +18,14 @@ from collector.config import CollectorError, Config
 from collector.upstox.api import open_upstox
 from engine import settings as engine_settings
 from engine import upstox_index
+from engine.own_rules import Shelf
 from paper.account import Account
 from paper.fills import Contract
 from paper.window import Window, depth_on
 from zerodha.reader import Reader
 
 from . import review
+from .alerts import Alerts
 from .auto import Auto
 from .board import Board
 from .chart import Chart
@@ -32,10 +34,12 @@ from .feed import Feed, earlier_today
 from .guide import Choice, Guide
 from .interest import follow
 from .models import Models, on_this_computer
-from .pair import pair_trials, saved_pairs
+from .pair import saved_pairs
 from .patterns import Patterns
+from .phone import Phone
 from .recommended import Recommended
 from .record import Recorder, let_winners_run, paper_exits, trial_rules, untested_signals
+from .running import fixed_trials, running_rules
 from .server import PORT, Screen
 from .trial import Trials
 
@@ -122,7 +126,8 @@ async def show(config: Config, window: bool) -> str | None:
             config.zerodha_secret, lambda *option: known(boards, *option),
         )  # fmt: skip
     folder = config.live_dir / "paper"
-    if trial_rules(config.home) or saved_pairs(config.home, "NIFTY"):
+    rules = Shelf(config.home).names()
+    if trial_rules(config.home) or saved_pairs(config.home, "NIFTY") or rules:
         await asyncio.to_thread(yesterday, config, today)
     brains = await asyncio.to_thread(on_this_computer, config.home, boards)
     signals = config.live_dir / "signals" / f"{today}.jsonl"
@@ -147,10 +152,15 @@ async def show(config: Config, window: bool) -> str | None:
     patterns = Patterns(
         desk, paper, None if config.mock else config.history_dir, record, folder / "patterns.json"
     )
-    trials = None
-    if trial_rules(config.home):
-        folder, more = config.live_dir / "trials", pair_trials(config.home)
-        trials = Trials(boards, folder, lambda c: depth_on(boards, c), config.mock, more)
+    trials = Trials(
+        boards,
+        config.live_dir / "trials",
+        lambda c: depth_on(boards, c),
+        config.mock,
+        own=running_rules(config.home),
+        **fixed_trials(config.home),
+    )
+    phone = Phone(folder / "phone.json")
     screen = Screen(
         desk,
         paper,
@@ -161,10 +171,12 @@ async def show(config: Config, window: bool) -> str | None:
         trials=trials,
         home=config.home,
         patterns=patterns,
+        alerts=Alerts(desk, trials, folder / "alerts.json", phone),
     )
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(Feed(api, universes, boards).run())
         tasks.create_task(follow(api, boards))
+        tasks.create_task(phone.run())
         if zerodha:
             tasks.create_task(zerodha.run())
         tasks.create_task(screen.run(open_window if window else lambda url: None))

@@ -20,7 +20,7 @@ from engine.features import NAMES
 from engine.pair import Pair, past_days
 from engine.risk import NORMAL, DayRisk
 from paper.account import Depth
-from paper.fills import BUY, Contract
+from paper.fills import Contract
 
 from .board import Board
 from .trial import Rule, Setup, Trial
@@ -127,16 +127,6 @@ class PairTrial(Trial):
     @staticmethod
     def _unused(*_):
         raise NotImplementedError("The pair looks at the whole board instead.")
-
-    def _risk(self) -> DayRisk:
-        risk, paid = DayRisk(self.account.opening, 1), 0.0
-        for fill in self.account.fills:
-            cash = fill.price * fill.lots * fill.contract.lot_size
-            if fill.action == BUY:
-                paid = cash + fill.charges
-            else:
-                risk.record(cash - fill.charges - paid)
-        return risk
 
     def signals(self) -> tuple[np.ndarray, np.ndarray]:
         way = np.zeros(self._judged + 1, int)

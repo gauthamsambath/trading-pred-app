@@ -470,8 +470,13 @@
         else { remove.dataset.sure = "yes"; remove.textContent = "Really remove?"; setTimeout(() => { delete remove.dataset.sure; remove.textContent = "Remove"; }, 4000); }
       };
       const about = Object.entries(r.words).filter(([key]) => key === "call" || key === "put").map(([key, text]) => `${key === "call" ? "Call" : "Put"}: ${text}.`).join(" ");
-      return make("li", {}, make("span", {}, make("b", { textContent: r.rule.name }), about), make("button", { type: "button", textContent: "Open", onclick: () => { press(""); open(r.rule); } }), setup.can_use ? use(r.id) : "", remove);
+      return make("li", {}, make("span", {}, make("b", { textContent: r.rule.name }), about, state.running.includes(r.id) ? make("em", { textContent: "Runs on its own paper account while the app is open." }) : ""), runs(r.id), make("button", { type: "button", textContent: "Open", onclick: () => { press(""); open(r.rule); } }), setup.can_use ? use(r.id) : "", remove);
     }));
+  }
+
+  function runs(id) {
+    const on = state.running.includes(id);
+    return make("button", { type: "button", textContent: on ? "Stop" : "Run on paper", title: on ? "It buys nothing more, and sells what it holds by its own conditions" : "It trades by itself on a paper account of its own, next to your other rules", onclick: () => send({ type: "run", id, on: !on }) });
   }
 
   function press(which) {
