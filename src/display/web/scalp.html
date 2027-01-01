@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scalping</title>
+<link rel="stylesheet" href="/view.css">
+<link rel="stylesheet" href="/scalp.css">
+</head>
+<body>
+<header>
+  <div class="quote"><h1 class="unseen">Scalping</h1><label for="index" class="unseen">Index</label><select id="index"></select><b id="spot">–</b></div>
+  <div id="intervals" class="choice" role="group" aria-label="Candle size"></div>
+  <div id="money"><span>Free <b id="cash">–</b></span><span>Today <b id="today">–</b></span></div>
+  <div class="facts"><span id="clock"></span><strong class="tag" id="source"></strong></div>
+</header>
+<section id="replay" aria-label="Replay" hidden></section>
+<p id="notice" role="alert" hidden></p>
+
+<section id="ticket" aria-label="How to buy">
+  <label>Lots <input id="lots" inputmode="numeric" autocomplete="off"></label>
+  <label class="tick"><input type="checkbox" id="most" checked> As many as the money buys</label>
+  <div class="choice" role="group" aria-label="Order type"><button type="button" id="market" aria-pressed="true">At the market</button><button type="button" id="limit" aria-pressed="false">At the price I click</button></div>
+  <label class="tick"><input type="checkbox" id="keys"> Keys: C buys the call, P the put, S sells</label>
+</section>
+
+<section id="held" aria-label="What you hold">
+  <div><b id="heldName"></b> <span id="heldText"></span><p id="waitingText"></p></div>
+  <b id="heldResult"></b>
+  <button type="button" id="cancel" hidden>Cancel order</button>
+  <button type="button" id="sell" hidden>Sell all now</button>
+</section>
+
+<main>
+  <section class="chart" id="chart-index" aria-label="Index chart"><div class="top"><h2 id="indexName">Index</h2></div><iframe title="Index chart" allow="fullscreen"></iframe></section>
+  <section class="chart" id="chart-call" aria-label="Call chart"></section>
+  <section class="chart" id="chart-put" aria-label="Put chart"></section>
+</main>
+<p id="how">Pretend money, on the same paper account as the paper trading window. An order fills two seconds after you press, at the prices on offer then. Your stop and target are those of the signal screen, and show as lines on the option’s chart.</p>
+<script src="/link.js"></script>
+<script src="/replay.js"></script>
+<script src="/scalp.js"></script>
+</body>
+</html>

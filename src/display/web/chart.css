@@ -73,3 +73,8 @@ button { padding: 0 10px; font-weight: 500; }
 #away b { font-size: 18px; }
 #away button { margin-top: 8px; }
 .away #bar, .away #stage { filter: blur(7px); }
+
+/* On the scalping page. The interval and the option are chosen there. */
+.scalp #index, .scalp #option, .scalp #intervals, .scalp #moreIntervals, .scalp #tab, .scalp #tools { display: none; }
+.scalp #bar { padding: 4px 6px; }
+.picking #chart { cursor: copy; }

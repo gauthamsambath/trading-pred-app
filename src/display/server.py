@@ -58,6 +58,10 @@ PAGES = {
     "/link.js": (WEB / "link.js", "text/javascript"),
     "/live.js": (WEB / "live.js", "text/javascript"),
     "/chart": (WEB / "chart.html", "text/html"),
+    "/scalp": (WEB / "scalp.html", "text/html"),
+    "/scalp-chart": (WEB / "chart.html", "text/html"),  # the charts inside that page
+    "/scalp.css": (WEB / "scalp.css", "text/css"),
+    "/scalp.js": (WEB / "scalp.js", "text/javascript"),
     "/chart.css": (WEB / "chart.css", "text/css"),
     "/chart.js": (WEB / "chart.js", "text/javascript"),
     "/indicators.js": (WEB / "indicators.js", "text/javascript"),
